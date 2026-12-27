@@ -69,10 +69,34 @@ pub async fn handle(
         .or_else(|| i18n::parse_accept_language(accept_language))
         .unwrap_or(Lang::En);
 
-    // ── The session of this request ────────────────────────────────
-    // Resolved before the routes: the 404 page carries the account
-    // menu, and the sign-out form in it needs the session's CSRF
-    // token (issue #426).
+    // ── Static assets: serve immediately without auth ──────────────
+    // Static resources (CSS, JS, images) are served directly from the
+    // embedded public/ directory without requiring authentication.
+    // This prevents 302 redirects to /login for asset requests.
+    let trimmed_path = path.trim_start_matches('/');
+    if trimmed_path.starts_with("assets/") {
+        return Ok(match serve_static_asset(trimmed_path) {
+            Some(resp) => resp,
+            // No session is resolved this early, so the 404 page carries
+            // no CSRF token — a missing asset is not a page an
+            // operator signs out from (issue #426).
+            None => not_found(lang, ""),
+        });
+    }
+
+    // Browsers ask for `/favicon.ico` on their own. The admin listener
+    // would otherwise redirect that request to `/login`.
+    if trimmed_path == "favicon.ico" {
+        return Ok(match serve_static_asset("assets/favicon.ico") {
+            Some(resp) => resp,
+            None => not_found(lang, ""),
+        });
+    }
+
+    // ── Auth check ──────────────────────────────────────────────────
+    // The session of this request. It is resolved here, before the
+    // routes: the 404 page carries the account menu, and the sign-out
+    // form in it needs the session's CSRF token (issue #426).
     let parsed_cookie = cookie_header.and_then(state::parse_session_cookie);
     let session_token = match parsed_cookie {
         Some(t) if sessions.validate(&t).await => Some(t),
@@ -86,28 +110,6 @@ pub async fn handle(
         String::new()
     };
 
-    // ── Static assets: serve immediately without auth ──────────────
-    // Static resources (CSS, JS, images) are served directly from the
-    // embedded public/ directory without requiring authentication.
-    // This prevents 302 redirects to /login for asset requests.
-    let trimmed_path = path.trim_start_matches('/');
-    if trimmed_path.starts_with("assets/") {
-        return Ok(match serve_static_asset(trimmed_path) {
-            Some(resp) => resp,
-            None => not_found(lang, &csrf_token),
-        });
-    }
-
-    // Browsers ask for `/favicon.ico` on their own. The admin listener
-    // would otherwise redirect that request to `/login`.
-    if trimmed_path == "favicon.ico" {
-        return Ok(match serve_static_asset("assets/favicon.ico") {
-            Some(resp) => resp,
-            None => not_found(lang, &csrf_token),
-        });
-    }
-
-    // ── Auth check ──────────────────────────────────────────────────
     // Only the login page is publicly accessible. Everything else (UI,
     // /api) requires a session — including the language switcher, which
     // writes the language cookie (issue #419).
