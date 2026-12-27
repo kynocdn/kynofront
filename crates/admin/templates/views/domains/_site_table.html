@@ -28,7 +28,10 @@
         </td>
         <td class="px-4 py-3">
           <div class="flex items-center justify-end gap-1">
-            <a href="/domains/{{ self.domain_encoded(domain.domain) }}/edit"
+            {# The Edit link carries the source site, so the form's back
+               link, its Cancel button and the redirect after a successful
+               save all return here (issue #426). #}
+            <a href="/domains/{{ self.domain_encoded(domain.domain) }}/edit?site={{ self.site_name_encoded() }}"
               class="text-slate-400 dark:text-slate-400 hover:text-accent-500 p-1.5 rounded hover:bg-accent-50 dark:hover:bg-accent-500/10 transition-colors"
               title="{{ lang.t("common.edit") }}"
               aria-label="{{ lang.tf("domains.table.edit_aria", [("name", domain.domain.as_str())]) }}">
@@ -68,7 +71,9 @@
         {% endif %}
       </div>
       <div class="flex gap-1">
-        <a href="/domains/{{ self.domain_encoded(domain.domain) }}/edit"
+        {# The Edit link carries the source site, like the row's link
+           above (issue #426). #}
+        <a href="/domains/{{ self.domain_encoded(domain.domain) }}/edit?site={{ self.site_name_encoded() }}"
           class="flex-1 text-center text-sm text-accent-600 dark:text-accent-400 hover:text-accent-700 dark:hover:text-accent-300 border border-accent-200 dark:border-accent-500/30 hover:bg-accent-50 dark:hover:bg-accent-500/10 rounded-lg py-1.5 transition-colors">{{ lang.t("common.edit") }}</a>
         {# The card is the target on a narrow viewport (issue #426). #}
         <button hx-delete="/api/domains/{{ domain.domain }}"

@@ -1735,10 +1735,6 @@ fn the_site_domain_page_offers_the_scoped_new_domain_form() {
 
     // Every row can be edited.
     assert!(
-        html.contains(r#"href="/domains/www.example.com/edit""#),
-        "the row must carry the Edit link: {html}"
-    );
-    assert!(
         html.contains(r#"aria-label="Edit www.example.com""#),
         "the Edit link must name its domain: {html}"
     );
@@ -1756,6 +1752,21 @@ fn the_site_domain_page_offers_the_scoped_new_domain_form() {
     assert!(
         html.contains(r#"hx-swap="delete""#),
         "the delete button must swap the target away: {html}"
+    );
+}
+
+/// The site's Edit link carries the source site.
+///
+/// Without the parameter the edit form has no source site: its back
+/// link, its Cancel button and the redirect after a save all leave for
+/// the global list instead of the site's own (issue #426).
+#[test]
+fn the_site_domain_page_links_to_the_scoped_edit_form() {
+    let html = site_domains_page();
+
+    assert!(
+        html.contains(r#"href="/domains/www.example.com/edit?site=alpha""#),
+        "the Edit link must carry the source site: {html}"
     );
 }
 

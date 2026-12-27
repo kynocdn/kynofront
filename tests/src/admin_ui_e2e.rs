@@ -6498,6 +6498,43 @@ fn submit_button<'a>(doc: &'a Html) -> Option<scraper::ElementRef<'a>> {
     doc.select(&sel).next()
 }
 
+/// The Edit link a page carries for one domain.
+///
+/// The link is read out of the rendered page instead of being written by
+/// hand, so a test that follows it walks the URL the operator actually
+/// clicks (issue #426).
+fn edit_link_href(body: &str, domain: &str) -> Option<String> {
+    let doc = Html::parse_document(body);
+    let sel = Selector::parse("a[href*=\"/edit\"]").expect("the selector parses");
+    doc.select(&sel)
+        .find(|el| {
+            el.value()
+                .attr("href")
+                .map(|href| href.contains(domain))
+                .unwrap_or(false)
+        })
+        .and_then(|el| el.value().attr("href").map(|href| href.to_string()))
+}
+
+/// The value of a hidden input of the page's form.
+fn hidden_field(body: &str, name: &str) -> Option<String> {
+    let doc = Html::parse_document(body);
+    let sel = Selector::parse(&format!("input[type=hidden][name=\"{name}\"]"))
+        .expect("the selector parses");
+    doc.select(&sel)
+        .next()
+        .and_then(|el| el.value().attr("value").map(|value| value.to_string()))
+}
+
+/// The action of the domain form on the page.
+fn form_action(body: &str) -> Option<String> {
+    let doc = Html::parse_document(body);
+    let sel = Selector::parse("form#domains-form").expect("the selector parses");
+    doc.select(&sel)
+        .next()
+        .and_then(|el| el.value().attr("action").map(|action| action.to_string()))
+}
+
 /// Create a site and return its name.
 async fn make_site(client: &AdminClient, name: &str) {
     let page = client
@@ -7264,10 +7301,11 @@ async fn the_site_domain_page_removes_the_row_it_deletes() {
         .await
         .unwrap();
 
-    // The row can be edited.
+    // The row can be edited, and the edit form comes back to this
+    // page: the link carries the source site (issue #426).
     assert!(
-        body.contains(r#"href="/domains/row-action.example.com/edit""#),
-        "the row must carry the Edit link: {body}"
+        body.contains(r#"href="/domains/row-action.example.com/edit?site=row-action-site""#),
+        "the row must carry the Edit link to the scoped form: {body}"
     );
 
     // The delete button removes the row — the table row on a desktop
@@ -7391,22 +7429,50 @@ async fn the_updated_domain_returns_to_the_site_it_came_from() {
         .await
         .unwrap();
 
-    // Edited from the site's domain page: back to that page.
-    let edit = client
-        .get("/domains/edit-return.example.com/edit?site=edit-return-site")
+    // Edited from the site's domain page: back to that page. The link
+    // is read out of that page, so the test walks the URL the operator
+    // actually clicks (issue #426).
+    let site_page = client
+        .get("/site/edit-return-site/domains")
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
+    let edit_href = edit_link_href(&site_page, "edit-return.example.com")
+        .expect("the site's domain page must carry an Edit link");
+    assert_eq!(
+        edit_href, "/domains/edit-return.example.com/edit?site=edit-return-site",
+        "the Edit link must carry the source site"
+    );
+
+    let edit = client.get(&edit_href).await.unwrap().text().await.unwrap();
+
+    // The scoped form leaves for the site's own list.
+    assert!(
+        edit.contains(r#"href="/site/edit-return-site/domains""#),
+        "the form must leave for the site's own domain list: {edit}"
+    );
+    assert_eq!(
+        hidden_field(&edit, "next_site").as_deref(),
+        Some("edit-return-site"),
+        "the form must carry the source site"
+    );
+
+    // The save posts what the form carries and lands on the site's own
+    // domain list.
+    let action = form_action(&edit).expect("the form must have an action");
+    let domain = hidden_field(&edit, "domain").unwrap_or_default();
+    let site_name = hidden_field(&edit, "site_name").unwrap_or_default();
+    let next_site = hidden_field(&edit, "next_site").unwrap_or_default();
     let csrf = client.csrf_token(&edit).unwrap_or_default();
     let resp = client
         .post_form(
-            "/api/domains/edit-return.example.com/edit",
+            &action,
             &[
-                ("domain", "edit-return.example.com"),
-                ("site_name", "edit-return-site"),
-                ("next_site", "edit-return-site"),
+                ("domain", domain.as_str()),
+                ("site_name", site_name.as_str()),
+                ("next_site", next_site.as_str()),
                 ("_csrf", &csrf),
             ],
         )

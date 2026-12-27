@@ -143,10 +143,11 @@ pub fn parse_domain_form(
 /// The operator's input is not lost: the typed domain, the chosen
 /// options and the source site all come back with the form.
 ///
-/// The checkboxes are stored as *presence*, not as a value: an absent
-/// checkbox means "the operator cleared it", and the two render paths
-/// read that differently — a create form falls back to its default, an
-/// edit form to the stored row.
+/// The checkboxes are stored as *presence*, not as a value: a checked
+/// box is a submitted field, an absent one is not. The parser decides
+/// what an absent box means — the stored row on an update, the create
+/// default on a create — and the re-renders show what the save will
+/// apply, so the form never states a state the save ignores.
 struct FormValues {
     /// The typed domain.
     domain: String,
@@ -565,8 +566,15 @@ async fn render_create_page_with_error(
         })
         .await;
     // A source site locks the site field; without one the dropdown
-    // stays unlocked and keeps the operator's choice.
-    let (locked_site, selected_site) = match &values.return_site {
+    // stays unlocked and keeps the operator's choice. A source site
+    // that names no site locks nothing: the form would point the
+    // operator at a page that does not exist (issue #426).
+    let source_site = values
+        .return_site
+        .as_ref()
+        .filter(|name| sites.iter().any(|site| &site.name == *name))
+        .cloned();
+    let (locked_site, selected_site) = match &source_site {
         Some(site) => (Some(site.clone()), Some(site.clone())),
         None => (
             None,
@@ -580,13 +588,17 @@ async fn render_create_page_with_error(
         active_nav: "domains",
         preselected_site: selected_site,
         preselected_site_name: locked_site,
-        return_site: values.return_site.clone(),
+        return_site: source_site,
         domain_value: values.domain.clone(),
         dns_provider_value: values.dns_provider.clone().unwrap_or_default(),
         auto_issue_checked: values.auto_issue_present,
         edit_domain: None,
         current_auto_issue: values.auto_issue_present,
-        enabled_checked: values.enabled_present,
+        // `parse_domain_form` reads an absent `enabled` on create as
+        // the create default — true — so the form shows the state the
+        // save will apply. The parser is shared with the published
+        // `/api/v1/` API and is not changed here (issue #426).
+        enabled_checked: true,
         challenge_kind_value: values.challenge_kind.clone().unwrap_or_default(),
         action: "create",
         lang,

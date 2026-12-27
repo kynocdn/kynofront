@@ -373,10 +373,14 @@ table has three columns — domain, status and the row's actions — and
 no "site" column: the site's name is in the title and in the
 breadcrumb already.
 
-The row actions are the ones of the global list: an **Edit** link to
-`/domains/{domain}/edit`, and a delete button that removes the whole
-row (`hx-target="closest tr"`) or the whole card on a narrow viewport
-(`hx-target="closest .p-4"`).
+The row actions are the ones of the global list: a delete button that
+removes the whole row (`hx-target="closest tr"`) or the whole card on
+a narrow viewport (`hx-target="closest .p-4"`), and an **Edit** link
+to `/domains/{domain}/edit?site={name}`. The link carries the site,
+so the edit form comes back here — its back link, its Cancel button
+and the redirect after a save all land on `/site/{name}/domains`. The
+same link on the global list carries no site and leaves for
+`/domains`.
 
 The page's **New domain** action is a link to
 `/domains/new?site={name}` — the standard new-domain form page,
