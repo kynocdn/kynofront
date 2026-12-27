@@ -48,10 +48,23 @@ Two things about askama 0.16 that the templates rely on:
 
 ## Form pages
 
-The six form pages share one skeleton — a page-level form header, the
-error summary below it and the form body under that. That skeleton and
-every page shape that sits on it are described in
+The form pages share one skeleton — a **title row** (the title and its
+subtitle on the left, the form's buttons on the right), the error
+summary below it and the form body under that. That skeleton and every
+page shape that sits on it are described in
 [the UI/UX specification](./ui-ux.md).
+
+The title row lives **outside** the `<form>`: the submit button is tied
+to the form with the HTML5 `form` attribute, and the form carries the
+matching `id` (`sites-form`, `domains-form`, `dns-form`, `tun-form`,
+`certs-form`; the settings page names the open panel's form instead).
+The browser resolves the button to that form through the attribute, so
+the button stays the form's default button and the Enter key in a
+field still submits the form. The four hooks are
+`data-form-toolbar`, `data-form-toolbar-actions`, `data-form-header`
+and `data-form-header-nav` — the last two belong to the sticky
+navigation bar, which only the pages with a navigation of their own
+carry.
 
 The **fields** of a form live in a fragment of their own
 (`views/<resource>/_fields.html`), and the shell includes them. The
@@ -70,13 +83,15 @@ Use only for **non-row-level** flows where the user expects a fresh
 page after submit: `New`, `Edit`, login/logout, "Reload configuration".
 
 ```html
-<form method="POST" action="/sites/new" class="card p-6">
+<form id="sites-form" method="POST" action="/sites/new">
   {% include "components/_csrf.html" %}
   {# the form body — see the UI/UX specification #}
   {% include "views/sites/_form_fields.html" %}
 </form>
 ```
 
+- The `id` is what the title row's submit button names through its
+  `form` attribute — the button sits outside the form.
 - `components/_csrf.html` emits `<input type="hidden" name="_csrf" value="__CSRF__">`.
 - The server CSRF check (`lib.rs:99`) requires the token in the form
   body or query string and rejects with 403 otherwise.

@@ -8,16 +8,19 @@
     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
     {{ lang.t("common.back_to_dns") }}
   </a>
-  <h1 id="dns-form-title" class="mt-2 text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">{{ lang.t("dns.edit.title") }}</h1>
-  <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ lang.t("dns.edit.subtitle") }}</p>
 
-  {# The form body carries the form header, the error summary and the
-     two blocks of fields — see views/dns/_form_fields.html. #}
+  {# The title row: the heading and the form's buttons on one line. The
+     row sits outside the form, so the submit button is tied to it with
+     the HTML5 `form` attribute — see views/dns/_page_header.html. #}
+  {% include "views/dns/_page_header.html" %}
+
+  {# The form body carries the error summary and the two blocks of
+     fields — see views/dns/_form_fields.html. #}
   {# `novalidate`: the browser must not refuse to submit the form because
      a control it cannot show is empty — the credential panel of the
      other kinds is `hidden`. The server validates every field of these
      forms anyway. #}
-  <form method="POST" novalidate action="{{ self.form_action() }}" class="mt-6" data-dns-form>
+  <form id="dns-form" method="POST" novalidate action="{{ self.form_action() }}" data-dns-form>
     {% include "components/_csrf.html" %}
     {% include "views/dns/_form_fields.html" %}
   </form>

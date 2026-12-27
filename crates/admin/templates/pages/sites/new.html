@@ -4,18 +4,17 @@
 
 {% block content %}
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
-  <div class="mb-6">
-    <a href="/sites" class="text-sm text-slate-600 dark:text-slate-300 hover:text-accent-500 inline-flex items-center gap-1">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-      {{ lang.t("common.back_to_sites") }}
-    </a>
-    <h1 id="site-form-title" class="mt-2 text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">{{ lang.t("sites.new.title") }}</h1>
-    <p class="text-slate-600 dark:text-slate-300 text-sm md:text-base mt-1">
-      {{ lang.t("sites.new.subtitle") }}
-    </p>
-  </div>
+  <a href="/sites" class="text-sm text-slate-600 dark:text-slate-300 hover:text-accent-500 inline-flex items-center gap-1">
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+    {{ lang.t("common.back_to_sites") }}
+  </a>
 
-  {# The form body carries the form header, the panels and the error
+  {# The title row: the heading and the form's buttons on one line. The
+     row sits outside the form, so the submit button is tied to it with
+     the HTML5 `form` attribute — see views/sites/_page_header.html. #}
+  {% include "views/sites/_page_header.html" %}
+
+  {# The form body carries the tab strip, the panels and the error
      summary — see views/sites/_form_fields.html. The `tab` rides along
      in the action so a failed submission comes back to the tab the
      operator was on. #}
@@ -24,7 +23,7 @@
      is `hidden`, and a `required` control inside it would block the
      submit with a message the operator never sees. The server validates
      every field of these forms anyway. #}
-  <form method="POST" novalidate action="/sites/new?tab={{ active_tab }}" data-backend-form>
+  <form id="sites-form" method="POST" novalidate action="/sites/new?tab={{ active_tab }}" data-backend-form>
     {% include "components/_csrf.html" %}
     {% include "views/sites/_form_fields.html" %}
   </form>

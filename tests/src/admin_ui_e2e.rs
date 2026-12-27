@@ -6485,10 +6485,13 @@ fn is_hidden(el: &scraper::ElementRef) -> bool {
 }
 
 /// The submit button of a form page.
+///
+/// The button lives in the page's **title row**, which is outside the
+/// `<form>` (issue #422), so it is looked up by the title row's hook and
+/// not by the form.
 fn submit_button<'a>(doc: &'a Html) -> Option<scraper::ElementRef<'a>> {
-    // The header carries the logout form, so the button is looked up
-    // in the page's own `<main>`.
-    let sel = Selector::parse("main form button[type=submit]").expect("the selector parses");
+    let sel = Selector::parse("main [data-form-toolbar-actions] button[type=submit]")
+        .expect("the selector parses");
     doc.select(&sel).next()
 }
 
@@ -6634,8 +6637,8 @@ async fn the_form_pages_carry_their_tabs_and_panels() {
 
 /// The submit button lives **outside** every panel.
 ///
-/// The form header is the first thing in the form and carries no panel
-/// of its own: the operator sees the button on every tab.
+/// The title row is above the form, and the form's own body holds no
+/// submit button of its own: the operator sees the button on every tab.
 #[tokio::test]
 async fn the_submit_button_lives_outside_every_panel() {
     let ngx = start_ngx().await;
@@ -6656,16 +6659,16 @@ async fn the_submit_button_lives_outside_every_panel() {
             submit_button(&doc).is_some(),
             "{path} must render a submit button"
         );
-        // The button sits in the form header, and the header sits
+        // The button sits in the title row, and the title row sits
         // outside every panel: no submit button is inside a panel.
         assert_eq!(
             doc.select(
-                &Selector::parse("[data-form-header-actions] button[type=submit]")
+                &Selector::parse("[data-form-toolbar-actions] button[type=submit]")
                     .expect("the selector parses")
             )
             .count(),
             1,
-            "{path} must render the submit button in its form header"
+            "{path} must render the submit button in its title row"
         );
         assert_eq!(
             doc.select(
@@ -6872,13 +6875,16 @@ async fn the_tab_links_carry_the_tab_and_the_page_path() {
     }
 }
 
-/// Every form page carries the page-level **form header** (issue #396).
+/// Every form page carries the page-level **title row** (issue #422).
 ///
-/// The header is the page's own bar: the navigation on the left, the
-/// form's buttons on the right. It replaces the bottom action bar, so
-/// the operator finds the save button in the same place on every page.
+/// The title row is the heading on the left and the form's buttons on
+/// the right, on one line: the operator's eye does not have to cross
+/// the page to find the save button. The two pages that carry a
+/// page-level navigation (the site form's tab strip and the settings
+/// subnav) keep a sticky bar above the form; the four short forms
+/// carry no bar at all.
 #[tokio::test]
-async fn every_form_page_carries_the_form_header() {
+async fn every_form_page_carries_the_form_toolbar() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
@@ -6894,24 +6900,25 @@ async fn every_form_page_carries_the_form_header() {
         let body = client.get(path).await.unwrap().text().await.unwrap();
         let doc = Html::parse_document(&body);
         assert_eq!(
-            doc.select(&Selector::parse("[data-form-header]").unwrap())
+            doc.select(&Selector::parse("[data-form-toolbar]").unwrap())
                 .count(),
             1,
-            "{path} must render exactly one form header: {body}"
+            "{path} must render exactly one title row: {body}"
         );
-        // The header has two slots: the page's navigation and the
-        // form's buttons.
+        // The row has two slots: the heading and the buttons.
         assert_eq!(
-            doc.select(&Selector::parse("[data-form-header-nav]").unwrap())
+            doc.select(&Selector::parse("[data-form-toolbar] h1").unwrap())
                 .count(),
             1,
-            "{path} must render the navigation slot of the form header"
+            "{path} must carry the heading in its title row: {body}"
         );
         assert_eq!(
-            doc.select(&Selector::parse("[data-form-header-actions]").unwrap())
-                .count(),
+            doc.select(
+                &Selector::parse("[data-form-toolbar] [data-form-toolbar-actions]").unwrap()
+            )
+            .count(),
             1,
-            "{path} must render the actions slot of the form header"
+            "{path} must carry the buttons in its title row: {body}"
         );
         // The old bottom action bar is gone.
         assert_eq!(
@@ -6920,26 +6927,51 @@ async fn every_form_page_carries_the_form_header() {
             0,
             "{path} must not draw the old action bar any more"
         );
-        // The buttons come before the first panel: the operator sees
-        // them without scrolling into the form.
+        // The heading comes before the buttons, and the row comes
+        // before the form: the heading is a page heading and the
+        // buttons are tied to the form with the `form` attribute.
+        // Both offsets are taken **inside** the title row, so a heading
+        // elsewhere on the page cannot satisfy the first check.
         let page = without_noscript(&body);
-        let actions_at = page
-            .find("data-form-header-actions")
-            .expect("the form header must carry its actions slot");
-        if let Some(panel_at) = page.find("data-tab-panel") {
-            assert!(
-                actions_at < panel_at,
-                "{path} must put the form header before the panels: {body}"
-            );
-        }
+        let toolbar_at = page
+            .find("data-form-toolbar")
+            .expect("the page carries a title row");
+        let heading_at = page[toolbar_at..]
+            .find("<h1")
+            .map(|at| at + toolbar_at)
+            .expect("the title row carries a heading");
+        let actions_at = page[toolbar_at..]
+            .find("data-form-toolbar-actions")
+            .map(|at| at + toolbar_at)
+            .expect("the title row carries the buttons");
+        assert!(
+            heading_at < actions_at,
+            "{path} must put the heading before the buttons: {body}"
+        );
+        // The row sits outside the form it submits. The page's own form
+        // is found by the id the submit button names — the layout
+        // carries a logout form of its own.
+        let form_id = submit_button(&doc)
+            .and_then(|button| button.value().attr("form"))
+            .unwrap_or_else(|| panic!("{path} must render a submit button that names its form"));
+        let form_id_at = page
+            .find(&format!("id=\"{form_id}\""))
+            .unwrap_or_else(|| panic!("{path} must carry the form {form_id}: {body}"));
+        let form_at = page[..form_id_at]
+            .rfind("<form")
+            .unwrap_or_else(|| panic!("{path} must carry the form {form_id}: {body}"));
+        assert!(
+            actions_at < form_at,
+            "{path} must put the title row outside its form: {body}"
+        );
     }
 }
 
-/// The site form's header sticks below the top bar.
+/// The site form's navigation bar sticks below the top bar.
 ///
-/// The top bar is 60 pixels tall (`h-[60px]`), so the header sticks
-/// at 60. The buttons sit above the tabs, and the bot filter row
-/// sticks below the stacked header.
+/// The top bar is 60 pixels tall (`h-[60px]`), so the bar sticks
+/// at 60. It carries the tab strip only — the buttons live in the
+/// title row above the form — and the bot filter row sticks below it.
 #[tokio::test]
 async fn the_site_form_header_sticks_below_the_application_bar() {
     let ngx = start_ngx().await;
@@ -6963,15 +6995,22 @@ async fn the_site_form_header_sticks_below_the_application_bar() {
             classes.contains(&"sticky") && classes.contains(&"top-[60px]"),
             "the form header of {path} must stick below the top bar: {classes:?}"
         );
-        let actions_at = body
-            .find("data-form-header-actions")
-            .unwrap_or_else(|| panic!("{path} must carry the form header actions"));
-        let nav_at = body
-            .find("data-form-header-nav")
-            .unwrap_or_else(|| panic!("{path} must carry the form header navigation"));
-        assert!(
-            actions_at < nav_at,
-            "the form header of {path} must put the buttons above the tabs: {body}"
+        // The bar carries the navigation and nothing else: the buttons
+        // moved to the title row (issue #422).
+        assert_eq!(
+            doc.select(
+                &Selector::parse("[data-form-header] [data-form-header-nav]")
+                    .expect("the selector parses")
+            )
+            .count(),
+            1,
+            "the form header of {path} must carry the navigation slot"
+        );
+        assert_eq!(
+            doc.select(&Selector::parse("[data-form-header] button").expect("the selector parses"))
+                .count(),
+            0,
+            "the form header of {path} must not carry the buttons: {body}"
         );
         assert!(
             classes.iter().any(|c| c.starts_with("bg-")),
@@ -7141,14 +7180,14 @@ async fn the_form_buttons_say_create_or_update() {
     ] {
         let body = client.get(path).await.unwrap().text().await.unwrap();
         let doc = Html::parse_document(&body);
-        let header = doc
-            .select(&Selector::parse("[data-form-header-actions]").unwrap())
+        let actions = doc
+            .select(&Selector::parse("[data-form-toolbar-actions]").unwrap())
             .next()
-            .expect("the page must render a form header");
-        let cancel = header
+            .expect("the page must render a title row");
+        let cancel = actions
             .select(&Selector::parse("a").unwrap())
             .next()
-            .expect("the form header must carry a cancel link");
+            .expect("the title row must carry a cancel link");
         assert_eq!(
             cancel.value().attr("href"),
             Some(list),
@@ -7685,8 +7724,10 @@ async fn the_bot_list_spans_the_page_and_its_filter_row_sticks() {
         "the table must be a descendant of the bot list"
     );
 
-    // The filter row sticks right below the form header: 60 pixels for
-    // the top bar plus 91 pixels for the stacked header.
+    // The filter row sticks right below the navigation bar: 60 pixels
+    // for the top bar plus 38 pixels for the bar, which carries the
+    // tab strip only. The 38 is the bar's measured height (the tab row
+    // and the rule under it), and the two offsets have to move with it.
     let row = doc
         .select(&Selector::parse("[data-bot-list] div").unwrap())
         .find(|el| {
@@ -7696,9 +7737,24 @@ async fn the_bot_list_spans_the_page_and_its_filter_row_sticks() {
                 .unwrap_or_default()
                 .split_whitespace()
                 .collect();
-            classes.contains(&"sticky") && classes.contains(&"top-[151px]")
+            classes.contains(&"sticky")
+                && classes.contains(&"top-[98px]")
+                && classes.contains(&"lg:top-[38px]")
         })
-        .expect("the bot filter row must stick below the form header");
+        .expect("the bot filter row must stick below the navigation bar");
+    // The wide viewport has no top bar, so the row sticks at the bar's
+    // own height; on a narrow one it sticks below the 60-pixel top
+    // bar as well. 98 = 60 + 38.
+    let row_classes: Vec<&str> = row
+        .value()
+        .attr("class")
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    assert!(
+        row_classes.contains(&"top-[98px]") && row_classes.contains(&"lg:top-[38px]"),
+        "the filter row must stick at 60 + 38 = 98 and at 38: {row_classes:?}"
+    );
     assert!(
         row.select(&Selector::parse("[data-bot-filter]").unwrap())
             .next()
@@ -7794,13 +7850,14 @@ async fn the_rate_limit_panel_groups_its_numbers_in_three_groups() {
     }
 }
 
-/// The settings page saves from the form header.
+/// The settings page saves from the title row.
 ///
-/// The header carries the three panels' navigation on the left and the
-/// save key on the right. The save key submits the **open** panel's
-/// form, and the panel's own column carries the description only.
+/// The title row carries the save key on the right, and the sticky bar
+/// below it carries the three panels' navigation. The save key submits
+/// the **open** panel's form, and the panel's own column carries the
+/// description only.
 #[tokio::test]
-async fn the_settings_page_saves_from_the_form_header() {
+async fn the_settings_page_saves_from_the_title_row() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
@@ -7819,7 +7876,7 @@ async fn the_settings_page_saves_from_the_form_header() {
             .unwrap();
         let doc = Html::parse_document(&body);
 
-        // The left slot carries the three panels' navigation.
+        // The sticky bar carries the three panels' navigation.
         let nav = doc
             .select(&Selector::parse("[data-form-header-nav]").unwrap())
             .next()
@@ -7842,12 +7899,12 @@ async fn the_settings_page_saves_from_the_form_header() {
             );
         }
 
-        // The right slot carries the save key, and it submits the open
+        // The title row carries the save key, and it submits the open
         // panel's form.
         let save = doc
-            .select(&Selector::parse("[data-form-header-actions] button[type=submit]").unwrap())
+            .select(&Selector::parse("[data-form-toolbar-actions] button[type=submit]").unwrap())
             .next()
-            .expect("the settings page must carry a save key in its form header");
+            .expect("the settings page must carry a save key in its title row");
         assert_eq!(
             save.value().attr("form"),
             Some(form_id),
@@ -7858,6 +7915,19 @@ async fn the_settings_page_saves_from_the_form_header() {
                 .count(),
             1,
             "the form the save key names must be on the page: {body}"
+        );
+        // The title row is above the form: the save key is tied to the
+        // form with the `form` attribute, not a descendant of it.
+        let page = without_noscript(&body);
+        let save_at = page
+            .find(&format!("form=\"{form_id}\""))
+            .expect("the save key must name its form");
+        let form_at = page
+            .find(&format!("id=\"{form_id}\""))
+            .expect("the page must name the form");
+        assert!(
+            save_at < form_at,
+            "the save key of the settings page must sit outside its form: {body}"
         );
 
         // The panels' left column carries the description and nothing
