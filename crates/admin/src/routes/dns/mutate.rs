@@ -61,7 +61,17 @@ pub fn parse_dns_provider_form(
     let kind_str = params.get("kind").cloned().unwrap_or_default();
     let kind = DnsProviderKind::from_str(&kind_str)?;
     let enabled = params.get("enabled").map(|_| true).unwrap_or(false);
-    let config = assemble_config(kind, params, existing.map(|p| p.config.as_str()), lang)?;
+    // The stored blob belongs to the stored kind: a write that
+    // changes the kind needs the credentials of the **new** kind, so
+    // the old blob is not merged into it (issue #432).
+    let config = assemble_config(
+        kind,
+        params,
+        existing
+            .filter(|p| p.kind == kind)
+            .map(|p| p.config.as_str()),
+        lang,
+    )?;
     Ok(DnsProviderForm {
         name: name.to_string(),
         kind,
@@ -82,14 +92,22 @@ pub async fn handle_create(
     // The name is the provider's key: a second provider under a name
     // that is taken would overwrite the first one's credentials, and
     // the operator would never learn it happened (issue #432).
+    //
+    // The read below only picks the **message** — the write itself
+    // refuses a name that is taken, so a failed read cannot let a
+    // write through.
     let taken = {
         // The read runs on the blocking pool (issue #254).
         let key = name.clone();
-        app.with_db_or(move |db| {
-            pangolin_core::db::get_dns_provider(db, &key)
-                .unwrap_or(None)
-                .is_some()
-        })
+        app.with_db_or(
+            move |db| match pangolin_core::db::get_dns_provider(db, &key) {
+                Ok(row) => row.is_some(),
+                Err(e) => {
+                    log::warn!("dns: the provider '{key}' could not be read: {e}");
+                    false
+                }
+            },
+        )
         .await
     };
     if taken {
@@ -113,14 +131,21 @@ pub async fn handle_create(
         created_at: now,
         updated_at: now,
     };
-    // The write runs on the blocking pool (issue #254).
+    // The write runs on the blocking pool (issue #254). The insert
+    // refuses a name that is taken, so the name is decided by the
+    // database and not by the read above.
     let result = app
-        .with_db_res(move |db| pangolin_core::db::upsert_dns_provider(db, &p))
+        .with_db_res(move |db| pangolin_core::db::create_dns_provider(db, &p))
         .await;
     match result {
-        Ok(()) => {
+        Ok(true) => {
             app.reload_indexes().await;
             Ok(redirect_response("/dns"))
+        }
+        // The name was taken between the read and the write.
+        Ok(false) => {
+            let error = lang.tf("dns.error.name_taken", [("name", name.as_str())]);
+            render_create_page_with_error(app, &error, csrf, lang)
         }
         Err(e) => render_create_page_with_error(app, &format!("Database error: {e}"), csrf, lang),
     }
@@ -228,21 +253,26 @@ pub async fn handle_test(app: &Arc<App>, body: &[u8], lang: Lang) -> http::Resul
     };
 
     let name = params.get("name").cloned().unwrap_or_default();
-    let existing_config = if !name.is_empty() {
+    let existing = if !name.is_empty() {
         // The read runs on the blocking pool (issue #254).
         let key = name.clone();
-        app.with_db_or(move |db| {
-            pangolin_core::db::get_dns_provider(db, &key)
-                .ok()
-                .flatten()
-                .map(|p| p.config)
-        })
-        .await
+        app.with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).ok().flatten())
+            .await
     } else {
         None
     };
 
-    let config = match assemble_config(kind, &params, existing_config.as_deref(), lang) {
+    // The stored blob belongs to the stored kind: a probe for another
+    // kind does not borrow it (issue #432).
+    let config = match assemble_config(
+        kind,
+        &params,
+        existing
+            .as_ref()
+            .filter(|p| p.kind == kind)
+            .map(|p| p.config.as_str()),
+        lang,
+    ) {
         Ok(c) => c,
         Err(e) => return Ok(test_json(false, &e)),
     };

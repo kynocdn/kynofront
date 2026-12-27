@@ -980,6 +980,32 @@ pub fn upsert_dns_provider(conn: &Connection, p: &DnsProvider) -> rusqlite::Resu
     Ok(())
 }
 
+/// Create a DNS provider — but only when its name is free.
+///
+/// The name is the credential's key, so a name that is taken is not
+/// overwritten: the database itself refuses the insert
+/// (`ON CONFLICT DO NOTHING`). Deciding it here rather than in a
+/// prior read closes the window in which two creates of the same name
+/// both believe the name is free (issue #432).
+///
+/// Returns `false` when the name was taken and nothing was written.
+pub fn create_dns_provider(conn: &Connection, p: &DnsProvider) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "INSERT INTO dns_providers (name, kind, enabled, config, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(name) DO NOTHING",
+        params![
+            p.name,
+            p.kind.to_string(),
+            p.enabled as i32,
+            p.config,
+            p.created_at.to_rfc3339(),
+            p.updated_at.to_rfc3339(),
+        ],
+    )?;
+    Ok(n > 0)
+}
+
 /// Delete a DNS provider **and** the domains that referenced it.
 ///
 /// The two statements run in one transaction: a domain that pointed at

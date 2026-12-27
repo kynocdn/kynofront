@@ -663,5 +663,14 @@ pub fn database_error(e: impl std::fmt::Display) -> ApiError {
     ApiError::internal(format!("the database write failed: {e}"))
 }
 
+/// The error of a failed database read.
+///
+/// A read that decides what a write does is reported instead of being
+/// read as "the row is not there": a failed read would otherwise
+/// turn a replacement into a creation (issue #432).
+pub fn database_read_error(e: impl std::fmt::Display) -> ApiError {
+    ApiError::internal(format!("the database read failed: {e}"))
+}
+
 #[cfg(test)]
 mod tests;

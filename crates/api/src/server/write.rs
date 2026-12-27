@@ -487,19 +487,27 @@ pub async fn update_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
 /// parse, because the parameter map cannot tell "absent" from
 /// "explicitly false" (see `put_presence_flag`): an omitted flag and
 /// an explicit `false` have to end up differently.
+///
+/// The name the write is about is the path's on an update and the
+/// body's on a create — the body never moves a credential.
 async fn write_dns_provider(ctx: &Ctx<'_>, name: &str, dto: DnsProviderDto) -> ApiResponse {
+    // The read decides whether the write creates the credential or
+    // replaces it, so a failed read is an error and not "the row is
+    // not there": a write that took the create branch on a failed
+    // read would answer `201` for a credential that was replaced.
     let existing = {
         let key = name.to_string();
-        ctx.state
+        match ctx
+            .state
             .app
-            .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
+            .with_db_res(move |db| pangolin_core::db::get_dns_provider(db, &key))
             .await
+        {
+            Ok(row) => row,
+            Err(e) => return ApiResponse::error(&read::database_read_error(e)),
+        }
     };
     let mut params = dto.to_params();
-    // The parser reads the name from its argument — the path on an
-    // update, the body on a create — so the map's copy of it is not
-    // used.
-    params.remove("name");
     let enabled = match &existing {
         Some(row) => {
             // A replacement that does not mention the kind keeps the
@@ -550,8 +558,15 @@ async fn write_dns_provider(ctx: &Ctx<'_>, name: &str, dto: DnsProviderDto) -> A
     }
     ctx.state.app.reload_indexes().await;
     // The write created the credential or replaced it — the status
-    // says which.
-    let status = if existing.is_some() { 200 } else { 201 };
+    // says which. A replacement overwrites the credentials the
+    // operator may have set locally, so it leaves a trace in the
+    // log.
+    let status = if existing.is_some() {
+        log::info!("api: the DNS provider '{name}' was replaced");
+        200
+    } else {
+        201
+    };
     ApiResponse::json_of(status, &crate::dto::views::DnsProviderView::of(&provider))
 }
 

@@ -151,6 +151,33 @@ fn refusal(
     }
 }
 
+/// A write that changes the kind needs the credentials of the new
+/// kind.
+///
+/// The stored blob belongs to the stored kind: a replacement that
+/// switches kinds must not carry the old kind's secret over, and the
+/// new kind's credentials are required instead (issue #432).
+#[test]
+fn a_write_that_changes_the_kind_needs_the_new_kinds_credentials() {
+    let now = chrono::Utc::now();
+    let existing = pangolin_core::types::DnsProvider {
+        name: "cf".into(),
+        kind: DnsProviderKind::Cloudflare,
+        enabled: true,
+        config: r#"{"api_token":"the-secret"}"#.into(),
+        created_at: now,
+        updated_at: now,
+    };
+    // The kind changes to Aliyun and the new kind's secret is
+    // missing: the stored Cloudflare token does not fill the gap.
+    let message = refusal(
+        &params(&[("kind", "aliyun"), ("access_key_id", "the-id")]),
+        "cf",
+        Some(&existing),
+    );
+    assert!(message.contains("Access Key Secret"), "{message}");
+}
+
 /// A create without a kind is refused: the kind decides which
 /// credentials the credential needs (issue #432, R5).
 #[test]

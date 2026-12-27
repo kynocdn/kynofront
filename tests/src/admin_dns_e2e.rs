@@ -871,7 +871,7 @@ async fn dns_create_with_a_taken_name_is_refused() {
         .expect("the error summary must name the credential that took the name");
     client
         .assert_contains(&body, "#form-error-summary", "/dns/main-cf/edit")
-        .expect("the error summary must point at the edit page");
+        .expect("the error summary must name the edit page of the credential");
 
     // The stored credential is untouched.
     let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");

@@ -1629,6 +1629,30 @@ fn dns_provider_upsert_and_list() {
     assert_eq!(back.created_at, dt("2026-01-01T00:00:00+00:00"));
 }
 
+/// A create does not overwrite a credential that is already there.
+///
+/// The name is the credential's key, and the **database** — not a read
+/// that happened before the write — decides whether the name is free
+/// (issue #432).
+#[test]
+fn dns_provider_create_refuses_a_name_that_is_taken() {
+    let conn = make_conn();
+    let p = DnsProvider {
+        name: "main-cf".into(),
+        kind: DnsProviderKind::Cloudflare,
+        enabled: true,
+        config: r#"{"api_token":"first"}"#.into(),
+        created_at: dt("2026-01-01T00:00:00+00:00"),
+        updated_at: dt("2026-01-01T00:00:00+00:00"),
+    };
+    assert!(create_dns_provider(&conn, &p).unwrap());
+    let mut second = p.clone();
+    second.config = r#"{"api_token":"second"}"#.into();
+    assert!(!create_dns_provider(&conn, &second).unwrap());
+    let back = get_dns_provider(&conn, "main-cf").unwrap().unwrap();
+    assert_eq!(back.config, r#"{"api_token":"first"}"#);
+}
+
 /// Deleting a provider unlinks the domains that pointed at it.
 ///
 /// The name is the provider's key: a domain that keeps the name of a
