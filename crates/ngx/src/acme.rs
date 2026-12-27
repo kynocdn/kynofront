@@ -2264,6 +2264,10 @@ impl AcmeState {
     /// the issuer publishes the challenge to the KynoCDN Console: the
     /// validator may hit a peer, and the peer pulls the answer from
     /// there.
+    ///
+    /// The locks are taken in the order **publisher → client**:
+    /// `client()` reads the publisher before it takes the client
+    /// lock, and taking the two in opposite orders is a deadlock.
     pub async fn set_challenge_publisher(&self, publisher: Arc<dyn ChallengePublisher>) {
         *self.challenge_publisher.write().await = Some(publisher.clone());
         // A client that was already built has to learn about it too.
@@ -2315,7 +2319,13 @@ impl AcmeState {
     }
 
     /// Build the AcmeClient (if not already built) and return an Arc clone.
+    ///
+    /// The publisher is read **before** the client lock is taken: the
+    /// publisher lock and the client lock are taken in the opposite
+    /// order by `set_challenge_publisher`, and taking them in two
+    /// orders is a deadlock.
     pub async fn client(&self, app: &App) -> anyhow::Result<Arc<AcmeClient>> {
+        let publisher = self.challenge_publisher.read().await.clone();
         if let Some(c) = self.client.read().await.as_ref() {
             return Ok(c.clone());
         }
@@ -2348,6 +2358,12 @@ impl AcmeState {
         )
         .await?;
         let arc = Arc::new(client);
+        // A client that was built after the publisher was installed has to
+        // learn about it too — the client is built lazily, long after
+        // `set_challenge_publisher` ran.
+        if let Some(p) = publisher {
+            arc.set_challenge_publisher(p);
+        }
         *guard = Some(arc.clone());
         Ok(arc)
     }
