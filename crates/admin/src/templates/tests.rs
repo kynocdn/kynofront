@@ -4,7 +4,9 @@ use super::DnsProvidersNewTemplate;
 use super::DomainsEditTemplate;
 use super::DomainsNewTemplate;
 use super::LoginTemplate;
+use super::NotFoundTemplate;
 use super::SettingsTemplate;
+use super::SiteDomainsTemplate;
 use super::SitesEditTemplate;
 use super::SitesNewTemplate;
 use super::SitesTableView;
@@ -23,6 +25,7 @@ use askama::Template;
 use chrono::{Duration, Utc};
 use pangolin_core::ChannelState;
 use pangolin_core::ratelimit::RateLimitPolicy;
+use pangolin_core::types::Domain;
 use pangolin_core::types::HostMode;
 use pangolin_core::types::Site;
 
@@ -983,6 +986,8 @@ fn domains_new() -> String {
         active_nav: "domains",
         preselected_site: None,
         preselected_site_name: None,
+        return_site: None,
+        domain_value: String::new(),
         dns_provider_value: String::new(),
         auto_issue_checked: true,
         edit_domain: None,
@@ -1004,6 +1009,8 @@ fn domains_edit() -> String {
         active_nav: "domains",
         preselected_site: None,
         preselected_site_name: None,
+        return_site: None,
+        domain_value: String::new(),
         dns_provider_value: String::new(),
         auto_issue_checked: true,
         edit_domain: Some("example.com".to_string()),
@@ -1015,6 +1022,125 @@ fn domains_edit() -> String {
     }
     .render()
     .expect("the domain form renders")
+}
+
+/// The new-domain form as it is opened from a site's domain page
+/// (issue #426): the site is locked and the form carries the source
+/// site.
+fn domains_new_for_site() -> String {
+    DomainsNewTemplate {
+        sites: vec![test_site("alpha")],
+        dns_providers: Vec::new(),
+        error: None,
+        active_nav: "domains",
+        preselected_site: Some("alpha".to_string()),
+        preselected_site_name: Some("alpha".to_string()),
+        return_site: Some("alpha".to_string()),
+        domain_value: String::new(),
+        dns_provider_value: String::new(),
+        auto_issue_checked: false,
+        edit_domain: None,
+        current_auto_issue: false,
+        enabled_checked: true,
+        challenge_kind_value: String::new(),
+        action: "create",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the domain form renders")
+}
+
+/// The edit-domain form as it is opened from a site's domain page
+/// (issue #426): the domain's own site stays locked, and the form
+/// carries the source site.
+fn domains_edit_for_site() -> String {
+    DomainsEditTemplate {
+        sites: vec![test_site("alpha")],
+        dns_providers: Vec::new(),
+        error: None,
+        active_nav: "domains",
+        preselected_site: Some("alpha".to_string()),
+        preselected_site_name: Some("alpha".to_string()),
+        return_site: Some("alpha".to_string()),
+        domain_value: "www.example.com".to_string(),
+        dns_provider_value: String::new(),
+        auto_issue_checked: false,
+        edit_domain: Some("www.example.com".to_string()),
+        current_auto_issue: false,
+        enabled_checked: true,
+        challenge_kind_value: String::new(),
+        action: "update",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the domain form renders")
+}
+
+/// A site of the fixtures.
+fn test_site(name: &str) -> Site {
+    Site {
+        name: name.to_string(),
+        backend: "http://127.0.0.1:8080".to_string(),
+        enabled: true,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+        host_mode: HostMode::Passthrough,
+        host_custom: None,
+        domain_count: 0,
+    }
+}
+
+/// A domain of the fixtures.
+fn test_domain(domain: &str, site_name: &str) -> Domain {
+    Domain {
+        domain: domain.to_string(),
+        site_name: site_name.to_string(),
+        enabled: true,
+        auto_issue: false,
+        dns_provider: None,
+        challenge_kind: None,
+        created_at: Utc::now(),
+    }
+}
+
+/// The site's domain page, with one domain (issue #426).
+fn site_domains_page() -> String {
+    SiteDomainsTemplate {
+        site: test_site("alpha"),
+        domains: vec![test_domain("www.example.com", "alpha")],
+        sites: vec![test_site("alpha")],
+        active_nav: "domains",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the site's domain page renders")
+}
+
+/// The site's domain page of a site that has no domain yet.
+fn site_domains_page_empty() -> String {
+    SiteDomainsTemplate {
+        site: test_site("alpha"),
+        domains: Vec::new(),
+        sites: vec![test_site("alpha")],
+        active_nav: "domains",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the site's domain page renders")
+}
+
+/// The content column of a page — without the sidebar, so a link of
+/// the page's own is not confused with a destination of the shell.
+fn main_of(html: &str) -> String {
+    let start = html
+        .find("<main")
+        .unwrap_or_else(|| panic!("the page has a main: {html}"));
+    let end = start
+        + html[start..]
+            .find("</main>")
+            .unwrap_or_else(|| panic!("the main is closed: {html}"))
+        + "</main>".len();
+    html[start..end].to_string()
 }
 
 fn dns_new() -> String {
@@ -1540,5 +1666,222 @@ fn the_form_pages_keep_their_heading_ids() {
     assert!(
         site.contains("aria-labelledby=\"site-form-title\""),
         "the tab strip lost the heading it names: {site}"
+    );
+}
+
+// ─── The site's domain page (issue #426) ───────────────────────────────────
+
+/// The not-found page is a whole page, not a bare fragment.
+///
+/// The 404 of the admin UI used to be a `<div>` — the operator who
+/// mistyped a URL got a line of text and nothing else. The page is the
+/// admin UI's own now: the shell, the title and the message (issue
+/// #426).
+#[test]
+fn the_not_found_page_is_a_whole_page() {
+    let html = NotFoundTemplate {
+        message: "Site not found".to_string(),
+        active_nav: "",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the not-found page renders");
+
+    assert!(
+        html.contains("<html"),
+        "the not-found page must be a whole page: {html}"
+    );
+    assert!(
+        html.contains("Site not found"),
+        "the not-found page must carry its message: {html}"
+    );
+}
+
+/// The site's domain page paints no overlay and no dialog.
+///
+/// The closed `<dialog>` of the page was laid out as a full-width flex
+/// container: the Tailwind `flex` utility is an author-origin
+/// declaration and beats the browser's own UA-origin hiding rule, so the
+/// translucent backdrop lay over the table (issue #426).
+#[test]
+fn the_site_domain_page_paints_no_dialog() {
+    let html = site_domains_page();
+
+    assert!(
+        !html.contains("<dialog"),
+        "the page must not render a dialog: {html}"
+    );
+    assert!(
+        !html.contains("bg-black/50"),
+        "the page must not paint a backdrop: {html}"
+    );
+}
+
+/// The site's domain page links to the scoped new-domain form, and
+/// every row carries the actions of the global list.
+#[test]
+fn the_site_domain_page_offers_the_scoped_new_domain_form() {
+    let html = site_domains_page();
+
+    // The New domain action is a link to the standard form page.
+    assert!(
+        html.contains(r#"href="/domains/new?site=alpha""#),
+        "the New domain action must open the scoped form: {html}"
+    );
+    assert!(
+        html.contains("New domain"),
+        "the New domain action must carry its label: {html}"
+    );
+
+    // Every row can be edited.
+    assert!(
+        html.contains(r#"href="/domains/www.example.com/edit""#),
+        "the row must carry the Edit link: {html}"
+    );
+    assert!(
+        html.contains(r#"aria-label="Edit www.example.com""#),
+        "the Edit link must name its domain: {html}"
+    );
+
+    // The delete button removes the row — the table row on a desktop
+    // viewport, the card on a narrow one.
+    assert!(
+        html.contains(r#"hx-target="closest tr""#),
+        "the delete button must remove the row: {html}"
+    );
+    assert!(
+        html.contains(r#"hx-target="closest .p-4""#),
+        "the delete button must remove the card: {html}"
+    );
+    assert!(
+        html.contains(r#"hx-swap="delete""#),
+        "the delete button must swap the target away: {html}"
+    );
+}
+
+/// The empty site domain page points at the scoped form as well.
+#[test]
+fn the_empty_site_domain_page_offers_the_scoped_new_domain_form() {
+    let html = site_domains_page_empty();
+
+    assert!(
+        html.contains(r#"href="/domains/new?site=alpha""#),
+        "the empty state must link to the scoped form: {html}"
+    );
+}
+
+/// The new-domain form of a site is scoped to that site, and every exit
+/// path returns there.
+#[test]
+fn the_new_domain_form_scoped_to_a_site_returns_to_that_site() {
+    let html = domains_new_for_site();
+    let main = main_of(&html);
+
+    // The site is locked: the name is shown as text and posted in a
+    // hidden field, and there is no dropdown.
+    assert!(
+        main.contains(r#"<input type="hidden" name="site_name" value="alpha">"#),
+        "the site must be posted as a hidden field: {main}"
+    );
+    assert!(
+        !main.contains(r#"<select name="site_name""#),
+        "the site field must not be a dropdown: {main}"
+    );
+
+    // The form posts to the create endpoint.
+    assert!(
+        main.contains(r#"action="/domains/new""#),
+        "the form must post to /domains/new: {main}"
+    );
+
+    // The source site travels in the hidden field.
+    assert!(
+        main.contains(r#"<input type="hidden" name="next_site" value="alpha">"#),
+        "the form must carry the source site: {main}"
+    );
+
+    // The back link and the Cancel button both leave for the site's own
+    // domain list.
+    let hrefs: Vec<String> = anchors(&main).into_iter().map(|(href, _)| href).collect();
+    assert_eq!(
+        hrefs
+            .iter()
+            .filter(|href| *href == "/site/alpha/domains")
+            .count(),
+        2,
+        "the back link and the Cancel must both point at the site's domain list: {main}"
+    );
+    assert!(
+        !hrefs.iter().any(|href| href == "/domains"),
+        "the scoped form must not leave for the global list: {main}"
+    );
+}
+
+/// The edit-domain form of a site is scoped to that site, and every
+/// exit path returns there.
+#[test]
+fn the_edit_domain_form_scoped_to_a_site_returns_to_that_site() {
+    let html = domains_edit_for_site();
+    let main = main_of(&html);
+
+    // The update posts to the domain's own endpoint.
+    assert!(
+        main.contains(r#"action="/api/domains/www.example.com/edit""#),
+        "the form must post to the domain's endpoint: {main}"
+    );
+
+    // The source site travels in the hidden field.
+    assert!(
+        main.contains(r#"<input type="hidden" name="next_site" value="alpha">"#),
+        "the form must carry the source site: {main}"
+    );
+
+    // The back link and the Cancel button both leave for the site's own
+    // domain list.
+    let hrefs: Vec<String> = anchors(&main).into_iter().map(|(href, _)| href).collect();
+    assert_eq!(
+        hrefs
+            .iter()
+            .filter(|href| *href == "/site/alpha/domains")
+            .count(),
+        2,
+        "the back link and the Cancel must both point at the site's domain list: {main}"
+    );
+    assert!(
+        !hrefs.iter().any(|href| href == "/domains"),
+        "the scoped form must not leave for the global list: {main}"
+    );
+}
+
+/// The new-domain form of the global list keeps its current behaviour:
+/// no source site, no hidden source field, and every exit path returns
+/// to the global list.
+#[test]
+fn the_new_domain_form_without_a_site_returns_to_the_global_list() {
+    let html = domains_new();
+    let main = main_of(&html);
+
+    // The site is a dropdown.
+    assert!(
+        main.contains(r#"<select name="site_name""#),
+        "the site field must be a dropdown: {main}"
+    );
+    assert!(
+        !main.contains(r#"<input type="hidden" name="site_name""#),
+        "the site must not be locked: {main}"
+    );
+
+    // No source site, so no source field.
+    assert!(
+        !main.contains(r#"name="next_site""#),
+        "the form must not carry a source site: {main}"
+    );
+
+    // The back link and the Cancel button leave for the global list.
+    let hrefs: Vec<String> = anchors(&main).into_iter().map(|(href, _)| href).collect();
+    assert_eq!(
+        hrefs.iter().filter(|href| *href == "/domains").count(),
+        2,
+        "the back link and the Cancel must both point at the global list: {main}"
     );
 }

@@ -7,10 +7,9 @@
 {#   auto_issue_checked, edit_domain, current_auto_issue,                #}
 {#   enabled_checked, challenge_kind_value, action, lang.                #}
 {#
-   The two shells — this one and `views/domains/_form_fields_narrow.html`
-   — render the same fields: `views/domains/_fields.html` and
-   `views/domains/_cert_fields.html`. The fields therefore exist once, and
-   the page and the modal cannot drift apart (issue #386).
+   The shell renders the fields: `views/domains/_fields.html` and
+   `views/domains/_cert_fields.html`. The fields exist once, and the
+   new page and the edit page cannot drift apart (issue #386).
 
    The domain form has **no tabs** (issue #396): two groups of fields do
    not need a tab strip, and a strip would only make the operator click

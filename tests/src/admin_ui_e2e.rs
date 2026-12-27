@@ -910,7 +910,7 @@ async fn domains_create_and_list() {
         .unwrap();
     assert_eq!(
         resp.status().as_u16(),
-        302,
+        303,
         "domain create should redirect, got {}",
         resp.status()
     );
@@ -972,7 +972,7 @@ async fn domains_challenge_kind_form_persists() {
         .unwrap();
     assert_eq!(
         resp.status().as_u16(),
-        302,
+        303,
         "domain create should redirect, got {}",
         resp.status()
     );
@@ -1007,7 +1007,7 @@ async fn domains_challenge_kind_form_persists() {
 /// challenge_kind=http-01 must be rejected at save time with a
 /// 200 + error message containing the literal "RFC 8555 §8.3".
 /// (Pre-#55 the form had no wildcard × http-01 check; the request
-/// would 302 to /domains and the bad combination would be saved,
+/// would redirect to /domains and the bad combination would be saved,
 /// causing the next ACME issuance to fail with a generic server
 /// error.)
 #[tokio::test]
@@ -1076,7 +1076,7 @@ async fn domains_wildcard_http01_rejected_at_save() {
     let body = resp.text().await.unwrap_or_default();
 
     // The save-time rejection renders the form back with 200 + an
-    // error message; it does NOT 302 to /domains. The error
+    // error message; it does NOT redirect to /domains. The error
     // message MUST contain "RFC 8555 §8.3" so operators and tests
     // can grep for the spec reference.
     assert_eq!(
@@ -1296,7 +1296,9 @@ async fn setup_domain_for_edit(client: &AdminClient, domain: &str, site_name: &s
         )
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 302, "domain create should redirect");
+    // A save answers 303 (issue #426): the browser follows the
+    // redirect with a GET.
+    assert_eq!(resp.status().as_u16(), 303, "domain create should redirect");
 }
 
 /// `GET /domains/{domain}/edit` returns 200 and renders the edit page
@@ -1405,7 +1407,7 @@ async fn domains_edit_updates_site_name() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 302);
+    assert_eq!(resp.status().as_u16(), 303);
 
     // Edit: move to site-b
     let edit = client
@@ -1431,7 +1433,7 @@ async fn domains_edit_updates_site_name() {
         .unwrap();
     assert_eq!(
         resp.status().as_u16(),
-        302,
+        303,
         "domain edit should redirect, got {}",
         resp.status()
     );
@@ -1503,7 +1505,7 @@ async fn domains_edit_can_clear_dns_provider() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 302);
+    assert_eq!(resp.status().as_u16(), 303);
 }
 
 /// POST with wildcard + missing dns_provider must be rejected
@@ -1554,12 +1556,12 @@ async fn domains_edit_wildcard_requires_dns_provider() {
         .unwrap();
     assert_eq!(
         resp.status().as_u16(),
-        302,
+        303,
         "wildcard create should succeed"
     );
 
     // Now try to edit it with empty dns_provider — should be rejected
-    // (200 OK with inline error, NOT a 302). The wildcard `*` in
+    // (200 OK with inline error, NOT a 303). The wildcard `*` in
     // the path is percent-encoded because reqwest preserves it
     // literally. (The route handler decodes path params before
     // looking up the row, so `%2A.wildcard.com` resolves to
@@ -2363,6 +2365,13 @@ async fn site_domains_subpage_renders() {
         body.contains("subpage-test-site"),
         "subpage should show the site name"
     );
+    // The New domain action opens the standard form page, scoped to
+    // this site (issue #426).
+    assert!(
+        body.contains(r#"href="/domains/new?site=subpage-test-site""#),
+        "subpage should link to the scoped new-domain form, body was: {}",
+        body
+    );
 }
 
 // ── §33 — Site domains sub-page: domain count link in sites table ───────────
@@ -2440,67 +2449,40 @@ async fn site_domains_subpage_unauth_redirects() {
     );
 }
 
-// ── §35 — Site domains sub-page: site-specific domain table via HTMX ─────────
+// ── §35 — Site domains sub-page: the two HTMX endpoints are gone ───────────
+//
+// The site's domain page carries its own table, and the new-domain form
+// is a page of its own, so neither endpoint has a caller any more
+// (issue #426).
 
 #[tokio::test]
-async fn site_domains_api_table_for_site() {
+async fn the_site_domains_htmx_endpoints_are_gone() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
 
-    // Create a site and a domain
-    let page = client
-        .get("/sites/new")
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    let csrf = client.csrf_token(&page).unwrap_or_default();
-    client
-        .post_form(
-            "/sites/new",
-            &[
-                ("backend", "http://127.0.0.1:8080"),
-                ("name", "hx-table-test"),
-                ("_csrf", &csrf),
-            ],
-        )
-        .await
-        .unwrap();
-    let domains_page = client.get("/domains").await.unwrap().text().await.unwrap();
-    let csrf2 = client.csrf_token(&domains_page).unwrap_or_default();
-    client
-        .post_form(
-            "/domains/new",
-            &[
-                ("domain", "hx-test.example.com"),
-                ("site_name", "hx-table-test"),
-                ("_csrf", &csrf2),
-            ],
-        )
-        .await
-        .unwrap();
-
-    // HTMX endpoint should return only the table rows
-    let resp = client.get("/api/site/hx-table-test/domains").await.unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    let body = resp.text().await.unwrap();
-    assert!(
-        body.contains("hx-test.example.com"),
-        "HTMX table should contain the domain"
-    );
-    // Should NOT contain the base HTML wrapper
-    assert!(
-        !body.contains("<html"),
-        "HTMX response should not be a full page"
-    );
+    for path in [
+        "/api/site/hx-table-test/domains",
+        "/api/site/hx-table-test/domains/new",
+    ] {
+        let resp = client.get(path).await.unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            404,
+            "{path} must be gone, got {}",
+            resp.status()
+        );
+    }
 }
 
-// ── §36 — Site domains sub-page: pre-selected site in new domain modal ───────
+// ── §36 — Site domains sub-page: the new-domain form of a site ───────────────
+//
+// The form is opened from the site's domain page and scoped to that
+// site: the site field is locked and every exit path returns to the
+// site's own domain list (issue #426).
 
 #[tokio::test]
-async fn site_domains_new_modal_preselected() {
+async fn the_new_domain_form_of_a_site_locks_the_site() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
@@ -2526,24 +2508,45 @@ async fn site_domains_new_modal_preselected() {
         .await
         .unwrap();
 
-    // Open the new domain modal from the site sub-page
+    // Open the new-domain form from the site's domain page
     let resp = client
-        .get("/api/site/preselect-test-site/domains/new")
+        .get("/domains/new?site=preselect-test-site")
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let body = resp.text().await.unwrap();
 
-    // The site field is locked in site-specific context: rendered as a
-    // read-only display with a hidden input carrying the value, so the
-    // form still POSTs `site_name=preselect-test-site` back.
+    // It is a page, not a fragment.
     assert!(
-        body.contains(r#"value="preselect-test-site""#),
-        "Expected preselected site name to be carried in a hidden field"
+        body.contains("<html"),
+        "the form must be a full page: {body}"
+    );
+
+    // The site field is locked: rendered as a read-only display with a
+    // hidden input carrying the value, so the form still POSTs
+    // `site_name=preselect-test-site` back.
+    assert!(
+        body.contains(r#"<input type="hidden" name="site_name" value="preselect-test-site">"#),
+        "Expected preselected site name to be carried in a hidden field: {body}"
     );
     assert!(
-        !body.contains("Select a site…"),
-        "Site field should be locked (no dropdown) when invoked from a site sub-page"
+        !body.contains(r#"<select name="site_name""#),
+        "Site field should be locked (no dropdown) when opened from a site sub-page: {body}"
+    );
+
+    // The source site travels in the hidden field, so the server knows
+    // where to send the operator back.
+    assert!(
+        body.contains(r#"<input type="hidden" name="next_site" value="preselect-test-site">"#),
+        "the form must carry its source site: {body}"
+    );
+
+    // Every exit path returns to the site's own domain list.
+    assert_eq!(
+        body.matches(r#"href="/site/preselect-test-site/domains""#)
+            .count(),
+        2,
+        "the back link and the Cancel must both point at the site's domain list: {body}"
     );
 }
 
@@ -3282,7 +3285,7 @@ async fn domain_with_auto_issue_writes_pending_cert_row() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 302);
+    assert_eq!(resp.status().as_u16(), 303);
 
     // Confirm the certs page now has a row for this domain. The status
     // is a race against the ACME background loop, which may have ticked
@@ -5376,7 +5379,7 @@ async fn admin_ui_chinese_pages_carry_no_english_prose() {
         .unwrap();
     assert_eq!(
         resp.status().as_u16(),
-        302,
+        303,
         "the domain must be created — the count below needs it"
     );
 
@@ -7196,86 +7199,382 @@ async fn the_form_buttons_say_create_or_update() {
     }
 }
 
-/// The site's domain modal is a **narrow** shell, not a whole page.
+/// The admin UI renders no dialog, so no closed dialog can paint
+/// over the page.
 ///
-/// The modal is a small form: it has no page navigation and no tab
-/// strip, but it carries the same fields as the wide page.
+/// The site's domain page carried a `<dialog>` with a Tailwind `flex`
+/// utility on it: an author-origin declaration beats the browser's own
+/// UA-origin hiding rule, so the closed dialog was laid out as a
+/// full-width band with a translucent backdrop (issue #426).
 #[tokio::test]
-async fn the_site_domains_modal_is_a_narrow_shell() {
+async fn the_admin_ui_renders_no_dialog() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
-    make_site(&client, "modal-site").await;
+    make_site(&client, "no-dialog-site").await;
 
-    let body = client
-        .get("/api/site/modal-site/domains/new")
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-
-    // No page chrome.
-    for fragment in ["<html", "<head", "<header"] {
+    for path in [
+        "/site/no-dialog-site/domains",
+        "/domains/new?site=no-dialog-site",
+        "/domains/new",
+    ] {
+        let body = client.get(path).await.unwrap().text().await.unwrap();
         assert!(
-            !body.contains(fragment),
-            "the modal must not carry the page's {fragment}: {body}"
+            !body.contains("<dialog"),
+            "{path} must not render a dialog: {body}"
+        );
+        assert!(
+            !body.contains("bg-black/50"),
+            "{path} must not paint a backdrop: {body}"
         );
     }
+}
 
-    // No tab strip — the modal is a single column.
-    assert!(
-        tab_ids(&body).is_empty(),
-        "the modal must not draw a tab strip: {body}"
-    );
+/// The site's domain page carries the row actions of the global list.
+///
+/// The delete button used to remove **itself** instead of the row: it
+/// carried `hx-swap="delete"` but no `hx-target`, so HTMX dropped the
+/// button and left the row behind (issue #426).
+#[tokio::test]
+async fn the_site_domain_page_removes_the_row_it_deletes() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+    make_site(&client, "row-action-site").await;
 
-    // The modal keeps its narrow column. The width lives in the shell,
-    // not in the field fragments (issue #396): the wide page decides
-    // its own width.
-    assert!(
-        body.contains("max-w-xl"),
-        "the modal must keep its narrow column: {body}"
-    );
+    let list = client.get("/domains").await.unwrap().text().await.unwrap();
+    let csrf = client.csrf_token(&list).unwrap_or_default();
+    client
+        .post_form(
+            "/domains/new",
+            &[
+                ("domain", "row-action.example.com"),
+                ("site_name", "row-action-site"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
 
-    // But the fields are there, and they are the very same ones the
-    // wide page renders.
-    let doc = Html::parse_document(&body);
-    assert!(
-        doc.select(&Selector::parse(r#"input[name="domain"]"#).unwrap())
-            .next()
-            .is_some(),
-        "the modal must carry the domain input: {body}"
-    );
-    assert!(
-        doc.select(&Selector::parse(r#"input[name="site_name"]"#).unwrap())
-            .next()
-            .is_some(),
-        "the modal must carry the hidden site_name field: {body}"
-    );
-
-    // The wide page renders the same field names.
-    let page = client
-        .get("/domains/new")
+    let body = client
+        .get("/site/row-action-site/domains")
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
-    for name in [
-        "domain",
-        "site_name",
-        "enabled",
-        "auto_issue",
-        "dns_provider",
-        "challenge_kind",
-    ] {
-        assert!(
-            page.contains(&format!(r#"name="{name}""#)),
-            "the wide page must carry the field {name}"
+
+    // The row can be edited.
+    assert!(
+        body.contains(r#"href="/domains/row-action.example.com/edit""#),
+        "the row must carry the Edit link: {body}"
+    );
+
+    // The delete button removes the row — the table row on a desktop
+    // viewport, the card on a narrow one.
+    assert!(
+        body.contains(r#"hx-target="closest tr""#),
+        "the delete button must remove the row: {body}"
+    );
+    assert!(
+        body.contains(r#"hx-target="closest .p-4""#),
+        "the delete button must remove the card: {body}"
+    );
+    assert!(
+        body.contains(r#"hx-swap="delete""#),
+        "the delete button must swap the target away: {body}"
+    );
+}
+
+/// A saved domain sends the operator back to the list it was created
+/// from.
+///
+/// The source site travels as a **name**, and the server derives the
+/// target from the database, so the field cannot be turned into an
+/// open redirect (issue #426).
+#[tokio::test]
+async fn the_saved_domain_returns_to_the_site_it_came_from() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+    make_site(&client, "return-site").await;
+
+    let form = client
+        .get("/domains/new?site=return-site")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let csrf = client.csrf_token(&form).unwrap_or_default();
+
+    // Created from the site's domain page: back to that page.
+    let resp = client
+        .post_form(
+            "/domains/new",
+            &[
+                ("domain", "scoped.example.com"),
+                ("site_name", "return-site"),
+                ("next_site", "return-site"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        303,
+        "a saved domain must answer 303, got {}",
+        resp.status()
+    );
+    assert_eq!(
+        resp.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+        "/site/return-site/domains",
+        "the operator must land on the site's own domain list"
+    );
+
+    // Created from the global list: back to the global list. A source
+    // site that names no site falls back to it as well.
+    let list = client.get("/domains").await.unwrap().text().await.unwrap();
+    let csrf = client.csrf_token(&list).unwrap_or_default();
+    for (index, next_site) in [None, Some("does-not-exist")].into_iter().enumerate() {
+        let domain = format!("global-{index}.example.com");
+        let mut form: Vec<(&str, &str)> = vec![
+            ("domain", &domain),
+            ("site_name", "return-site"),
+            ("_csrf", &csrf),
+        ];
+        if let Some(site) = next_site {
+            form.push(("next_site", site));
+        }
+        let resp = client.post_form("/domains/new", &form).await.unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            303,
+            "a saved domain must answer 303, got {}",
+            resp.status()
         );
+        assert_eq!(
+            resp.headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or(""),
+            "/domains",
+            "the operator must land on the global domain list"
+        );
+    }
+}
+
+/// An updated domain sends the operator back to the list it was
+/// edited from.
+#[tokio::test]
+async fn the_updated_domain_returns_to_the_site_it_came_from() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+    make_site(&client, "edit-return-site").await;
+
+    let list = client.get("/domains").await.unwrap().text().await.unwrap();
+    let csrf = client.csrf_token(&list).unwrap_or_default();
+    client
+        .post_form(
+            "/domains/new",
+            &[
+                ("domain", "edit-return.example.com"),
+                ("site_name", "edit-return-site"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+
+    // Edited from the site's domain page: back to that page.
+    let edit = client
+        .get("/domains/edit-return.example.com/edit?site=edit-return-site")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let csrf = client.csrf_token(&edit).unwrap_or_default();
+    let resp = client
+        .post_form(
+            "/api/domains/edit-return.example.com/edit",
+            &[
+                ("domain", "edit-return.example.com"),
+                ("site_name", "edit-return-site"),
+                ("next_site", "edit-return-site"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        303,
+        "an updated domain must answer 303, got {}",
+        resp.status()
+    );
+    assert_eq!(
+        resp.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+        "/site/edit-return-site/domains",
+        "the operator must land on the site's own domain list"
+    );
+
+    // Edited from the global list: back to the global list.
+    let edit = client
+        .get("/domains/edit-return.example.com/edit")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let csrf = client.csrf_token(&edit).unwrap_or_default();
+    let resp = client
+        .post_form(
+            "/api/domains/edit-return.example.com/edit",
+            &[
+                ("domain", "edit-return.example.com"),
+                ("site_name", "edit-return-site"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        303,
+        "an updated domain must answer 303, got {}",
+        resp.status()
+    );
+    assert_eq!(
+        resp.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+        "/domains",
+        "the operator must land on the global domain list"
+    );
+}
+
+/// A failed save keeps the operator's input.
+///
+/// The typed domain, the chosen options and the source site all come
+/// back with the form: losing them on a failed save is a defect of the
+/// same flow (issue #426).
+#[tokio::test]
+async fn a_failed_save_keeps_the_operator_input() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+    make_site(&client, "failed-save-site").await;
+
+    let form = client
+        .get("/domains/new?site=failed-save-site")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let csrf = client.csrf_token(&form).unwrap_or_default();
+
+    // An invalid domain: the save fails and the form comes back.
+    let resp = client
+        .post_form(
+            "/domains/new",
+            &[
+                ("domain", "bad*domain.com"),
+                ("site_name", "failed-save-site"),
+                ("next_site", "failed-save-site"),
+                ("challenge_kind", "dns-01"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "a failed save must re-render the form, got {}",
+        resp.status()
+    );
+    let body = resp.text().await.unwrap();
+
+    // The error summary is there.
+    assert!(
+        body.contains(r#"id="form-error-summary""#),
+        "the form must show the error summary: {body}"
+    );
+
+    // The typed domain is still in the input.
+    let doc = Html::parse_document(&body);
+    let domain = doc
+        .select(&Selector::parse(r#"input[name="domain"]"#).unwrap())
+        .next()
+        .expect("the form must carry the domain input");
+    assert_eq!(
+        domain.value().attr("value"),
+        Some("bad*domain.com"),
+        "the typed domain must come back with the form"
+    );
+
+    // The site is still locked to the source site.
+    let site = doc
+        .select(&Selector::parse(r#"input[name="site_name"]"#).unwrap())
+        .next()
+        .expect("the form must carry the hidden site field");
+    assert_eq!(
+        site.value().attr("value"),
+        Some("failed-save-site"),
+        "the site must stay locked to the source site"
+    );
+
+    // The chosen challenge kind comes back too.
+    let challenge = doc
+        .select(&Selector::parse(r#"select[name="challenge_kind"]"#).unwrap())
+        .next()
+        .expect("the form must carry the challenge kind");
+    assert!(
+        challenge
+            .select(&Selector::parse(r#"option[value="dns-01"][selected]"#).unwrap())
+            .next()
+            .is_some(),
+        "the chosen challenge kind must come back with the form"
+    );
+}
+
+/// An unknown site answers the shared not-found page.
+///
+/// The page is a whole page, not a bare fragment: the operator gets
+/// the shell and the way back (issue #426).
+#[tokio::test]
+async fn an_unknown_site_answers_the_not_found_page() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+
+    for path in [
+        "/site/does-not-exist/domains",
+        "/domains/new?site=does-not-exist",
+        "/domains/some.example.com/edit?site=does-not-exist",
+    ] {
+        let resp = client.get(path).await.unwrap();
+        assert_eq!(
+            resp.status().as_u16(),
+            404,
+            "{path} must answer 404, got {}",
+            resp.status()
+        );
+        let body = resp.text().await.unwrap();
         assert!(
-            body.contains(&format!(r#"name="{name}""#)),
-            "the modal must carry the field {name}"
+            body.contains("<html"),
+            "{path} must answer the whole not-found page: {body}"
         );
     }
 }

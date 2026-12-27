@@ -242,11 +242,11 @@ pub async fn handle_delete(
 pub async fn api_handle_delete(
     app: &Arc<App>,
     name: String,
-    _csrf: &str,
+    csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
     if name.is_empty() {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     }
     let _ = app
         .with_db_res(move |db| pangolin_core::db::delete_tun(db, &name))

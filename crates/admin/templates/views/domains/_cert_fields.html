@@ -1,15 +1,14 @@
 {# views/domains/_cert_fields.html — the domain's certificate settings. #}
 {# A stateless fragment, included by the wide shell                       #}
-{# (views/domains/_form_fields.html) and by the narrow shell             #}
-{# (views/domains/_form_fields_narrow.html) — the fields exist once, so #}
-{# the page and the modal cannot drift apart (issue #386).               #}
+{# (views/domains/_form_fields.html) — the fields exist once, so the   #}
+{# new page and the edit page cannot drift apart (issue #386).          #}
 {# Requires parent context fields: dns_providers, auto_issue_checked,    #}
 {#   dns_provider_value, challenge_kind_value, edit_domain, lang.        #}
 {#
    The inline script at the end of this fragment belongs here and not in
    `views/domains/_fields.html`: it reads the challenge-kind dropdown,
-   and the dropdown is rendered below the domain-name input.  Both shells
-   put this fragment after the identity fields, so the script always runs
+   and the dropdown is rendered below the domain-name input.  The shell
+   puts this fragment after the identity fields, so the script always runs
    after both elements exist.
 #}
 

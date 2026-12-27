@@ -21,6 +21,14 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  /* A closed <dialog> stays hidden, whatever the utility classes on
+     it say. The browser's own rule (`dialog:not([open]) { display: none }`)
+     lives in the UA origin, and an author-origin declaration — a
+     Tailwind `flex`, say — beats it no matter the specificity. The
+     admin UI renders no dialog (issue #426); the rule keeps the trap
+     closed for whoever adds one next. */
+  dialog:not([open]) { display: none !important; }
 }
 
 @layer components {

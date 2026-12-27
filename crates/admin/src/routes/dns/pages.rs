@@ -63,13 +63,13 @@ pub async fn render_edit_page(
     lang: Lang,
 ) -> http::Result<Resp> {
     let Some(name) = name else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     let provider = app
         .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &name).unwrap_or(None))
         .await;
     let Some(provider) = provider else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     let html = build_edit_form(&provider, None, lang).render().unwrap();
     ok_html(crate::render_with_assets_and_csrf(html, csrf))

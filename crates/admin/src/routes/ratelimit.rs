@@ -284,14 +284,14 @@ pub async fn api_handle_delete_rule(
     scope: String,
     kind: String,
     cidr: String,
-    _csrf: &str,
+    csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
     let Some(kind) = RuleKind::parse(&kind) else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     let Ok(normalized) = normalize_cidr(&cidr) else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     let id = rule_id(&scope, kind, &normalized);
     {
