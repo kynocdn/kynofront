@@ -61,12 +61,12 @@ async fn start_api() -> TestServer {
 }
 
 /// Put the node into the cluster mode (issue #371).
-async fn set_cluster(server: &TestServer, is_cluster: bool) {
+async fn set_cluster(server: &TestServer, console_enabled: bool) {
     server
         .app
         .with_db_res(move |db| {
             pangolin_core::db::ensure_api_config(db)?;
-            pangolin_core::db::update_api_settings(db, None, None, None, Some(is_cluster))?;
+            pangolin_core::db::update_api_settings(db, None, None, None, Some(console_enabled))?;
             Ok(())
         })
         .await

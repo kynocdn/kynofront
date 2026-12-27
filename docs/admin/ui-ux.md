@@ -626,6 +626,43 @@ from the parser: the maximum retention is `MAX_RETENTION_DAYS` and the
 cleanup interval is either `0` or at least
 `MIN_CLEANUP_INTERVAL_SECS` seconds.
 
+### The settings page's console panel
+
+The console panel configures the KynoCDN Console: the optional central
+fleet manager the node connects to. It is **one column** with **two
+groups** — the connection to the console and the node's own identity
+on it (issue #423).
+
+```html
+<fieldset class="min-w-0 border-t border-slate-200 dark:border-slate-700 pt-3"
+          data-testid="dashboard-console-group">
+  <legend class="text-sm font-semibold …">{{ lang.t("settings.dashboard.group_connection") }}</legend>
+  …the enable switch, the console API, the access token,
+  the connection status, the reconnect button…
+</fieldset>
+<fieldset class="min-w-0 border-t border-slate-200 dark:border-slate-700 pt-3"
+          data-testid="dashboard-node-identity" data-console-identity>
+  <legend class="text-sm font-semibold …">{{ lang.t("settings.dashboard.group_identity") }}</legend>
+  …the node id, the node key…
+</fieldset>
+```
+
+- **One column, not two.** The page already carries the global left
+  navigation, so a second column next to it reads badly. The two
+  groups use the fieldset recipe of §4: a title and a rule above the
+  fields.
+- The **enable switch comes first** in the connection group: it is the
+  precondition for everything else in the panel.
+- The switch **gates** the node identity and the reconnect button: a
+  node the console does not manage does not dial at all, so neither
+  the identity nor a reconnect means anything. The server renders the
+  `disabled` attribute, so the state is right without JavaScript, and
+  the script lifts the gate the moment the operator flips the switch.
+- A **disabled control says why it is disabled**: the identity group
+  carries the locked hint next to the controls.
+- The console API field is **never empty**: it carries the stored
+  address, or the built-in default when the row carries none.
+
 ## 5. Feedback
 
 Every state the operator can be in has a shape of its own.

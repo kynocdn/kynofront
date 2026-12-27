@@ -19,7 +19,7 @@ use crate::bot_log::{BotLogBuffer, BotLogEntry, BotLogWriter};
 use crate::bot_stats::BotStats;
 use crate::cache::CacheAdmin;
 use crate::cert_provider::CertProvider;
-use crate::dashboard::DashboardStatus;
+use crate::console::ConsoleStatus;
 use crate::index::TunnelClassification;
 use crate::log_broadcast::LogBroadcast;
 use crate::log_retention::{
@@ -403,14 +403,14 @@ pub struct App {
     /// In-memory on purpose: it describes a moment, not a fact about
     /// the node's configuration. A restart empties it and the channel
     /// re-establishes itself.
-    pub dashboard_status: Arc<parking_lot::RwLock<DashboardStatus>>,
+    pub console_status: Arc<parking_lot::RwLock<ConsoleStatus>>,
     /// Wakes the outbound dashboard channel when its settings change
     /// (issue #368).
     ///
     /// The channel polls the settings, but a poll is a wait: the
     /// operator who saves the settings would watch the channel sit
     /// out a 60-second backoff before the new address was tried.
-    /// The admin UI calls [`App::notify_dashboard_changed`] after it
+    /// The admin UI calls [`App::notify_console_changed`] after it
     /// writes the row, and the channel reads the settings again at
     /// once.
     ///
@@ -418,13 +418,13 @@ pub struct App {
     /// settings and compares them with the ones it is running on. A
     /// stale permit — a signal that arrives after the channel already
     /// picked the change up — is harmless that way.
-    pub dashboard_signal: Arc<tokio::sync::Notify>,
+    pub console_signal: Arc<tokio::sync::Notify>,
     /// The operator asked the channel to reconnect (issue #368).
     ///
     /// A flag and not a setting: the operator asks for a reconnect
     /// **without** changing anything, so the channel cannot tell the
     /// request from a settings change by reading the row.
-    pub dashboard_reconnect: Arc<std::sync::atomic::AtomicBool>,
+    pub console_reconnect: Arc<std::sync::atomic::AtomicBool>,
     /// WebSocket path for tunnel registration (e.g. "/tunnel")
     pub ws_path: String,
     /// The live tunnel sessions, by node (issue #291).
@@ -1010,9 +1010,9 @@ impl App {
             log_retention_shutdown: Arc::new(Notify::new()),
             log_retention_task: parking_lot::Mutex::new(None),
             config,
-            dashboard_status: Arc::new(parking_lot::RwLock::new(DashboardStatus::default())),
-            dashboard_signal: Arc::new(tokio::sync::Notify::new()),
-            dashboard_reconnect: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            console_status: Arc::new(parking_lot::RwLock::new(ConsoleStatus::default())),
+            console_signal: Arc::new(tokio::sync::Notify::new()),
+            console_reconnect: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tun_sessions: Arc::new(crate::SessionRegistry::new()),
             tun_last_seen: Arc::new(RwLock::new(std::collections::HashMap::new())),
             cert_manager,
@@ -1056,8 +1056,8 @@ impl App {
     /// A snapshot: the caller gets a copy and releases the lock
     /// immediately, so a request future never holds a lock guard
     /// across an `.await`.
-    pub fn dashboard_status(&self) -> DashboardStatus {
-        self.dashboard_status.read().clone()
+    pub fn console_status(&self) -> ConsoleStatus {
+        self.console_status.read().clone()
     }
 
     /// Publish the state of the outbound dashboard channel.
@@ -1065,8 +1065,8 @@ impl App {
     /// The lock is **sync** (`parking_lot`): the outbound client
     /// writes the state from an async task, but the write is a single
     /// assignment and must not await.
-    pub fn set_dashboard_status(&self, status: DashboardStatus) {
-        *self.dashboard_status.write() = status;
+    pub fn set_console_status(&self, status: ConsoleStatus) {
+        *self.console_status.write() = status;
     }
 
     /// Tell the outbound dashboard channel that its settings changed
@@ -1079,8 +1079,8 @@ impl App {
     ///
     /// `notify_one` stores a permit when nobody is waiting for it: a
     /// signal that arrives while the channel is dialling is not lost.
-    pub fn notify_dashboard_changed(&self) {
-        self.dashboard_signal.notify_one();
+    pub fn notify_console_changed(&self) {
+        self.console_signal.notify_one();
     }
 
     /// Ask the outbound dashboard channel to reconnect at once
@@ -1093,18 +1093,18 @@ impl App {
     /// The request is a **flag** and not a payload on the signal: a
     /// signal that arrives when nothing changed is harmless, but a
     /// request to reconnect has to survive until the channel reads it.
-    pub fn request_dashboard_reconnect(&self) {
-        self.dashboard_reconnect
+    pub fn request_console_reconnect(&self) {
+        self.console_reconnect
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        self.dashboard_signal.notify_one();
+        self.console_signal.notify_one();
     }
 
     /// Whether a reconnect was asked for — and consumes the request.
     ///
     /// A request that nobody acts on is dropped: the channel dials
     /// again on its own schedule anyway.
-    pub fn take_dashboard_reconnect(&self) -> bool {
-        self.dashboard_reconnect
+    pub fn take_console_reconnect(&self) -> bool {
+        self.console_reconnect
             .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 

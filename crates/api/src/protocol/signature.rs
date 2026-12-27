@@ -40,7 +40,7 @@ pub const SIGNATURE_LEN: usize = 64;
 ///
 /// The file may carry `#` comment lines — they are ignored, so the
 /// key can be documented in place.
-pub const DASHBOARD_PUBLIC_KEY_HEX: &str = include_str!("../dashboard.pub");
+pub const CONSOLE_PUBLIC_KEY_HEX: &str = include_str!("../console.pub");
 
 // ---- The headers of the channel ----------------------------------------
 
@@ -92,7 +92,7 @@ pub fn parse_public_key(text: &str) -> Option<[u8; PUBLIC_KEY_LEN]> {
 
 /// The public key the node trusts.
 pub fn embedded_dashboard_key() -> [u8; PUBLIC_KEY_LEN] {
-    parse_public_key(DASHBOARD_PUBLIC_KEY_HEX).expect(
+    parse_public_key(CONSOLE_PUBLIC_KEY_HEX).expect(
         "the embedded dashboard public key must be 32 hex-encoded bytes — \
          the file ships with the crate and cannot be edited at runtime",
     )

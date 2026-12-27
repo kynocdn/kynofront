@@ -27,8 +27,8 @@ pub mod cert_provider;
 pub mod cidr;
 pub mod client_ip;
 pub mod config;
+pub mod console;
 pub mod credential;
-pub mod dashboard;
 pub mod db;
 pub mod embedded_migrations;
 pub mod error;
@@ -81,8 +81,8 @@ pub use config::{
     BotLogConfig, Config, LogConfig, PidConfig, RefererLogConfig, ReloadConfig, TrafficConfig,
     TunLogConfig, init_logger, load_config_and_init_logger,
 };
-pub use credential::{DashApiError, generate_node_key, is_valid_token, validate_dash_api};
-pub use dashboard::{ChannelState, DashboardStatus};
+pub use console::{ChannelState, ConsoleStatus};
+pub use credential::{ConsoleApiError, generate_node_key, is_valid_token, validate_console_api};
 pub use error::{DbError, PangolinError, Result};
 pub use events::{AccessLogBuffer, AccessLogEntry, Event, EventBuffer, EventType, MAX_EVENTS};
 pub use index::{

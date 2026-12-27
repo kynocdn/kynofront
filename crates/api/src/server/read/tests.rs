@@ -611,14 +611,15 @@ async fn a_wildcard_in_the_path_is_decoded() {
     assert_eq!(json["domain"], "*.example.com");
 }
 
-/// The instance view reports the node's runtime mode (issue #371).
+/// The instance view reports whether the console manages the node
+/// (issue #423).
 #[tokio::test]
-async fn the_instance_reports_the_runtime_mode() {
+async fn the_instance_reports_the_console_state() {
     let server = start_api().await;
 
     let (status, json) = server.call("GET", "/api/v1/instance").await;
     assert_eq!(status, 200, "{json}");
-    assert_eq!(json["is_cluster"].as_bool(), Some(false), "{json}");
+    assert_eq!(json["console_enabled"].as_bool(), Some(false), "{json}");
     assert!(
         json["capabilities"]
             .as_array()

@@ -280,6 +280,37 @@
   });
   syncKindPanels();
 
+  // ── KynoCDN Console switch ──────────────────────────────────────────
+  // The node identity and the reconnect button only work while the
+  // console is enabled: a node with the console off does not dial at
+  // all (crates/ngx/src/console_client.rs).
+  function syncConsoleControls() {
+    var toggle = document.querySelector('[data-console-toggle]');
+    if (!toggle) return;
+    var enabled = toggle.checked;
+    document.querySelectorAll('[data-console-off]').forEach(function (el) {
+      // The control's own reason to be disabled has to survive the
+      // switch: the rotate button is disabled when the stored access
+      // token cannot be used, and the switch must not make it clickable.
+      //
+      // The seed is that **own** reason, not `el.disabled`: the server
+      // renders `disabled` on the gated controls while the console is
+      // off, and that is the lock the switch lifts.
+      if (el.dataset.originalDisabled === undefined) {
+        el.dataset.originalDisabled = el.hasAttribute('data-console-needs-token') ? '1' : '0';
+      }
+      el.disabled = !enabled || el.dataset.originalDisabled === '1';
+    });
+    var group = document.querySelector('[data-console-identity]');
+    if (group) group.classList.toggle('opacity-60', !enabled);
+    var hint = document.querySelector('[data-console-locked-hint]');
+    if (hint) hint.hidden = enabled;
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('[data-console-toggle]')) syncConsoleControls();
+  });
+  syncConsoleControls();
+
   // ── Secret-field show/hide ────────────────────────────────────────────
   document.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-toggle-password]');

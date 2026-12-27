@@ -1,46 +1,46 @@
 # Central certificate store (issue #371)
 
-In standalone mode, each gateway runs its own ACME client, uses local
-DNS credentials, and renews independently. Certificate material stays
-on that gateway.
+With the console disabled, each gateway runs its own ACME client, uses
+local DNS credentials, and renews independently. Certificate material
+stays on that gateway.
 
 Independent issuance can hit Let's Encrypt's weekly limit of five
 certificates for the same set of names when multiple gateways renew at
 the same time. Gateways beyond that limit cannot obtain a certificate.
 
-In **cluster mode**, each gateway retains its ACME client and DNS
-credentials. The dashboard coordinates issuance and distributes the
+With the **console enabled**, each gateway retains its ACME client and
+DNS credentials. The console coordinates issuance and distributes the
 result to each gateway that serves the name.
 
 This document describes gateway behavior. The [management API
 specification](../apis/dash.md) defines the dashboard protocol.
 
-## The two modes
+## The console is disabled or enabled
 
-The node has a **runtime mode**, stored in the `api_config` table as
-`is_cluster`:
+The node either connects to the KynoCDN Console or it does not. The
+state is stored in the `api_config` table as `console_enabled`:
 
-| mode | `is_cluster` | what the node does |
+| state | `console_enabled` | what the node does |
 | --- | --- | --- |
-| **standalone** | `0` | issues its certificates itself, never dials the dashboard |
-| **cluster** | `1` | dials the dashboard, asks for a permit before every issuance, publishes the result and installs what the dashboard hands down |
+| **disabled** | `0` | issues its certificates itself, never dials the console |
+| **enabled** | `1` | dials the console, asks for a permit before every issuance, publishes the result and installs what the console hands down |
 
-A standalone node does **not** dial the dashboard — not even when its
-row carries credentials. The mode is the node's product shape: a
-standalone node has no fleet, and "connected to the dashboard" is
-what makes a node a cluster node.
+A node the console does not manage does **not** dial it — not even when
+its row carries credentials. The console manages the whole node: its
+sites, domains, tunnels, rate limits, certificates and IP reputation
+settings.
 
-The mode is **not** a configuration key. It lives in the database and
-is changed on the `/settings` page, in its "Dashboard" panel.
+The switch is **not** a configuration key. It lives in the database and
+is changed on the `/settings` page, in its "KynoCDN Console" panel.
 
 ### What the upgrade does
 
-The V21 migration derives the mode from the facts the row already
+The V21 migration derives the state from the facts the row already
 carried: a row with a node key or an access token was dialling the
-dashboard before the migration, so it becomes a **cluster** node; a row
-without any credential never dialled, so it stays **standalone**. The
-upgrade therefore changes no node's behaviour — the flag only records
-what was already true.
+console before the migration, so the console managed the node; a row
+without any credential never dialled, so it did not. The upgrade
+therefore changes no node's behaviour — the flag only records what was
+already true. V24 renames the column the flag lives in.
 
 ## The rules
 
@@ -72,7 +72,7 @@ what was already true.
 
 ## The flows
 
-### ① The issuance (cluster mode)
+### ① The issuance (the console enabled)
 
 ```
 the node's renewal loop        the dashboard
@@ -82,7 +82,7 @@ the node's renewal loop        the dashboard
         │  finds one that needs a     │
         │  certificate                │
         │                             │
-        │  POST {dash_api}certs/permits
+        │  POST {console_api}certs/permits
         │  {"domain": "*.example.com"}│
         │ ───────────────────────────>│
         │                             │  one permit per identifier
@@ -93,11 +93,11 @@ the node's renewal loop        the dashboard
         │  (the DNS credentials never │
         │   leave the node)            │
         │                             │
-        │  POST {dash_api}certs       │
+        │  POST {console_api}certs       │
         │  {"domain": ..., "blob": …} │
         │ ───────────────────────────>│  the central store
         │                             │
-        │  POST {dash_api}certs/challenges
+        │  POST {console_api}certs/challenges
         │  {"token": …, "key_authorization": …}
         │ ───────────────────────────>│
 ```
@@ -182,8 +182,8 @@ certificate.
 
 | state | where | what it is |
 | --- | --- | --- |
-| the runtime mode | `api_config.is_cluster` | `INTEGER NOT NULL DEFAULT 0` |
-| the certificates | the `certs` table and `acme.cert_dir` | unchanged from the standalone mode |
+| the console switch | `api_config.console_enabled` | `INTEGER NOT NULL DEFAULT 0` |
+| the certificates | the `certs` table and `acme.cert_dir` | unchanged from a node the console does not manage |
 | `certs.source` | the row | `acme` (the node signed it), `manual` (the operator's own file) or `central` (the dashboard handed it down) |
 | the in-flight issuance | the node's memory | one per identifier |
 
@@ -193,16 +193,16 @@ UI. It does **not** decide the renewal: the renewal is the
 
 ## The settings page
 
-The "Dashboard" panel carries two things: the **runtime mode** and the
-two credentials that go with it. Its layout is described in
+The "KynoCDN Console" panel carries two things: the **console switch**
+and the two credentials that go with it. Its layout is described in
 [docs/admin/ui-ux.md](../admin/ui-ux.md).
 
-* the **runtime mode**. A standalone node issues its own certificates
-  and never dials; a cluster node dials and shares its certificates
-  with the fleet. A cluster mode needs an access token: it is the
-  enrolment credential, and a node without one cannot register itself.
-  A save that switches the node into the cluster mode without a token
-  is refused, and the mode does not move.
+* the **console switch**. A node the console does not manage issues
+  its own certificates and never dials; a node it manages dials and
+  shares its certificates with the fleet. Enabling the console needs
+  an access token: it is the enrolment credential, and a node without
+  one cannot register itself. A save that enables the console without
+  a token is refused, and the switch does not move.
 * the **node key** and the **access token** — two credentials, masked.
   The mask is a **display** concern: the field carries the true value
   and submits the true value, and a button reveals it.
@@ -219,17 +219,17 @@ the channel generates the next one when it dials, and it enrols itself
 with the access token under the same hostname — so the dashboard sees
 a new node identity.
 
-To leave the cluster for good: switch the mode to standalone first
-(the node stops dialling), then clear the credentials.
+To leave the fleet for good: switch the console off first (the node
+stops dialling), then clear the credentials.
 
 ## The costs
 
 * **The private key lives in three places**: the issuer node, the
   dashboard's central store and every peer that received the
   certificate. That is the price of sharing a certificate, and it is
-  the price the operator chose by switching the node to the cluster
-  mode. Nothing else is shared: there is no node-to-node trust and no
-  shared marker beyond the organisation's access token.
+  the price the operator chose by enabling the console. Nothing else
+  is shared: there is no node-to-node trust and no shared marker beyond
+  the organisation's access token.
 * **A dashboard outage costs a renewal round.** The loop runs every
   six hours by default and the renewal window is fourteen days, so a
   dashboard that is down for a day costs the node about four attempts

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_fresh_status_is_offline_without_an_error() {
-    let status = DashboardStatus::offline();
+    let status = ConsoleStatus::offline();
     assert_eq!(status.state, ChannelState::Offline);
     assert!(status.last_handshake_at.is_none());
     assert!(status.last_error.is_none());
@@ -14,17 +14,17 @@ fn a_fresh_status_is_offline_without_an_error() {
 fn the_channel_state_has_three_states() {
     assert_eq!(ChannelState::default(), ChannelState::Offline);
     assert_eq!(
-        DashboardStatus::offline().state,
+        ConsoleStatus::offline().state,
         ChannelState::Offline,
         "a channel that never connected is offline"
     );
     assert_eq!(
-        DashboardStatus::connecting(None, None).state,
+        ConsoleStatus::connecting(None, None).state,
         ChannelState::Connecting,
         "a channel that is dialing is connecting"
     );
     assert_eq!(
-        DashboardStatus::online_at("2026-11-25T10:00:00Z").state,
+        ConsoleStatus::online_at("2026-11-25T10:00:00Z").state,
         ChannelState::Online,
         "a channel that holds a verified subscription is online"
     );
@@ -40,7 +40,7 @@ fn only_the_online_state_is_online() {
 
 #[test]
 fn an_online_status_carries_the_handshake_time() {
-    let status = DashboardStatus::online_at("2026-11-25T10:00:00Z");
+    let status = ConsoleStatus::online_at("2026-11-25T10:00:00Z");
     assert!(status.state.is_online());
     assert_eq!(
         status.last_handshake_at.as_deref(),
@@ -54,7 +54,7 @@ fn an_online_status_carries_the_handshake_time() {
 /// picked them up.
 #[test]
 fn a_connecting_status_carries_no_error() {
-    let status = DashboardStatus::connecting(None, None);
+    let status = ConsoleStatus::connecting(None, None);
     assert_eq!(status.state, ChannelState::Connecting);
     assert!(status.last_error.is_none());
     assert!(status.last_handshake_at.is_none());
@@ -65,7 +65,7 @@ fn a_connecting_status_carries_no_error() {
 /// and why it is trying again.
 #[test]
 fn a_connecting_status_keeps_the_last_handshake_and_the_error() {
-    let status = DashboardStatus::connecting(
+    let status = ConsoleStatus::connecting(
         Some("2026-11-25T10:00:00Z".to_string()),
         Some("the dashboard refused the connection".to_string()),
     );
@@ -83,7 +83,7 @@ fn a_connecting_status_keeps_the_last_handshake_and_the_error() {
 
 #[test]
 fn a_failed_status_carries_the_error_and_keeps_the_last_handshake() {
-    let status = DashboardStatus::failed(
+    let status = ConsoleStatus::failed(
         "the dashboard refused the connection",
         Some("2026-11-25T10:00:00Z".to_string()),
     );

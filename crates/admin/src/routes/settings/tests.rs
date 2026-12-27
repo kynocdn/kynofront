@@ -265,13 +265,13 @@ async fn stored_access_token(app: &Arc<App>) -> String {
     .await
 }
 
-/// The stored runtime mode (issue #371).
-async fn stored_is_cluster(app: &Arc<App>) -> bool {
+/// The stored console state (issue #423).
+async fn stored_console_enabled(app: &Arc<App>) -> bool {
     app.with_db_or(|db| {
         pangolin_core::db::get_api_config(db)
             .ok()
             .flatten()
-            .map(|row| row.is_cluster)
+            .map(|row| row.console_enabled)
             .unwrap_or(false)
     })
     .await
@@ -282,6 +282,52 @@ async fn seed_api_config(app: &Arc<App>) {
     app.with_db_res(pangolin_core::db::ensure_api_config)
         .await
         .expect("the row is seeded");
+}
+
+/// The markup of the element that carries `testid` — the opening tag
+/// and everything up to its close.
+///
+/// The panel's groups are fieldsets, so the region of a group ends at
+/// the fieldset's own close: a marker that lies outside it is not a
+/// descendant of it.
+fn region_of(body: &str, testid: &str) -> String {
+    let marker = format!(r#"data-testid="{testid}""#);
+    let start = body
+        .find(&marker)
+        .unwrap_or_else(|| panic!("{testid} must be on the page"));
+    // The element's own tag opens before the marker.
+    let open = body[..start].rfind('<').unwrap_or(start);
+    let tag = body[open..start]
+        .trim_start_matches('<')
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    let close = format!("</{tag}>");
+    let end = body[start..]
+        .find(&close)
+        .unwrap_or_else(|| panic!("the {testid} element closes"))
+        + start
+        + close.len();
+    body[open..end].to_string()
+}
+
+/// Whether the tag that carries `marker` carries the `disabled`
+/// attribute.
+///
+/// The attribute is read inside the tag itself: a `disabled` elsewhere
+/// on the page says nothing about this control.
+fn tag_is_disabled(body: &str, marker: &str) -> bool {
+    let start = body
+        .find(marker)
+        .unwrap_or_else(|| panic!("{marker} must be on the page"));
+    let open = body[..start].rfind('<').unwrap_or(start);
+    let end = body[start..].find('>').unwrap_or(body.len()) + start;
+    // The attribute is a word of its own: the class of a disabled
+    // control carries `disabled:opacity-50`, and that is not the
+    // attribute.
+    body[open..end]
+        .split_whitespace()
+        .any(|word| word == "disabled" || word.starts_with("disabled="))
 }
 
 // ── The tabs (issue #364) ──────────────────────────────────────────────────
@@ -541,26 +587,51 @@ async fn the_node_id_is_not_an_editable_field() {
     );
 }
 
-/// The connection status lives in the **left** column, and the right
-/// column does not repeat it (issue #368).
+/// The panel is one column with two groups: the connection to the
+/// console and the node's own identity (issue #423, R1).
+///
+/// The two-column grid of the old panel is gone: the page already
+/// carries the global left navigation, so a second column next to it
+/// reads badly.
 #[tokio::test]
-async fn the_connection_status_lives_in_the_left_column() {
+async fn the_console_panel_is_one_column_with_two_groups() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
 
     let body = page_of(&app, Some(TAB_DASHBOARD)).await;
-    let side = body
-        .find(r#"data-testid="dashboard-side""#)
-        .expect("the left column is on the page");
-    let status = body
-        .find(r#"data-testid="dashboard-status""#)
-        .expect("the status block is on the page");
-    let right = body
-        .find(r#"data-testid="dashboard-right""#)
-        .expect("the right column is on the page");
     assert!(
-        side < status && status < right,
-        "the status block must live in the left column: {body}"
+        !body.contains(r#"data-testid="dashboard-side""#)
+            && !body.contains(r#"data-testid="dashboard-right""#),
+        "the two-column grid of the panel must be gone: {body}"
+    );
+
+    let connection = region_of(&body, "dashboard-console-group");
+    for marker in [
+        r#"data-console-toggle"#,
+        r#"id="dashboard-console-api""#,
+        r#"id="dashboard-access-token""#,
+        r#"data-testid="dashboard-status""#,
+        r#"data-testid="dashboard-reconnect""#,
+    ] {
+        assert!(
+            connection.contains(marker),
+            "{marker} must live in the connection group: {connection}"
+        );
+    }
+
+    let identity = region_of(&body, "dashboard-node-identity");
+    for marker in [
+        r#"data-testid="dashboard-node-id""#,
+        r#"id="dashboard-node-key""#,
+    ] {
+        assert!(
+            identity.contains(marker),
+            "{marker} must live in the node identity group: {identity}"
+        );
+    }
+    assert!(
+        !connection.contains(r#"id="dashboard-node-key""#),
+        "the node identity must not live in the connection group: {connection}"
     );
 }
 
@@ -700,7 +771,7 @@ async fn a_form_without_a_credential_field_keeps_the_stored_credentials() {
     .await
     .expect("the row is written");
 
-    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_dash_api=", Lang::En)
+    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_console_api=", Lang::En)
         .await
         .expect("the form is handled");
     assert_eq!(resp.status().as_u16(), 302);
@@ -882,7 +953,7 @@ async fn a_plain_http_dashboard_address_is_accepted() {
     let resp = handle_update_dashboard(
         &app,
         "csrf",
-        b"dashboard_dash_api=http%3A%2F%2Fdash.example.com%2Fapi%2Fv1%2F",
+        b"dashboard_console_api=http%3A%2F%2Fdash.example.com%2Fapi%2Fv1%2F",
         Lang::En,
     )
     .await
@@ -904,7 +975,7 @@ async fn a_dashboard_address_with_an_unsupported_scheme_is_refused() {
     let resp = handle_update_dashboard(
         &app,
         "csrf",
-        b"dashboard_dash_api=ftp%3A%2F%2Fdash.example.com%2Fapi%2Fv1%2F",
+        b"dashboard_console_api=ftp%3A%2F%2Fdash.example.com%2Fapi%2Fv1%2F",
         Lang::En,
     )
     .await
@@ -1011,7 +1082,7 @@ async fn saving_the_dashboard_settings_generates_a_node_key_when_there_is_none()
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
 
-    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_dash_api=", Lang::En)
+    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_console_api=", Lang::En)
         .await
         .expect("the form is handled");
     assert_eq!(resp.status().as_u16(), 302);
@@ -1145,7 +1216,7 @@ async fn saving_the_dashboard_settings_wakes_the_channel() {
 
     let woken = tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        app.dashboard_signal.notified(),
+        app.console_signal.notified(),
     )
     .await;
     assert!(woken.is_ok(), "the save must wake the channel");
@@ -1170,7 +1241,7 @@ async fn rotating_the_node_key_wakes_the_channel() {
 
     let woken = tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        app.dashboard_signal.notified(),
+        app.console_signal.notified(),
     )
     .await;
     assert!(woken.is_ok(), "the rotation must wake the channel");
@@ -1445,32 +1516,36 @@ async fn a_synchronised_configuration_shows_no_overwrite_notice() {
     );
 }
 
-// ── The runtime mode (issue #371) ─────────────────────────────────────────
+// ── The console switch (issue #423) ───────────────────────────────────────
 
-/// The settings page offers the runtime mode.
+/// The settings page offers the console switch.
 ///
-/// The mode is a property of the node, not a configuration key: it
+/// The switch is a property of the node, not a configuration key: it
 /// belongs to the settings page, not to `ngx.yml`.
 #[tokio::test]
-async fn the_dashboard_panel_offers_the_runtime_mode() {
+async fn the_dashboard_panel_offers_the_console_switch() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
 
     let body = page_of(&app, Some(TAB_DASHBOARD)).await;
     assert!(
-        body.contains(r#"name="dashboard_is_cluster""#),
-        "the mode must be a form field: {body}"
+        body.contains(r#"name="dashboard_console_enabled""#),
+        "the switch must be a form field: {body}"
     );
     assert!(
-        body.contains(r#"data-testid="dashboard-mode""#),
-        "the mode must carry a label: {body}"
+        body.contains(r#"data-testid="dashboard-console-enabled""#),
+        "the switch must carry a label: {body}"
+    );
+    // The retired "runtime mode" is gone: the switch has one name.
+    assert!(
+        !body.contains(r#"data-testid="dashboard-mode""#),
+        "the runtime mode must be gone: {body}"
     );
 }
 
-/// The mode is stored when the operator switches the node into the
-/// cluster mode.
+/// The switch is stored when the operator enables the console.
 #[tokio::test]
-async fn the_cluster_mode_is_saved() {
+async fn the_console_switch_is_saved() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
@@ -1482,24 +1557,24 @@ async fn the_cluster_mode_is_saved() {
     let resp = handle_update_dashboard(
         &app,
         "csrf",
-        b"dashboard_is_cluster=1&dashboard_access_token=the-access-token",
+        b"dashboard_console_enabled=1&dashboard_access_token=the-access-token",
         Lang::En,
     )
     .await
     .expect("the form is handled");
     assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
     assert!(
-        stored_is_cluster(&app).await,
-        "the cluster mode must be stored"
+        stored_console_enabled(&app).await,
+        "the console switch must be stored"
     );
 }
 
-/// An unchecked mode box means the standalone mode.
+/// An unchecked switch means the console is disabled.
 ///
 /// The hidden companion field carries an **empty** value, so the form
 /// reader sees the empty occurrence and the "1" of the checkbox.
 #[tokio::test]
-async fn an_unchecked_mode_box_means_the_standalone_mode() {
+async fn an_unchecked_switch_means_the_console_is_disabled() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
@@ -1511,21 +1586,21 @@ async fn an_unchecked_mode_box_means_the_standalone_mode() {
     let resp = handle_update_dashboard(
         &app,
         "csrf",
-        b"dashboard_is_cluster=&dashboard_access_token=the-access-token",
+        b"dashboard_console_enabled=&dashboard_access_token=the-access-token",
         Lang::En,
     )
     .await
     .expect("the form is handled");
     assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
     assert!(
-        !stored_is_cluster(&app).await,
-        "an unchecked mode box must switch the node back to the standalone mode"
+        !stored_console_enabled(&app).await,
+        "an unchecked switch must switch the console off again"
     );
 }
 
-/// A form that does not mention the mode keeps the stored one.
+/// A form that does not mention the switch keeps the stored one.
 #[tokio::test]
-async fn a_form_without_a_mode_field_keeps_the_stored_mode() {
+async fn a_form_without_the_switch_keeps_the_stored_state() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
@@ -1544,25 +1619,25 @@ async fn a_form_without_a_mode_field_keeps_the_stored_mode() {
     .expect("the form is handled");
     assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
     assert!(
-        stored_is_cluster(&app).await,
-        "a form that does not mention the mode must keep it"
+        stored_console_enabled(&app).await,
+        "a form that does not mention the switch must keep it"
     );
 }
 
-/// The cluster mode needs an access token (issue #371, R12).
+/// The console needs an access token (issue #423, R12).
 ///
 /// The token is the enrolment credential: without one the node cannot
-/// register itself, and the save is refused — the mode does not move
+/// register itself, and the save is refused — the switch does not move
 /// either.
 #[tokio::test]
-async fn the_cluster_mode_needs_an_access_token() {
+async fn enabling_the_console_needs_an_access_token() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
 
     let resp = handle_update_dashboard(
         &app,
         "csrf",
-        b"dashboard_is_cluster=1&dashboard_access_token=",
+        b"dashboard_console_enabled=1&dashboard_access_token=",
         Lang::En,
     )
     .await
@@ -1574,15 +1649,15 @@ async fn the_cluster_mode_needs_an_access_token() {
         "the error must be shown in the dashboard panel: {body}"
     );
     assert!(
-        !stored_is_cluster(&app).await,
-        "a refused save must not change the mode"
+        !stored_console_enabled(&app).await,
+        "a refused save must not change the switch"
     );
 }
 
-/// A cluster node with a stored token saves the mode even when the
-/// form does not mention the token (issue #371, R12).
+/// A managed node with a stored token saves the switch even when the
+/// form does not mention the token (issue #423, R12).
 #[tokio::test]
-async fn a_cluster_node_with_a_stored_token_saves_the_mode() {
+async fn a_managed_node_with_a_stored_token_saves_the_switch() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
@@ -1591,12 +1666,136 @@ async fn a_cluster_node_with_a_stored_token_saves_the_mode() {
     .await
     .expect("the row is written");
 
-    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_is_cluster=1", Lang::En)
+    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_console_enabled=1", Lang::En)
         .await
         .expect("the form is handled");
     assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
     assert!(
-        stored_is_cluster(&app).await,
-        "the cluster mode must be stored"
+        stored_console_enabled(&app).await,
+        "the console switch must be stored"
+    );
+}
+
+// ── The console panel (issue #423) ───────────────────────────────────────
+
+/// The console API field is never empty (issue #423, R5).
+///
+/// The field carries the stored address, or the built-in default when
+/// the row carries none — the operator never has to know that a
+/// built-in default exists.
+#[tokio::test]
+async fn the_console_api_field_is_never_empty() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+
+    // A fresh row carries the built-in default.
+    let body = page_of(&app, Some(TAB_DASHBOARD)).await;
+    assert_eq!(
+        input_value(&body, "dashboard_console_api").as_deref(),
+        Some(pangolin_core::db::DEFAULT_CONSOLE_API),
+        "the field must carry the built-in default: {body}"
+    );
+
+    // A row edited by hand may carry an empty address: the field
+    // still shows the default.
+    app.with_db_res(|db| {
+        db.execute("UPDATE api_config SET console_api = ''", [])
+            .map(|_| ())
+    })
+    .await
+    .expect("the row is written");
+    let body = page_of(&app, Some(TAB_DASHBOARD)).await;
+    assert_eq!(
+        input_value(&body, "dashboard_console_api").as_deref(),
+        Some(pangolin_core::db::DEFAULT_CONSOLE_API),
+        "an empty stored address must show the default: {body}"
+    );
+}
+
+/// Clearing the address writes the default back (issue #423, R6).
+#[tokio::test]
+async fn clearing_the_console_api_writes_the_default_back() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+
+    let resp = handle_update_dashboard(&app, "csrf", b"dashboard_console_api=", Lang::En)
+        .await
+        .expect("the form is handled");
+    assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
+
+    let stored = app
+        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .await;
+    let stored = stored.expect("the row survived");
+    assert_eq!(
+        stored.console_api,
+        pangolin_core::db::DEFAULT_CONSOLE_API,
+        "the column must never hold an empty address"
+    );
+}
+
+/// The node identity is inoperable while the console is off
+/// (issue #423, R7).
+#[tokio::test]
+async fn the_node_identity_is_inoperable_while_the_console_is_off() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+
+    let body = page_of(&app, Some(TAB_DASHBOARD)).await;
+    for marker in [
+        r#"id="dashboard-node-key""#,
+        r#"data-testid="dashboard-node-key-reveal""#,
+        r#"data-testid="dashboard-rotate""#,
+        r#"data-testid="dashboard-reconnect""#,
+    ] {
+        assert!(
+            tag_is_disabled(&body, marker),
+            "{marker} must be disabled while the console is off: {body}"
+        );
+    }
+}
+
+/// The node identity operates while the console is on (issue #423,
+/// R7).
+#[tokio::test]
+async fn the_node_identity_operates_while_the_console_is_on() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+    app.with_db_res(|db| {
+        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
+    })
+    .await
+    .expect("the row is written");
+
+    let body = page_of(&app, Some(TAB_DASHBOARD)).await;
+    for marker in [
+        r#"id="dashboard-node-key""#,
+        r#"data-testid="dashboard-node-key-reveal""#,
+        r#"data-testid="dashboard-rotate""#,
+        r#"data-testid="dashboard-reconnect""#,
+    ] {
+        assert!(
+            !tag_is_disabled(&body, marker),
+            "{marker} must be usable while the console is on: {body}"
+        );
+    }
+}
+
+/// The locked state is explained next to the controls: a disabled
+/// control must say why it is disabled (issue #423, R8).
+#[tokio::test]
+async fn the_node_identity_explains_why_it_is_locked() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+
+    let body = page_of(&app, Some(TAB_DASHBOARD)).await;
+    let identity = region_of(&body, "dashboard-node-identity");
+    assert!(
+        identity.contains(
+            Lang::En
+                .t("settings.dashboard.identity_locked_hint")
+                .as_ref()
+        ),
+        "the identity group must say why it is locked: {identity}"
     );
 }

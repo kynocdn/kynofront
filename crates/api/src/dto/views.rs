@@ -150,12 +150,13 @@ pub struct InstanceView {
     /// The node connects **out** to the dashboard (issue #262), so the
     /// address the dashboard has to know is the one the node dials —
     /// not the address the dashboard happens to be reachable on.
-    pub dash_api: String,
-    /// Whether this node runs in the **cluster** mode (issue #371).
+    pub console_api: String,
+    /// Whether the KynoCDN Console manages this node (issue #423).
     ///
-    /// A cluster node dials the dashboard and shares its certificates
-    /// with the rest of the fleet; a standalone node does neither.
-    pub is_cluster: bool,
+    /// A managed node dials the console and shares its certificates
+    /// with the rest of the fleet; a node the console does not manage
+    /// does neither.
+    pub console_enabled: bool,
     /// The tunnel nodes registered with this gateway.
     pub tunnel_nodes: Vec<TunnelNodeView>,
     /// The capabilities this API offers.

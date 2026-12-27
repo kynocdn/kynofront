@@ -19,8 +19,8 @@ request forwarding (invariant 6).
 
 | Word | Meaning |
 |---|---|
-| **channel** | The node's outbound subscription, driven by `DashboardClient` in `crates/ngx/src/dashboard_client.rs`. |
-| **effective settings** | The settings the channel dials with: `(node_key, access_token, dash_api, is_cluster)`. `dash_api` is empty → the built-in default (`pangolin_core::db::DEFAULT_DASH_API`). A **standalone** node (`is_cluster = 0`) does not dial at all — see [`cert-central.md`](cert-central.md). |
+| **channel** | The node's outbound subscription, driven by `ConsoleClient` in `crates/ngx/src/console_client.rs`. |
+| **effective settings** | The settings the channel dials with: `(node_key, access_token, console_api, console_enabled)`. `console_api` is the address the node dials — the built-in default (`pangolin_core::db::DEFAULT_CONSOLE_API`) until the operator changes it. A node the console does not manage (`console_enabled = 0`) does not dial at all — see [`cert-central.md`](cert-central.md). |
 | **node key** | The node's own identity on the channel: the bearer credential of every request. 32 random bytes → base64url without padding (43 characters). |
 | **access token** | The organization's enrollment token, issued by the dashboard and sent only on the connect request. |
 | **handshake** | The dashboard's answer to the connect request: the signature over the canonical string, the echo of the node's nonce, and a timestamp. All three must pass. |

@@ -1233,12 +1233,12 @@ struct CertInstallDto {
 /// The mode decides whether a certificate may be handed down at all: a
 /// standalone node issues its certificates itself and refuses a
 /// certificate the dashboard pushes (issue #371).
-async fn is_cluster(ctx: &Ctx<'_>) -> bool {
+async fn console_enabled(ctx: &Ctx<'_>) -> bool {
     ctx.state
         .app
         .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
         .await
-        .is_some_and(|row| row.is_cluster)
+        .is_some_and(|row| row.console_enabled)
 }
 
 /// `PUT /api/v1/certs/{domain}` — install (or overwrite) a certificate.
@@ -1253,7 +1253,7 @@ pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     // A standalone node issues its own certificates: it has no fleet
     // to share them with, and a pushed certificate would silently
     // replace a local one.
-    if !is_cluster(ctx).await {
+    if !console_enabled(ctx).await {
         return ApiResponse::error(&ApiError::conflict(
             "cert_mode_local",
             "this node runs in the standalone mode and does not accept certificates \

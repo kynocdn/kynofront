@@ -16,9 +16,10 @@ Use these terms consistently across code, documentation, and the admin UI.
 - **admin UI** — the gateway's local browser interface, served on
   `admin.addr` and authenticated by a cookie session with CSRF protection.
   Lives in `crates/admin/`.
-- **dashboard** — the optional central fleet manager. The gateway connects
-  to it from `/settings`. The local admin UI's home page is **Overview**.
-- **management API** — the dashboard-facing `/api/v1/` JSON interface on
+- **KynoCDN Console** — the optional central fleet manager. The gateway
+  connects to it from `/settings`. The local admin UI's home page is
+  **Overview**. It used to be called "Dashboard".
+- **management API** — the console-facing `/api/v1/` JSON interface on
   the gateway-initiated channel. See [Dashboard API](docs/apis/dash.md).
 - **tunnel client** — `pangolin-tun`, the process that connects to the
   gateway. Lives in `crates/tun/`.
@@ -85,7 +86,7 @@ breaks a contract an operator already depends on.
    tracked test material `crates/ngx/tests/pebble-root.pem` may look
    secret; keep it. The dashboard's key pair is **not** in the
    repository: the public key is compiled into the binary
-   (`crates/api/src/dashboard.pub`) and the end-to-end suite verifies
+   (`crates/api/src/console.pub`) and the end-to-end suite verifies
    the dashboard's signature with a **mock** verifier (issue #262) — no
    test ever holds a real private key.
 

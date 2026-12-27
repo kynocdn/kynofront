@@ -14,8 +14,8 @@ use super::dashboard::ActivityRow;
 use super::dashboard::DashboardTemplate;
 use super::relative_time;
 use super::settings::BadbotsSettingsView;
-use super::settings::DashboardApiView;
-use super::settings::DashboardStatusView;
+use super::settings::ConsoleApiView;
+use super::settings::ConsoleStatusView;
 use super::settings::LogDirsView;
 use super::settings::LogRetentionView;
 use crate::i18n::Lang;
@@ -1128,19 +1128,18 @@ fn settings() -> String {
             revision: 0,
             synced_revision: 0,
         },
-        dashboard: DashboardApiView {
+        dashboard: ConsoleApiView {
             node_id: String::new(),
-            dash_api: String::new(),
-            effective_dash_api: String::new(),
+            console_api: String::new(),
             node_key: String::new(),
             has_node_key: false,
             access_token: String::new(),
             can_rotate: false,
-            is_cluster: false,
+            console_enabled: false,
             plaintext_remote: false,
             notice: None,
         },
-        dashboard_status: DashboardStatusView {
+        console_status: ConsoleStatusView {
             state: ChannelState::Offline,
             last_handshake_at: String::new(),
             last_error: String::new(),

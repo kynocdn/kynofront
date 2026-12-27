@@ -24,11 +24,11 @@ pub async fn handle_create(
     // dashboard hands them down and the node installs them. A manual
     // upload would replace a certificate the whole fleet shares with
     // one only this node knows — so it is refused (issue #371, R11).
-    let is_cluster = app
+    let console_enabled = app
         .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
         .await
-        .is_some_and(|row| row.is_cluster);
-    if is_cluster {
+        .is_some_and(|row| row.console_enabled);
+    if console_enabled {
         // `409`: the node's state refuses the upload — the certificate
         // is managed by the dashboard, not by the operator.
         return render_create_page_with_error_status(

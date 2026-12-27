@@ -42,8 +42,8 @@ mod cache;
 mod cert_cache;
 mod cert_provider;
 mod check;
-mod dashboard_cert;
-mod dashboard_client;
+mod console_cert;
+mod console_client;
 mod dns;
 mod http3;
 mod http_client;
@@ -411,14 +411,14 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
         // #371). It dispatches on the mode, so the operator can switch
         // the node between the standalone and the cluster mode while
         // the process runs.
-        let dashboard_cert = Arc::new(
-            crate::dashboard_cert::DashboardCert::new(app.clone())
+        let console_cert = Arc::new(
+            crate::console_cert::ConsoleCert::new(app.clone())
                 .map_err(|e| anyhow::anyhow!("the dashboard client could not be built: {e}"))?,
         );
         let cert_provider = crate::cert_provider::NodeCertProvider::new(
             app.clone(),
             acme_state.clone(),
-            dashboard_cert.clone(),
+            console_cert.clone(),
         );
         app.set_cert_provider(cert_provider).await;
         // The cluster node publishes the http-01 challenges it answers,
@@ -428,7 +428,7 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
             .set_challenge_publisher(Arc::new(
                 crate::cert_provider::ChallengePublisherHandle::new(
                     app.clone(),
-                    dashboard_cert.clone(),
+                    console_cert.clone(),
                 ),
             ))
             .await;
@@ -478,7 +478,7 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
             // Issue #262: the dashboard channel. The node dials **out**
             // to the dashboard and executes the commands it receives —
             // the gateway exposes no management port of its own.
-            Box::new(crate::dashboard_client::DashboardService::new(app.clone())?),
+            Box::new(crate::console_client::ConsoleService::new(app.clone())?),
             // Issue #261: the admin UI — its own listener, its own
             // hyper server. A bind that fails degrades the admin UI
             // and nothing else: the proxy keeps serving.

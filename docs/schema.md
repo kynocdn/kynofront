@@ -328,8 +328,8 @@ access token, and the dashboard API base address without restarting.
 | `id` | INTEGER PRIMARY KEY CHECK (id = 1) | Always `1`. |
 | `node_key` | TEXT NOT NULL | The node's own key on the channel, **in cleartext**. The gateway generates it (32 bytes, base64url without padding) when the column is empty and keeps it; the dashboard only records it. It travels in the `Authorization` header of every request. The operator does not type one — the operator may only **rotate** it (issue #368). Empty means "the node has no key yet" — the settings page fills it on the operator's first save, and the channel fills it as a fallback if the row was written by hand. |
 | `access_token` | TEXT NOT NULL | The organization's **enrollment** token, issued by the dashboard. The node sends it on the connect request, and the dashboard registers the node key from `Authorization`. The token is not required after enrollment. Empty means "not configured". |
-| `dash_api` | TEXT NOT NULL | The dashboard's API base address the node dials out to. Empty means "use the built-in default" (`https://dash.kynocdn.com/api/v1/`). |
-| `is_cluster` | INTEGER NOT NULL DEFAULT 0 | The node's **runtime mode** (issue #371): `0` is the standalone mode — the node issues its certificates itself and never dials the dashboard — and `1` is a cluster node: it dials the dashboard, asks for a permit before every issuance and shares the result with the fleet. Any non-zero value is read as `true`. The mode is not a configuration key: the operator changes it on the `/settings` page. |
+| `console_api` | TEXT NOT NULL | The KynoCDN Console's API base address the node dials out to. The column never holds an empty value: it carries the built-in default (`https://dash.kynocdn.com/api/v1/`) until the operator changes it (issue #423). |
+| `console_enabled` | INTEGER NOT NULL DEFAULT 0 | Whether the **KynoCDN Console manages this node** (issue #423): `0` means it does not — the node issues its certificates itself and never dials the console — and `1` means it does: it dials the console, asks for a permit before every issuance and runs the commands it receives. Any non-zero value is read as `true`. The switch is not a configuration key: the operator changes it on the `/settings` page. |
 | `updated_at` | TEXT NOT NULL | RFC-3339 UTC timestamp of the last write. |
 
 The id this node is known by is **not** stored: since issue #364 it is
@@ -352,11 +352,14 @@ live credentials. The settings page therefore shows them **masked**
 
 The **column order** follows the append-only migrations: `V20` drops
 `token` and appends `node_key` and `access_token`, and `V21` appends
-`is_cluster`, so the physical order is `id, dash_api, updated_at,
-node_key, access_token, is_cluster`. The order carries no meaning.
+`console_enabled`, so the physical order is `id, console_api, updated_at,
+node_key, access_token, console_enabled`. The order carries no meaning.
 
-`V21` derives the mode from the stored credentials. A row with a node key
-or access token becomes a cluster node; a row with neither stays standalone.
+`V21` derives the switch from the stored credentials. A row with a node
+key or access token was dialling the console, so the console managed
+the node; a row with neither did not. `V24` renames the two columns
+(`is_cluster` → `console_enabled`, `dash_api` → `console_api`) and
+writes the built-in default into every row that carries no address.
 This preserves whether the gateway connects to the dashboard.
 
 The old shared token — the secret both sides used under the v3 channel —

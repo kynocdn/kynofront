@@ -103,7 +103,11 @@ fn the_chinese_catalog_wins_over_the_english_one() {
 fn operator_labels_distinguish_the_local_overview_from_fleet_management() {
     for (key, english, chinese) in [
         ("nav.dashboard", "Overview", "概览"),
-        ("settings.tab.dashboard", "Dashboard", "仪表盘"),
+        (
+            "settings.tab.dashboard",
+            "KynoCDN Console",
+            "KynoCDN 控制台",
+        ),
         ("settings.origin_guard", "Origin protection", "源站防护"),
         ("sites.form.origin_guard", "Origin protection", "源站防护"),
         (
@@ -119,6 +123,61 @@ fn operator_labels_distinguish_the_local_overview_from_fleet_management() {
     ] {
         assert_eq!(Lang::En.t(key).as_ref(), english, "{key}");
         assert_eq!(Lang::ZhCn.t(key).as_ref(), chinese, "{key}");
+    }
+}
+
+/// The console panel says "KynoCDN Console" — every string of it
+/// (issue #423, R2).
+///
+/// The old product name is gone from the panel: a value that still
+/// carried it would tell the operator that two products manage this
+/// node.
+#[test]
+fn the_console_panel_names_the_kynocdn_console() {
+    for lang in Lang::ALL {
+        for (key, value) in catalog_for(lang) {
+            if !key.starts_with("settings.dashboard.") {
+                continue;
+            }
+            assert!(
+                !value.contains("Dashboard") && !value.contains("仪表盘"),
+                "the {lang:?} value of {key} still carries the old product name: {value:?}"
+            );
+        }
+    }
+    // The tab carries the product name too.
+    assert_eq!(
+        Lang::En.t("settings.tab.dashboard").as_ref(),
+        "KynoCDN Console"
+    );
+    assert_eq!(
+        Lang::ZhCn.t("settings.tab.dashboard").as_ref(),
+        "KynoCDN 控制台"
+    );
+}
+
+/// The retired runtime-mode strings are gone (issue #423, R3).
+///
+/// The switch has one name now: "enable the console". The two modes
+/// it replaced are not a second way to say the same thing.
+#[test]
+fn the_retired_runtime_mode_strings_are_gone() {
+    for lang in Lang::ALL {
+        for key in [
+            "settings.dashboard.mode",
+            "settings.dashboard.mode_standalone",
+            "settings.dashboard.mode_cluster",
+            "settings.dashboard.mode_hint",
+            "settings.dashboard.bad_mode",
+            "settings.dashboard.dash_api",
+            "settings.dashboard.dash_api_hint",
+            "settings.dashboard.dash_api_in_force",
+        ] {
+            assert!(
+                !catalog_for(lang).contains_key(key),
+                "the {lang:?} catalog still carries the retired key {key}"
+            );
+        }
     }
 }
 

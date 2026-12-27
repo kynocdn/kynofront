@@ -59,8 +59,8 @@ address, which defaults to `https://dash.kynocdn.com/api/v1/`:
 
 | Endpoint | Direction | Purpose |
 | --- | --- | --- |
-| `GET {dash_api}connect` | node → dashboard | the **subscription**: an SSE stream of commands |
-| `POST {dash_api}result` | node → dashboard | the **result** of one command |
+| `GET {console_api}connect` | node → dashboard | the **subscription**: an SSE stream of commands |
+| `POST {console_api}result` | node → dashboard | the **result** of one command |
 
 The base address ends with a slash; a base without one is normalized
 (`{base}/connect`, not `{base}connect` replacing the last segment).
@@ -204,7 +204,7 @@ token may be rotated or revoked without affecting the nodes that are
 already known.
 
 The dashboard's key is **compiled into the binary**
-(`crates/api/src/dashboard.pub`). There is no runtime path that reads
+(`crates/api/src/console.pub`). There is no runtime path that reads
 a key file and no configuration knob that replaces it — changing the
 dashboard's key means a new release. The node publishes the key's
 fingerprint (the SHA-256 hex digest of the raw public key) in
@@ -297,7 +297,7 @@ whose path is not inside `/api/v1/` is answered with the namespace's
 `404`, and a command that fails is answered with its error envelope.
 Neither ends the subscription.
 
-The node reports the result with `POST {dash_api}result`:
+The node reports the result with `POST {console_api}result`:
 
 ```json
 { "id": "c-42", "status": 200, "headers": { "content-type": "application/json" }, "body": "eyJ…" }
@@ -808,8 +808,8 @@ does not even know about.
   "version": "0.1.0",
   "uptime_seconds": 3600,
   "dashboard_key_fingerprint": "…",
-  "dash_api": "https://dash.kynocdn.com/api/v1/",
-  "is_cluster": true,
+  "console_api": "https://dash.kynocdn.com/api/v1/",
+  "console_enabled": true,
   "tunnel_nodes": [
     { "name": "office", "online": true, "last_seen_at": "2026-01-01T00:00:00Z" }
   ],
@@ -836,17 +836,19 @@ set the hostname (a container's `--hostname`, a Kubernetes
 key the node trusts — the dashboard shows it so an operator can tell
 at a glance which key the node has.
 
-`dash_api` is the dashboard's API base address the node dials out to.
-It replaced the old `dashboard` object: the node no longer learns the
-dashboard's address from an inbound call, and the dashboard does not
-need one — the node comes to it.
+`console_api` is the KynoCDN Console's API base address the node dials
+out to. It replaced the old `dashboard` object: the node no longer
+learns the console's address from an inbound call, and the console does
+not need one — the node comes to it. It carries the built-in default
+(`https://dash.kynocdn.com/api/v1/`) when the operator did not set one.
 
-`is_cluster` is the node's **runtime mode** (issue #371). `false` is
-the standalone mode: the node issues its certificates itself and never
-dials the dashboard. `true` is the cluster mode: the node dials the
-dashboard, asks it for a permit before every issuance and shares the
-result with the fleet. The mode is not a configuration key — the
-operator changes it on the node's settings page.
+`console_enabled` says whether the **KynoCDN Console manages this
+node** (issue #423). `false` means the console is disabled: the node
+issues its certificates itself and never dials the console. `true` means
+the console is enabled: the node dials it, asks it for a permit before
+every issuance and runs the commands it receives. The switch is not a
+configuration key — the operator changes it on the node's settings
+page.
 
 ### `ProvidersView`
 
@@ -871,7 +873,7 @@ operator changes it on the node's settings page.
 
 ## The certificate extension
 
-A node in the **cluster mode** shares its certificates with the fleet:
+A node the **console manages** shares its certificates with the fleet:
 it asks the dashboard for a **permit** before it issues, publishes the
 result to the dashboard's central store, and installs the certificates
 the dashboard hands down (issue #371). The node's side of it is in
@@ -892,7 +894,7 @@ node never serves an HTTP request from the dashboard.
 | direction | shape |
 | --- | --- |
 | dashboard → node | a command frame: `PUT /api/v1/certs/{domain}` |
-| node → dashboard | an HTTP request the node makes: `POST {dash_api}certs/permits` |
+| node → dashboard | an HTTP request the node makes: `POST {console_api}certs/permits` |
 
 ### The node's endpoints (the command frames' targets)
 
@@ -908,7 +910,7 @@ A wildcard in the path is percent-encoded (`%2A.example.com`); the
 node decodes it before it looks the certificate up.
 
 `GET /api/v1/instance` reports the capability `"certs"` and the
-node's `is_cluster` mode.
+node's `console_enabled` mode.
 
 ### `CertView`
 
@@ -955,7 +957,7 @@ The node validates the material before it stores anything:
 | the private key does not belong to the leaf | `422 cert_invalid` |
 | the leaf's SANs do not cover the name | `422 cert_invalid` |
 | the certificate is expired | `422 cert_invalid` |
-| the node is in the standalone mode | `409 cert_mode_local` |
+| the console does not manage the node | `409 cert_mode_local` |
 
 A refused material changes **nothing** on the node: no blob, no row,
 no cache invalidation. An accepted one overwrites the certificate the
@@ -970,15 +972,15 @@ timestamp and the nonce. There is no new authentication scheme.
 
 | method | path | semantics |
 | --- | --- | --- |
-| `POST` | `{dash_api}certs/permits` | ask for a permit to issue |
-| `POST` | `{dash_api}certs` | publish a signed certificate |
-| `POST` | `{dash_api}certs/challenges` | publish an http-01 challenge |
-| `GET` | `{dash_api}certs/challenges/{token}` | pull a challenge's key authorization |
+| `POST` | `{console_api}certs/permits` | ask for a permit to issue |
+| `POST` | `{console_api}certs` | publish a signed certificate |
+| `POST` | `{console_api}certs/challenges` | publish an http-01 challenge |
+| `GET` | `{console_api}certs/challenges/{token}` | pull a challenge's key authorization |
 
 #### The permit
 
 ```http
-POST {dash_api}certs/permits
+POST {console_api}certs/permits
 {"domain": "*.example.com"}
 
 → 200 {"granted": true, "permit_id": "p-42", "expires_at": "2026-12-20T12:30:00Z"}
@@ -1010,7 +1012,7 @@ its activity feed and waits for its next renewal tick.
 #### The published certificate
 
 ```http
-POST {dash_api}certs
+POST {console_api}certs
 {"domain": "*.example.com", "blob": "<the private key PEM followed by the chain>"}
 ```
 
@@ -1020,10 +1022,10 @@ nodes hold and hands it down to the nodes that serve the name.
 #### The challenges
 
 ```http
-POST {dash_api}certs/challenges
+POST {console_api}certs/challenges
 {"domain": "example.com", "token": "…", "key_authorization": "…"}
 
-GET {dash_api}certs/challenges/{token}
+GET {console_api}certs/challenges/{token}
 → 200 {"token": "…", "key_authorization": "…"}
 ```
 
@@ -1039,8 +1041,8 @@ a hit costs no round trip and has no race.
 | --- | --- | --- |
 | `cert_not_found` | 404 | the node does not hold this certificate |
 | `cert_invalid` | 422 | the material is not usable |
-| `cert_mode_local` | 409 | the node is in the standalone mode and refuses a pushed certificate |
-| `cert_mode_cluster` | 409 | the node is in the cluster mode and refuses a hand-uploaded certificate — the refusal is the admin UI's own upload form (`POST /certs/new`), not an `/api/v1/` endpoint |
+| `cert_mode_local` | 409 | the console does not manage the node and it refuses a pushed certificate |
+| `cert_mode_cluster` | 409 | the console manages the node and it refuses a hand-uploaded certificate — the refusal is the admin UI's own upload form (`POST /certs/new`), not an `/api/v1/` endpoint |
 
 ## The write semantics
 
@@ -1216,15 +1218,16 @@ The channel's settings live in the `api_config` table, not in
 | `id` | Always 1 — the table is a singleton. |
 | `node_key` | The node's own key, **in cleartext**. Empty means "the node has no key yet". |
 | `access_token` | The organization's enrollment token, **in cleartext**. Empty means "not configured". |
-| `dash_api` | The dashboard's API base address. Empty means "the built-in default". |
-| `is_cluster` | The node's runtime mode: `0` is standalone, `1` is a cluster node (issue #371). |
+| `console_api` | The KynoCDN Console's API base address. The column never holds an empty value: it carries the built-in default until the operator changes it (issue #423). |
+| `console_enabled` | Whether the KynoCDN Console manages this node: `0` means it does not, `1` means it does (issue #423). |
 | `updated_at` | RFC-3339 timestamp of the last change. |
 
 The id this node is known by is **not** a column: since issue #364 it
 is the machine's hostname, read at runtime.
 
-The operator sets the runtime mode, access token, and dashboard API address
-on the node's `/settings` page (the "Dashboard" tab). The page also
+The operator sets the console switch, the access token, and the console
+API address on the node's `/settings` page (the "KynoCDN Console" tab).
+The page also
 shows the node id and the two credentials — **masked**: the operator
 has to be able to read the node's identity and the token the
 dashboard handed them, but they must not sit on the screen for
@@ -1257,12 +1260,12 @@ operator's back: the channel generates the next one when it dials, and
 it enrols itself with the access token under the same hostname — so
 the dashboard sees a new node identity.
 
-**The runtime mode decides whether the node dials at all.** A
-standalone node (`is_cluster = 0`) never dials the dashboard, not even
-with credentials in its row: it issues its certificates itself and has
-no fleet to share them with. A cluster node (`is_cluster = 1`) dials
-and needs an access token — it is the enrolment credential, and a node
-without one cannot register itself.
+**The console switch decides whether the node dials at all.** A node
+the console does not manage (`console_enabled = 0`) never dials it, not
+even with credentials in its row: it issues its certificates itself and
+has no fleet to share them with. A node the console manages
+(`console_enabled = 1`) dials and needs an access token — it is the
+enrolment credential, and a node without one cannot register itself.
 
 The lifecycle of the key — and of the channel itself — is in
 [`../design/dashboard-channel.md`](../design/dashboard-channel.md).
@@ -1276,10 +1279,10 @@ they travel in request headers — so a database dump carries live
 credentials.
 
 There is **no switch**: the API is always on. The channel dials when
-the node is a **cluster** node and there is an access token **or** a
-node key; a node with neither simply does not dial the dashboard, and
-the gateway serves the traffic as usual. A **standalone** node never
-dials, whatever its row carries.
+the console manages the node and there is an access token **or** a node
+key; a node with neither simply does not dial the console, and the
+gateway serves the traffic as usual. A node the console does not
+manage never dials, whatever its row carries.
 
 ## The versions
 
@@ -1416,7 +1419,7 @@ endpoints were renamed.
 
 | | v3 | v4 |
 | --- | --- | --- |
-| endpoints | `GET {dash_api}join`, `POST {dash_api}report` | `GET {dash_api}connect`, `POST {dash_api}result` |
+| endpoints | `GET {console_api}join`, `POST {console_api}report` | `GET {console_api}connect`, `POST {console_api}result` |
 | canonical prefix | `PANGOLIN-API-V3` | `PANGOLIN-API-V4` |
 | the node's credential | a shared token, signed with HMAC-SHA256 | the **node key**, presented as the bearer credential |
 | the node's signature | `X-Pangolin-Node-Sig` | — gone |
@@ -1463,7 +1466,7 @@ together still talk to each other — the dashboard simply reads a
 field that is no longer there.
 
 The `V19` migration drops the `api_config.instance_id` column. The
-row's `token`, `dash_api` and `updated_at` are untouched. There is no
+row's `token`, `console_api` and `updated_at` are untouched. There is no
 downgrade path: the column is gone, and the previous release selects
 it — a rollback has to restore the database from a backup.
 
@@ -1471,7 +1474,7 @@ it — a rollback has to restore the database from a backup.
 
 The certificate extension (issue #371) is additive: five endpoints
 (`/api/v1/certs…`), one capability (`"certs"`) and one field
-(`InstanceView.is_cluster`) on the node's side; four endpoints on the
+(`InstanceView.console_enabled`) on the node's side; four endpoints on the
 dashboard's side. The canonical string, the signature and the
 handshake did not move — the new endpoints are ordinary requests on
 the ordinary channel.
@@ -1574,11 +1577,11 @@ connect:
 | --- | --- |
 | the **access token** | the dashboard generates it for the organisation — at least 128 bits of random data — and hands it to the operator, who pastes it into the card. It must be visible ASCII without spaces: it travels in a header. |
 | the **node key** | the **node** makes it: 32 bytes of cryptographic randomness, base64url without padding. The dashboard only records it. The operator does not type one — the node key is the node's identity, and the operator may only rotate it (issue #368). |
-| the **Ed25519 seed** | the dashboard's own private key — 32 bytes. The node never has it: the node trusts the **public** key compiled into the binary (`crates/api/src/dashboard.pub`). |
+| the **Ed25519 seed** | the dashboard's own private key — 32 bytes. The node never has it: the node trusts the **public** key compiled into the binary (`crates/api/src/console.pub`). |
 
 The last one is the trap worth knowing before the first handshake: the
 node's trust anchor is **compiled in**. A dashboard whose key does not
-match the shipped `crates/api/src/dashboard.pub` cannot talk to the
+match the shipped `crates/api/src/console.pub` cannot talk to the
 node at all — every handshake fails. Changing that key means a new
 release of the node.
 
@@ -1688,7 +1691,7 @@ tested against.
 The Ed25519 half lives in `crates/api/src/protocol/signature.rs`:
 `sign_with_seed(&[u8; 32], message)` and `public_key_from_seed(&[u8; 32])`.
 The public key the node trusts is the compiled-in
-`crates/api/src/dashboard.pub`.
+`crates/api/src/console.pub`.
 
 There is **no** sample key pair in the repository — the dashboard's
 key pair is not in the repository at all, and the end-to-end suite
@@ -1867,7 +1870,7 @@ have to keep talking. So:
 - the **canonical prefix** names the protocol version, so an old
   client cannot produce a new string by accident;
 - the **dashboard's public key** is compiled into the binary
-  (`crates/api/src/dashboard.pub`): changing it means a new release of
+  (`crates/api/src/console.pub`): changing it means a new release of
   the node.
 
 [The versions](#the-versions) says which versions have shipped and

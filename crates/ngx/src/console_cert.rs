@@ -21,16 +21,16 @@ use api::client::NodeClient;
 use pangolin_core::App;
 use serde::{Deserialize, Serialize};
 
-/// The endpoint a node asks for a permit at, relative to the dash API
+/// The endpoint a node asks for a permit at, relative to the console API
 /// base.
 pub const PERMITS_PATH: &str = "certs/permits";
 
 /// The endpoint a node publishes a certificate at, relative to the
-/// dash API base.
+/// console API base.
 pub const CERTS_PATH: &str = "certs";
 
 /// The endpoint a node publishes an http-01 challenge at, relative to
-/// the dash API base.
+/// the console API base.
 pub const CHALLENGES_PATH: &str = "certs/challenges";
 
 /// The answer to a permit request.
@@ -85,12 +85,12 @@ impl PermitAnswer {
 }
 
 /// The node's side of the certificate protocol.
-pub struct DashboardCert {
+pub struct ConsoleCert {
     app: Arc<App>,
     http: reqwest::Client,
 }
 
-impl DashboardCert {
+impl ConsoleCert {
     /// Build the client.
     ///
     /// The HTTP client is the gateway's own control-plane client: it
@@ -185,7 +185,7 @@ impl DashboardCert {
         if row.node_key.trim().is_empty() {
             anyhow::bail!("there is no node key to authenticate with");
         }
-        let target = crate::dashboard_client::endpoint(row.effective_dash_api(), path)?;
+        let target = crate::console_client::endpoint(row.effective_console_api(), path)?;
         let client = NodeClient::new(row.node_key.clone())?;
         let request = client.request(
             method,
