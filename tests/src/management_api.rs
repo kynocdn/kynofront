@@ -877,3 +877,73 @@ async fn a_per_site_write_for_a_site_that_does_not_exist_is_refused() {
     assert_eq!(status, 404, "{json}");
     assert_eq!(error_code(&json), "site_not_found");
 }
+
+// ── The DNS provider credentials are keyed by their name (issue #432) ─────
+
+/// A DNS provider credential is written **by its name**.
+///
+/// The KynoCDN Console pushes a credential to the nodes that are
+/// supposed to hold it: a node that already has the name has to take
+/// the write, and a node that has not has to be able to create it
+/// (issue #432, R1 and R2).
+#[tokio::test]
+async fn a_dns_provider_is_written_by_its_name() {
+    let server = start_api().await;
+    // A node that does not hold the credential yet creates it.
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "api_token": "the-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    // The same write on a node that already holds it replaces it.
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "enabled": true,
+        "api_token": "the-new-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    // The stored credential is the new one.
+    let db = server.app.db.lock().await;
+    let stored = pangolin_core::db::get_dns_provider(&db, "cf")
+        .expect("the lookup")
+        .expect("the credential is stored");
+    let config: serde_json::Value =
+        serde_json::from_str(&stored.config).expect("the config is JSON");
+    assert_eq!(config["api_token"], "the-new-token");
+}
+
+/// A `PUT` under a name the node does not hold creates the
+/// credential.
+///
+/// The KynoCDN Console's update push must not be refused by a node
+/// that never saw the credential (issue #432, R2).
+#[tokio::test]
+async fn a_dns_provider_put_creates_the_credential_the_node_does_not_hold() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "kind": "cloudflare",
+        "api_token": "the-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/dns_providers/cf", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    let (status, json) = server.call("GET", "/api/v1/dns_providers/cf", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["name"], "cf");
+    assert_eq!(json["has_api_token"], true);
+}

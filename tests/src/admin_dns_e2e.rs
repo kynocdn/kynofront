@@ -734,8 +734,7 @@ async fn dns_edit_re_renders_the_form_when_the_save_is_rejected() {
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
 
-    // An Aliyun provider: its AccessKey ID comes from the form field and
-    // not from the stored configuration, so clearing it fails the save.
+    // An Aliyun provider.
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
     let csrf = client.csrf_token(&page).unwrap_or_default();
     let resp = client
@@ -754,7 +753,10 @@ async fn dns_edit_re_renders_the_form_when_the_save_is_rejected() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302, "the create must redirect");
 
-    // Clearing the AccessKey ID and saving fails the validation.
+    // A save the validation refuses. The kind is changed to one whose
+    // credential the stored blob does not carry, so the save cannot be
+    // made: an omitted credential keeps the stored one (issue #432),
+    // so clearing a field is no longer a way to fail the save.
     let page = client
         .get("/dns/aliyun-cf/edit")
         .await
@@ -768,9 +770,8 @@ async fn dns_edit_re_renders_the_form_when_the_save_is_rejected() {
             "/dns/aliyun-cf/edit",
             &[
                 ("name", "aliyun-cf"),
-                ("kind", "aliyun"),
-                ("access_key_id", ""),
-                ("access_key_secret", "test-secret"),
+                ("kind", "cloudflare"),
+                ("api_token", ""),
                 ("_csrf", &csrf),
             ],
         )
@@ -804,5 +805,89 @@ async fn dns_edit_re_renders_the_form_when_the_save_is_rejected() {
     assert!(
         !body.contains("__JS_FILE__"),
         "the re-rendered form must carry the script: {body}"
+    );
+}
+
+// ── §19 — A name that is taken is refused on create (issue #432) ───────────
+//
+// The name is the credential's key: a second credential under a name
+// that is taken would overwrite the first one's credentials, and the
+// operator would never learn it happened. The create form says so and
+// points at the edit page instead.
+
+#[tokio::test]
+async fn dns_create_with_a_taken_name_is_refused() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+
+    let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
+    let csrf = client.csrf_token(&page).unwrap_or_default();
+
+    // The first credential takes the name.
+    let resp = client
+        .post_form(
+            "/dns/new",
+            &[
+                ("name", "main-cf"),
+                ("kind", "cloudflare"),
+                ("api_token", "the-first-token"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        302,
+        "the first credential should be created"
+    );
+
+    // The second one is refused.
+    let resp = client
+        .post_form(
+            "/dns/new",
+            &[
+                ("name", "main-cf"),
+                ("kind", "cloudflare"),
+                ("api_token", "the-second-token"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "a taken name should re-render the form, not redirect"
+    );
+    let body = resp.text().await.unwrap();
+    assert!(
+        body.contains(r#"id="form-error-summary""#),
+        "the re-rendered form must carry the error summary: {body}"
+    );
+    client
+        .assert_contains(&body, "#form-error-summary", "main-cf")
+        .expect("the error summary must name the credential that took the name");
+    client
+        .assert_contains(&body, "#form-error-summary", "/dns/main-cf/edit")
+        .expect("the error summary must point at the edit page");
+
+    // The stored credential is untouched.
+    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let config: String = conn
+        .query_row(
+            "SELECT config FROM dns_providers WHERE name = 'main-cf'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .expect("the credential is stored");
+    assert!(
+        config.contains("the-first-token"),
+        "the stored credential must keep its secret: {config}"
+    );
+    assert!(
+        !config.contains("the-second-token"),
+        "the refused create must not write the credential: {config}"
     );
 }

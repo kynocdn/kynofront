@@ -650,14 +650,6 @@ pub fn domain_exists(domain: &str) -> ApiError {
     )
 }
 
-/// The 409 of an existing DNS provider.
-pub fn dns_provider_exists(name: &str) -> ApiError {
-    ApiError::conflict(
-        "dns_provider_exists",
-        format!("a DNS provider named '{name}' already exists"),
-    )
-}
-
 /// The 409 of an existing tunnel.
 pub fn tun_exists(name: &str) -> ApiError {
     ApiError::conflict(

@@ -1,6 +1,5 @@
 //! DNS provider POST / DELETE / test handlers.
 
-use anyhow::Context;
 use askama::Template;
 
 use crate::i18n::Lang;
@@ -79,6 +78,24 @@ pub async fn handle_create(
 ) -> http::Result<Resp> {
     let params = parse_form(body);
     let name = params.get("name").cloned().unwrap_or_default();
+
+    // The name is the provider's key: a second provider under a name
+    // that is taken would overwrite the first one's credentials, and
+    // the operator would never learn it happened (issue #432).
+    let taken = {
+        // The read runs on the blocking pool (issue #254).
+        let key = name.clone();
+        app.with_db_or(move |db| {
+            pangolin_core::db::get_dns_provider(db, &key)
+                .unwrap_or(None)
+                .is_some()
+        })
+        .await
+    };
+    if taken {
+        let error = lang.tf("dns.error.name_taken", [("name", name.as_str())]);
+        return render_create_page_with_error(app, &error, csrf, lang);
+    }
 
     let parsed = match parse_dns_provider_form(&params, &name, None, lang) {
         Ok(p) => p,
@@ -312,26 +329,14 @@ pub async fn api_handle_delete(
 async fn delete_provider_txn(app: &Arc<App>, name: &str) -> anyhow::Result<usize> {
     // The whole delete runs on the blocking pool, inside one
     // transaction: the domains that referenced the provider and the
-    // provider row itself are removed together (issue #254).
+    // provider row itself are removed together (issue #254). The
+    // management API deletes the same way — the name is the key, and
+    // a domain that kept the name of a deleted provider would be
+    // picked up by the next provider created under it (issue #432).
     let name = name.to_string();
-    app.with_db(move |conn| {
-        let tx = conn.unchecked_transaction().context("begin tx")?;
-        let upd = tx
-            .execute(
-                "UPDATE domains SET dns_provider = NULL WHERE dns_provider = ?1",
-                rusqlite::params![name],
-            )
-            .context("update domains")?;
-        tx.execute(
-            "DELETE FROM dns_providers WHERE name = ?1",
-            rusqlite::params![name],
-        )
-        .context("delete provider")?;
-        tx.commit().context("commit")?;
-        Ok(upd)
-    })
-    .await
-    .map_err(pangolin_core::DbError::from)?
+    app.with_db_res(move |conn| pangolin_core::db::delete_dns_provider_txn(conn, &name))
+        .await
+        .map_err(anyhow::Error::from)
 }
 
 fn render_create_page_with_error(
@@ -406,8 +411,11 @@ fn error_response(msg: &str) -> Response<Full<Bytes>> {
 /// Merge the submitted credentials with the stored ones into the
 /// kind-specific JSON blob the `dns_providers.config` column holds.
 ///
-/// A secret the submission does not carry keeps the stored value; a
-/// provider that has none and gets none is an error.
+/// A field the submission does not carry keeps the stored value; a
+/// provider that has none and gets none falls back to the field's
+/// documented default — an error for a credential, `cn-hangzhou` for
+/// the region. The name is the credential's key, so a write that
+/// leaves a field out must not quietly clear it (issue #432).
 pub fn assemble_config(
     kind: DnsProviderKind,
     params: &std::collections::HashMap<String, String>,
@@ -418,44 +426,47 @@ pub fn assemble_config(
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_else(|| serde_json::json!({}));
 
+    // An empty string counts as "not submitted": the admin UI renders
+    // a stored secret as a mask, and a mask is not a secret.
     let non_empty =
         |s: &str| -> bool { !s.is_empty() && s != "••••••••••••" };
 
-    let merge_secret =
-        |param_name: &str, existing_field: &str, label: &str| -> Result<String, String> {
-            let submitted = params.get(param_name).cloned().unwrap_or_default();
-            if non_empty(&submitted) {
-                Ok(submitted)
-            } else if let Some(prev) = existing.get(existing_field).and_then(|x| x.as_str()) {
-                Ok(prev.to_string())
-            } else {
-                Err(lang.tf("dns.error.field_required", [("field", label)]))
-            }
-        };
+    // The value of a field: the submitted one, the stored one, or
+    // nothing when neither of them carries it. What "nothing" means
+    // is the caller's business — an error for a credential, the
+    // documented default for the region.
+    let merged = |param_name: &str, existing_field: &str| -> Option<String> {
+        let submitted = params.get(param_name).cloned().unwrap_or_default();
+        if non_empty(&submitted) {
+            return Some(submitted);
+        }
+        existing
+            .get(existing_field)
+            .and_then(|x| x.as_str())
+            .filter(|s| non_empty(s))
+            .map(|s| s.to_string())
+    };
+
+    // The message a field neither the submission nor the stored row
+    // carries produces.
+    let missing_of =
+        |label: &str| -> String { lang.tf("dns.error.field_required", [("field", label)]) };
 
     let v = match kind {
         DnsProviderKind::Cloudflare => {
-            let token = merge_secret(
-                "api_token",
-                "api_token",
-                &lang.t("dns.error.label_api_token"),
-            )?;
+            let token = merged("api_token", "api_token")
+                .ok_or_else(|| missing_of(&lang.t("dns.error.label_api_token")))?;
             serde_json::json!({ "api_token": token })
         }
         DnsProviderKind::Aliyun => {
-            let ak = params.get("access_key_id").cloned().unwrap_or_default();
-            if ak.is_empty() {
-                return Err(lang.t("dns.error.access_key_id_required").into_owned());
-            }
-            let sk = merge_secret(
-                "access_key_secret",
-                "access_key_secret",
-                &lang.t("dns.error.label_access_key_secret"),
-            )?;
-            let region = params
-                .get("region")
-                .cloned()
-                .unwrap_or_else(|| "cn-hangzhou".into());
+            let ak = merged("access_key_id", "access_key_id")
+                .ok_or_else(|| lang.t("dns.error.access_key_id_required").into_owned())?;
+            let sk = merged("access_key_secret", "access_key_secret")
+                .ok_or_else(|| missing_of(&lang.t("dns.error.label_access_key_secret")))?;
+            // The region has a default, so a submission without one
+            // never fails: it keeps the stored region, and a provider
+            // without a stored one gets the default.
+            let region = merged("region", "region").unwrap_or_else(|| "cn-hangzhou".to_string());
             serde_json::json!({
                 "access_key_id": ak,
                 "access_key_secret": sk,
@@ -463,15 +474,10 @@ pub fn assemble_config(
             })
         }
         DnsProviderKind::Tencent => {
-            let id = params.get("secret_id").cloned().unwrap_or_default();
-            if id.is_empty() {
-                return Err(lang.t("dns.error.secret_id_required").into_owned());
-            }
-            let key = merge_secret(
-                "secret_key",
-                "secret_key",
-                &lang.t("dns.error.label_secret_key"),
-            )?;
+            let id = merged("secret_id", "secret_id")
+                .ok_or_else(|| lang.t("dns.error.secret_id_required").into_owned())?;
+            let key = merged("secret_key", "secret_key")
+                .ok_or_else(|| missing_of(&lang.t("dns.error.label_secret_key")))?;
             serde_json::json!({
                 "secret_id": id,
                 "secret_key": key,

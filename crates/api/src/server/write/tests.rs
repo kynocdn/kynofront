@@ -1,9 +1,13 @@
-//! The write handlers' own tests (issue #371).
+//! The write handlers' own tests (issue #371, issue #432).
 //!
 //! The certificate endpoints are the **targets** of the command frames
 //! the KynoCDN Console pushes down the subscription: the node has no inbound
 //! management port, and the KynoCDN Console never calls the node over HTTP.
 //! What the router answers is still a contract, and it is pinned here.
+//!
+//! The DNS provider credentials are keyed by their name (issue #432):
+//! a write matches the stored row by the name it carries, and a delete
+//! takes the domains that referenced it with it.
 
 use std::sync::Arc;
 
@@ -147,4 +151,364 @@ async fn withdrawing_a_certificate_is_idempotent() {
         status == 500 || status == 200,
         "the withdrawal must not be a 404: {json}"
     );
+}
+
+// ── The DNS provider credentials (issue #432) ────────────────────────────
+
+/// The stored DNS provider row.
+async fn stored_provider(
+    server: &TestServer,
+    name: &str,
+) -> Option<pangolin_core::types::DnsProvider> {
+    let key = name.to_string();
+    server
+        .app
+        .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
+        .await
+}
+
+/// The DNS provider a stored domain points at.
+async fn stored_domain_provider(server: &TestServer, domain: &str) -> Option<String> {
+    let key = domain.to_string();
+    server
+        .app
+        .with_db_or(move |db| {
+            pangolin_core::db::get_domain(db, &key)
+                .unwrap_or(None)
+                .and_then(|d| d.dns_provider)
+        })
+        .await
+}
+
+/// The credential blob of a stored provider, read back as JSON.
+fn config_of(provider: &pangolin_core::types::DnsProvider) -> serde_json::Value {
+    serde_json::from_str(&provider.config).unwrap_or(serde_json::Value::Null)
+}
+
+/// A credential is written **by its name**.
+///
+/// The name is the credential's key, so a write under a name that is
+/// taken replaces the stored credential instead of being refused
+/// (issue #432, R1).
+#[tokio::test]
+async fn a_dns_provider_post_replaces_the_credential_under_the_same_name() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "api_token": "first",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "enabled": true,
+        "api_token": "second",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    // The write landed: the credential was replaced, not refused.
+    assert_eq!(status, 200, "{json}");
+    let stored = stored_provider(&server, "cf")
+        .await
+        .expect("the credential is stored");
+    assert_eq!(config_of(&stored)["api_token"], "second");
+}
+
+/// A write under a name that is not taken creates the credential.
+#[tokio::test]
+async fn a_dns_provider_post_creates_a_credential_that_is_not_there_yet() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "api_token": "the-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let stored = stored_provider(&server, "cf")
+        .await
+        .expect("the credential is stored");
+    assert_eq!(config_of(&stored)["api_token"], "the-token");
+}
+
+/// The path names the credential, so a `PUT` under a name that is not
+/// taken creates it (issue #432, R2).
+#[tokio::test]
+async fn a_dns_provider_put_creates_a_credential_that_is_not_there_yet() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "kind": "cloudflare",
+        "api_token": "the-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/dns_providers/cf", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let stored = stored_provider(&server, "cf")
+        .await
+        .expect("the credential is stored");
+    assert_eq!(config_of(&stored)["api_token"], "the-token");
+}
+
+/// The body's `name` does not move the credential: the path names it.
+#[tokio::test]
+async fn a_dns_provider_put_ignores_the_name_in_the_body() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "somewhere-else",
+        "kind": "cloudflare",
+        "api_token": "the-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/dns_providers/cf", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    assert!(stored_provider(&server, "cf").await.is_some());
+    assert!(
+        stored_provider(&server, "somewhere-else").await.is_none(),
+        "the body's name must not create a second credential"
+    );
+}
+
+/// A replacement keeps the secret and the flag the body omits.
+///
+/// A credential in use must not be quietly disabled or stripped by a
+/// write that only means to change one of its fields (issue #432, R4).
+#[tokio::test]
+async fn a_dns_provider_replacement_keeps_the_fields_the_body_omits() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "enabled": true,
+        "api_token": "the-secret",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    // The write mentions neither the kind, nor the flag, nor the
+    // secret.
+    let (status, json) = server.call("PUT", "/api/v1/dns_providers/cf", b"{}").await;
+    assert_eq!(status, 200, "{json}");
+    let stored = stored_provider(&server, "cf")
+        .await
+        .expect("the credential is stored");
+    assert_eq!(
+        stored.kind,
+        pangolin_core::types::DnsProviderKind::Cloudflare
+    );
+    assert!(stored.enabled, "an omitted flag keeps the stored one");
+    assert_eq!(config_of(&stored)["api_token"], "the-secret");
+}
+
+/// A replacement keeps the credentials of the kind it keeps.
+///
+/// The stored blob belongs to the stored kind, so a write that does
+/// not mention the kind has to keep it — and the fields that kind
+/// needs with it (issue #432, R4).
+#[tokio::test]
+async fn a_dns_provider_replacement_keeps_the_credentials_of_its_kind() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "ali",
+        "kind": "aliyun",
+        "access_key_id": "the-id",
+        "access_key_secret": "the-secret",
+        "region": "cn-beijing",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    // Only the access key id is written; the rest is kept.
+    let body = serde_json::json!({ "access_key_id": "the-new-id" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/dns_providers/ali", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let stored = stored_provider(&server, "ali")
+        .await
+        .expect("the credential is stored");
+    assert_eq!(stored.kind, pangolin_core::types::DnsProviderKind::Aliyun);
+    let config = config_of(&stored);
+    assert_eq!(config["access_key_id"], "the-new-id");
+    assert_eq!(config["access_key_secret"], "the-secret");
+    assert_eq!(config["region"], "cn-beijing");
+}
+
+/// A create without a kind is refused: the kind decides which
+/// credentials the credential needs (issue #432, R5).
+#[tokio::test]
+async fn a_dns_provider_create_without_a_kind_is_refused() {
+    let server = start_api().await;
+    let body = serde_json::json!({ "name": "cf", "api_token": "t" }).to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 422, "{json}");
+    assert_eq!(error_code(&json), "dns_provider_invalid", "{json}");
+    assert!(stored_provider(&server, "cf").await.is_none());
+}
+
+/// A create without the credentials of its kind is refused, and the
+/// row it would have written is not there afterwards (issue #432, R5
+/// and R9).
+#[tokio::test]
+async fn a_dns_provider_create_without_the_credentials_of_its_kind_is_refused() {
+    let server = start_api().await;
+    let body = serde_json::json!({ "name": "cf", "kind": "cloudflare" }).to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 422, "{json}");
+    assert_eq!(error_code(&json), "dns_provider_invalid", "{json}");
+    assert!(stored_provider(&server, "cf").await.is_none());
+}
+
+/// A create without the flag means "enabled".
+#[tokio::test]
+async fn a_dns_provider_create_without_the_enabled_flag_is_enabled() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "api_token": "t",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let stored = stored_provider(&server, "cf")
+        .await
+        .expect("the credential is stored");
+    assert!(stored.enabled);
+}
+
+/// A refused write leaves the stored row alone (issue #432, R9).
+#[tokio::test]
+async fn a_refused_dns_provider_write_leaves_the_stored_row_alone() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "cf",
+        "kind": "cloudflare",
+        "enabled": true,
+        "api_token": "the-secret",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/dns_providers", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    // The write changes the kind and does not bring the credentials the
+    // new kind needs.
+    let body = serde_json::json!({ "kind": "tencent" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/dns_providers/cf", body.as_bytes())
+        .await;
+    assert_eq!(status, 422, "{json}");
+    assert_eq!(error_code(&json), "dns_provider_invalid", "{json}");
+    let stored = stored_provider(&server, "cf")
+        .await
+        .expect("the credential is stored");
+    assert_eq!(
+        stored.kind,
+        pangolin_core::types::DnsProviderKind::Cloudflare,
+        "the refused write must not change the kind"
+    );
+    assert!(stored.enabled);
+    assert_eq!(config_of(&stored)["api_token"], "the-secret");
+}
+
+/// A deleted credential takes the domains that referenced it with it.
+///
+/// The name is the credential's key: a domain that kept the name of a
+/// deleted credential would be picked up by the next credential
+/// created under that name (issue #432, R6).
+#[tokio::test]
+async fn a_dns_provider_delete_unlinks_the_domains_that_referenced_it() {
+    let server = start_api().await;
+    {
+        let now = chrono::Utc::now();
+        server
+            .app
+            .with_db_res(move |db| {
+                pangolin_core::db::upsert_dns_provider(
+                    db,
+                    &pangolin_core::types::DnsProvider {
+                        name: "cf".into(),
+                        kind: pangolin_core::types::DnsProviderKind::Cloudflare,
+                        enabled: true,
+                        config: r#"{"api_token":"t"}"#.into(),
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )?;
+                pangolin_core::db::upsert_domain(
+                    db,
+                    &pangolin_core::types::Domain {
+                        domain: "example.com".into(),
+                        site_name: "site".into(),
+                        enabled: true,
+                        auto_issue: true,
+                        dns_provider: Some("cf".into()),
+                        challenge_kind: None,
+                        created_at: now,
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("the rows are written");
+    }
+
+    let (status, json) = server.call("DELETE", "/api/v1/dns_providers/cf", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert!(stored_provider(&server, "cf").await.is_none());
+    assert_eq!(
+        stored_domain_provider(&server, "example.com").await,
+        None,
+        "the domain must not keep the name of a deleted credential"
+    );
+}
+
+/// Deleting a credential the node does not hold is not an error.
+#[tokio::test]
+async fn a_dns_provider_delete_of_a_credential_that_is_not_there_is_idempotent() {
+    let server = start_api().await;
+    let (status, json) = server.call("DELETE", "/api/v1/dns_providers/cf", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["name"], "cf");
+    assert_eq!(json["deleted"], true);
+}
+
+/// The read of a credential that is not there is still a not-found.
+///
+/// Only the writes changed: the read path keeps its answer
+/// (issue #432, R3).
+#[tokio::test]
+async fn a_dns_provider_read_of_a_credential_that_is_not_there_is_a_not_found() {
+    let server = start_api().await;
+    let (status, json) = server.call("GET", "/api/v1/dns_providers/cf", b"").await;
+    assert_eq!(status, 404, "{json}");
+    assert_eq!(error_code(&json), "dns_provider_not_found", "{json}");
 }
