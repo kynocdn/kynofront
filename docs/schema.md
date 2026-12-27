@@ -51,7 +51,7 @@ request-time indexes from the database.
 | [`site_origin_allow`](#site_origin_allow) | Manual source ranges allowed to reach the origin |
 | [`provider_ip_lists`](#provider_ip_lists) | The ranges a provider publishes |
 | [`badbots_config`](#badbots_config) | IP-reputation settings (singleton) |
-| [`api_config`](#api_config) | The dashboard channel's settings (singleton) |
+| [`api_config`](#api_config) | The KynoCDN Console channel's settings (singleton) |
 
 ## `sites`
 
@@ -123,7 +123,7 @@ be one of several SANs of the same certificate.
 | `expires_at` | TEXT | When the certificate stops being valid. |
 | `created_at` | TEXT NOT NULL | RFC-3339 UTC creation timestamp. |
 | `sans` | TEXT NOT NULL DEFAULT `'[]'` | JSON array of the certificate's subject alternative names. |
-| `source` | TEXT NOT NULL DEFAULT `'manual'` | Where the blob came from: `acme` when the gateway issued it, `manual` when the operator uploaded it, `central` when the dashboard handed it down to a cluster node (issue #371). The column is an unconstrained TEXT — the third value needed no migration. |
+| `source` | TEXT NOT NULL DEFAULT `'manual'` | Where the blob came from: `acme` when the gateway issued it, `manual` when the operator uploaded it, `central` when the KynoCDN Console handed it down to a cluster node (issue #371). The column is an unconstrained TEXT — the third value needed no migration. |
 | `acme_dns_provider` | TEXT | The DNS provider the order used, when it used one. |
 | `acme_account_id` | TEXT | The ACME account URL or id the order belongs to. |
 | `issued_at` | INTEGER NOT NULL DEFAULT 0 | Unix timestamp (seconds) of the issuance. |
@@ -136,7 +136,7 @@ be one of several SANs of the same certificate.
 | `order_url` | TEXT | The instant-acme order URL, persisted so a restart resumes polling the same order instead of opening a new one. |
 
 Indexes `idx_certs_status` on `certs(status)` and `idx_certs_next_retry` on
-`certs(next_retry_at)` back the dashboard summary and the retry loop.
+`certs(next_retry_at)` back the KynoCDN Console summary and the retry loop.
 
 ## `dns_providers`
 
@@ -173,13 +173,13 @@ The global settings, in a singleton row.
 | `log_process_retention_days` | INTEGER NOT NULL DEFAULT 30 | How many days of rolled process-log files the gateway keeps. The process log is the gateway's own log file (`log.file`), rolled at UTC midnight into `<path>.<YYYY-MM-DD>`; the cleanup worker deletes the rolled files that fall out of the window (issue #424). `0` means "keep them forever". |
 | `log_cleanup_interval_secs` | INTEGER NOT NULL DEFAULT 3600 | How often the cleanup worker sweeps the three log directories, in seconds. `0` turns the periodic sweep off: the files are then only cleaned when the retention values are written. |
 | `revision` | INTEGER NOT NULL DEFAULT 1 | The node's own version of the row. It goes up by one when the **content** really changes; a write that changes nothing leaves it alone. |
-| `synced_revision` | INTEGER NOT NULL DEFAULT 0 | The value `revision` had when the dashboard's last write landed. `revision == synced_revision` means the row still holds what the dashboard pushed — every field of this row is one the dashboard manages; `0` means "never synchronised". |
+| `synced_revision` | INTEGER NOT NULL DEFAULT 0 | The value `revision` had when the KynoCDN Console's last write landed. `revision == synced_revision` means the row still holds what the KynoCDN Console pushed — every field of this row is one the KynoCDN Console manages; `0` means "never synchronised". |
 | `updated_at` | TEXT NOT NULL | RFC-3339 UTC timestamp of the last write. |
 
 The two version counters are written by the **write layer** alone
 (`db::update_system_config`), which compares the content fields and
 decides whether the revision moves. A local write (the admin form)
-leaves `synced_revision` alone; a dashboard write aligns it with
+leaves `synced_revision` alone; a KynoCDN Console write aligns it with
 `revision`. See [the API specification](apis/dash.md).
 
 ## `site_rate_limits`
@@ -305,7 +305,7 @@ backups, config management systems and shell histories.
 | `abuseipdb_api_key` | TEXT | The AbuseIPDB key. `NULL` means the provider is not queried. |
 | `crowdsec_api_key` | TEXT | The CrowdSec key. `NULL` means the provider is not queried. |
 | `revision` | INTEGER NOT NULL DEFAULT 1 | The node's own version of the row. It goes up by one when the **content** really changes; a write that changes nothing leaves it alone. |
-| `synced_revision` | INTEGER NOT NULL DEFAULT 0 | The value `revision` had when the dashboard's last write landed. `revision == synced_revision` means the row still holds what the dashboard pushed — for the fields the dashboard manages; the credentials are the exception, because the dashboard cannot read a key back; `0` means "never synchronised". |
+| `synced_revision` | INTEGER NOT NULL DEFAULT 0 | The value `revision` had when the KynoCDN Console's last write landed. `revision == synced_revision` means the row still holds what the KynoCDN Console pushed — for the fields the KynoCDN Console manages; the credentials are the exception, because the KynoCDN Console cannot read a key back; `0` means "never synchronised". |
 | `updated_at` | TEXT NOT NULL | RFC-3339 UTC timestamp of the last write. |
 
 The three providers that need no credential — Spamhaus DROP, DShield and
@@ -319,16 +319,16 @@ configured and takes a new one to replace it.
 
 ## `api_config`
 
-Settings for the optional dashboard channel, stored in a singleton row.
-The gateway connects to the dashboard and exposes no management listener
+Settings for the optional KynoCDN Console channel, stored in a singleton row.
+The gateway connects to the KynoCDN Console and exposes no management listener
 (issue #262). Operators can update the node key, the organization's
-access token, and the dashboard API base address without restarting.
+access token, and the KynoCDN Console API base address without restarting.
 
 | Column | Type | Purpose |
 | --- | --- | --- |
 | `id` | INTEGER PRIMARY KEY CHECK (id = 1) | Always `1`. |
-| `node_key` | TEXT NOT NULL | The node's own key on the channel, **in cleartext**. The gateway generates it (32 bytes, base64url without padding) when the column is empty and keeps it; the dashboard only records it. It travels in the `Authorization` header of every request. The operator does not type one — the operator may only **rotate** it (issue #368). Empty means "the node has no key yet" — the settings page fills it on the operator's first save, and the channel fills it as a fallback if the row was written by hand. |
-| `access_token` | TEXT NOT NULL | The organization's **enrollment** token, issued by the dashboard. The node sends it on the connect request, and the dashboard registers the node key from `Authorization`. The token is not required after enrollment. Empty means "not configured". |
+| `node_key` | TEXT NOT NULL | The node's own key on the channel, **in cleartext**. The gateway generates it (32 bytes, base64url without padding) when the column is empty and keeps it; the KynoCDN Console only records it. It travels in the `Authorization` header of every request. The operator does not type one — the operator may only **rotate** it (issue #368). Empty means "the node has no key yet" — the settings page fills it on the operator's first save, and the channel fills it as a fallback if the row was written by hand. |
+| `access_token` | TEXT NOT NULL | The organization's **enrollment** token, issued by the KynoCDN Console. The node sends it on the connect request, and the KynoCDN Console registers the node key from `Authorization`. The token is not required after enrollment. Empty means "not configured". |
 | `console_api` | TEXT NOT NULL | The KynoCDN Console's API base address the node dials out to. The column never holds an empty value: it carries the built-in default (`https://dash.kynocdn.com/api/v1/`) until the operator changes it (issue #423). |
 | `console_enabled` | INTEGER NOT NULL DEFAULT 0 | Whether the **KynoCDN Console manages this node** (issue #423): `0` means it does not — the node issues its certificates itself and never dials the console — and `1` means it does: it dials the console, asks for a permit before every issuance and runs the commands it receives. Any non-zero value is read as `true`. The switch is not a configuration key: the operator changes it on the `/settings` page. |
 | `updated_at` | TEXT NOT NULL | RFC-3339 UTC timestamp of the last write. |
@@ -338,10 +338,10 @@ the machine's hostname, read at runtime. A renamed host reports its
 new name, and nothing has to be written for that.
 
 The row is seeded on the gateway's first boot with empty credentials — a
-gateway that was never configured does not dial the dashboard at all,
+gateway that was never configured does not dial the KynoCDN Console at all,
 and serves the traffic as usual. The operator sets the access token
-(or a node key of their own) and the dashboard API address on the node's `/settings`
-page ("Dashboard" tab).
+(or a node key of their own) and the KynoCDN Console API address on the node's `/settings`
+page ("KynoCDN Console" tab).
 
 Both credentials are **credentials**: they are stored as they are
 because the node has to present them. The node key travels in the
@@ -361,10 +361,10 @@ key or access token was dialling the console, so the console managed
 the node; a row with neither did not. `V24` renames the two columns
 (`is_cluster` → `console_enabled`, `dash_api` → `console_api`) and
 writes the built-in default into every row that carries no address.
-This preserves whether the gateway connects to the dashboard.
+This preserves whether the gateway connects to the KynoCDN Console.
 
 The old shared token — the secret both sides used under the v3 channel —
-is **not** carried over: `V20` drops it. The dashboard does not know it
+is **not** carried over: `V20` drops it. The KynoCDN Console does not know it
 any more, and a node that presented it would be refused with
 `invalid_token`; since the node key cannot be cleared through the
 settings page, that would leave the node stuck with a credential nobody

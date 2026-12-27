@@ -212,7 +212,7 @@ The dependency carries **no feature**. `secure` compiles the vendored
 mimalloc with `MI_SECURE=4`, which protects the *allocator's own
 metadata* — the guard pages around the page metadata and the encoded
 free-list pointers — and costs about 10 % on every `free`; the
-gateway's secrets (the dashboard token, the ACME account key, the TLS
+gateway's secrets (the KynoCDN Console token, the ACME account key, the TLS
 private keys) are allocations that live for the whole life of the
 process, so they are never freed and are not covered by it either.
 `override` interposes `malloc` process-wide, which the binary's own

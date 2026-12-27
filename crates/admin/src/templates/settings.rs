@@ -34,7 +34,7 @@ pub struct ProviderOption {
 /// singleton (fix-client-ip).
 ///
 /// The page carries three panels — the gateway settings, the IP
-/// reputation settings and the dashboard channel's — and shows one of
+/// reputation settings and the KynoCDN Console channel's — and shows one of
 /// them at a time. The tab is a **link** (`/settings?tab=…`), not a
 /// client-side switch, so a deep link, a refresh and the back button
 /// all work without any JavaScript.
@@ -76,7 +76,7 @@ pub struct SettingsTemplate<'a> {
     /// The node's own version of the global configuration (issue
     /// #273).
     pub revision: i64,
-    /// The version the dashboard last pushed. The two differ once
+    /// The version the KynoCDN Console last pushed. The two differ once
     /// something changed the configuration locally.
     pub synced_revision: i64,
     /// The log-retention settings (issue #406, issue #424).
@@ -90,9 +90,9 @@ pub struct SettingsTemplate<'a> {
     /// The settings live in the database, not in `ngx.yml` — the only
     /// credential they carry is a provider API key.
     pub badbots: BadbotsSettingsView,
-    /// The dashboard API's connection settings (issue #185).
+    /// The KynoCDN Console API's connection settings (issue #185).
     pub dashboard: ConsoleApiView,
-    /// The dashboard channel's connection status (issue #368).
+    /// The KynoCDN Console channel's connection status (issue #368).
     ///
     /// The status block is a fragment of its own — the panel polls it
     /// — so it is rendered from a view of its own and not from the
@@ -117,7 +117,7 @@ pub struct SettingsTemplate<'a> {
     /// form, or the message ends up in a panel the operator did not
     /// submit.
     pub badbots_error: Option<&'a str>,
-    /// The error of the **dashboard** panel, when its own form was
+    /// The error of the **KynoCDN Console** panel, when its own form was
     /// rejected.
     pub dashboard_error: Option<&'a str>,
     /// Active-nav tag, always `"settings"`.
@@ -199,7 +199,7 @@ pub struct BadbotsSettingsView {
     /// The node's own version of the reputation configuration
     /// (issue #273).
     pub revision: i64,
-    /// The version the dashboard last pushed. The two differ once
+    /// The version the KynoCDN Console last pushed. The two differ once
     /// something changed the configuration locally.
     pub synced_revision: i64,
 }
@@ -234,7 +234,7 @@ pub struct ConsoleApiView {
     /// Whether a node key is configured.
     pub has_node_key: bool,
     /// The organisation's access token, in cleartext — the enrolment
-    /// token the dashboard issued.
+    /// token the KynoCDN Console issued.
     pub access_token: String,
     /// Whether the operator may rotate the node key.
     ///
@@ -285,7 +285,7 @@ impl std::fmt::Debug for ConsoleApiView {
     }
 }
 
-/// The dashboard channel's connection status, as the status block
+/// The KynoCDN Console channel's connection status, as the status block
 /// shows it (issue #368).
 ///
 /// The block is polled by htmx: the operator must not have to reload

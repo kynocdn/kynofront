@@ -133,7 +133,7 @@ pub async fn api_rules(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<R
 }
 
 /// `GET /api/ratelimit/blocked` — the live "blocked clients" list of
-/// the dashboard.
+/// the KynoCDN Console.
 ///
 /// The fragment carries no buttons, so it needs no CSRF token.
 pub async fn api_blocked(app: &Arc<App>, lang: Lang) -> http::Result<Resp> {
@@ -179,7 +179,7 @@ impl IpRuleFormError {
 
 /// Parse and validate an IP-rule form.
 ///
-/// The same parser serves the HTML form and the dashboard-facing JSON
+/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same reason.
 ///

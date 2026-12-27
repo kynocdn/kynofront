@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 /// The kinds of line a tun log carries.
 ///
-/// The set is closed: the dashboard and the admin page aggregate and
+/// The set is closed: the KynoCDN Console and the admin page aggregate and
 /// colour by it, so a new kind is a wire-format change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -146,7 +146,7 @@ impl TunLogEntry {
 
 /// The machine-readable classifications of a tunnel-layer failure.
 ///
-/// The set is closed — the admin page and the dashboard colour and
+/// The set is closed — the admin page and the KynoCDN Console colour and
 /// aggregate by it. The handshake failures are **not** listed here:
 /// they keep the spellings of
 /// [`TunErrorKind`](crate::types::TunErrorKind), which the `tun`

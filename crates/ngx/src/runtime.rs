@@ -6,7 +6,7 @@
 //!
 //! * `AcmeService`   — periodic cert renewal + initial scan
 //! * `AdminService`  — the admin UI's own HTTP listener (issue #261)
-//! * `ConsoleService` — the outbound channel to the dashboard
+//! * `ConsoleService` — the outbound channel to the KynoCDN Console
 //! * `TunnelService` — WebSocket listener for tun nodes
 //! * `QuicService`   — the QUIC tunnel endpoint (the primary transport)
 //! * pingora (driven by `run_pingora` in `main.rs`) — the HTTP proxy.
@@ -16,7 +16,7 @@
 //! The services run on **two** of the gateway's own runtimes:
 //!
 //! * the **host runtime** carries the ACME service, the admin UI, the
-//!   outbound dashboard channel and the signal handlers. Its work is
+//!   outbound KynoCDN Console channel and the signal handlers. Its work is
 //!   dominated by network I/O, so two worker threads are plenty.
 //! * the **tunnel runtime** carries the tunnel's accept loop and the
 //!   QUIC endpoint (issue #347). The tunnel's traffic is what a
@@ -98,7 +98,7 @@ pub trait Service: Send + Sync + 'static {
 /// Build the host runtime and run `f` to completion on it.
 ///
 /// The host runtime drives the long-lived non-pingora services (the
-/// ACME renewal loop, the admin UI's listener, the outbound dashboard
+/// ACME renewal loop, the admin UI's listener, the outbound KynoCDN Console
 /// channel) plus a couple of signal handler tasks. The work is
 /// dominated by network I/O, so two worker threads is plenty —
 /// `num_cpus` (the `new_multi_thread` default) would just park a herd
@@ -128,7 +128,7 @@ where
 ///
 /// The tunnel's accept loop and the QUIC endpoint used to share the
 /// host runtime's two worker threads with the admin UI, the ACME
-/// service and the dashboard channel. The tunnel's traffic is what a
+/// service and the KynoCDN Console channel. The tunnel's traffic is what a
 /// request waits for, so it must not queue behind a page render.
 ///
 /// The thread count **follows pingora's**: the caller passes the

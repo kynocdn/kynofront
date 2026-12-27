@@ -20,7 +20,7 @@ Use these terms consistently across code, documentation, and the admin UI.
   connects to it from `/settings`. The local admin UI's home page is
   **Overview**. It used to be called "Dashboard".
 - **management API** — the console-facing `/api/v1/` JSON interface on
-  the gateway-initiated channel. See [Dashboard API](docs/apis/dash.md).
+  the gateway-initiated channel. See [KynoCDN Console API](docs/apis/dash.md).
 - **tunnel client** — `pangolin-tun`, the process that connects to the
   gateway. Lives in `crates/tun/`.
 - **tunnel node** — a client registration on a gateway, represented by
@@ -36,7 +36,7 @@ breaks a contract an operator already depends on.
 | 1 | **One forwarding path.** Direct and tunneled backends use the same Pingora forwarding path. The tunnel relays bytes without interpreting HTTP. | [tunnel](docs/design/tunnel.md), [reverse-proxy](docs/design/reverse-proxy.md) |
 | 2 | **One HTTP client on the data plane.** pingora carries every forwarded request; `reqwest` in the gateway is control plane (the DNS provider API, the provider range fetch), and the DNS-01 TXT check goes through hickory-resolver. | [reverse-proxy](docs/design/reverse-proxy.md) |
 | 3 | **Configuration in YAML, state in SQLite, only derived data in memory.** The indexes over domains, limits, providers, certs and tuns are rebuilt after the admin writes them; a new process-local cache has to say how it reconciles with the database. | [routing-and-index](docs/design/routing-and-index.md) |
-| 4 | **The admin UI and management API have separate authentication.** The admin UI uses a cookie session and CSRF protection. The gateway initiates the dashboard connection, which uses two-way signatures and needs no inbound management listener. The dashboard does not use or share a session with the admin UI. | [api](docs/apis/dash.md) |
+| 4 | **The admin UI and management API have separate authentication.** The admin UI uses a cookie session and CSRF protection. The gateway initiates the KynoCDN Console connection, which uses two-way signatures and needs no inbound management listener. The KynoCDN Console does not use or share a session with the admin UI. | [api](docs/apis/dash.md) |
 | 5 | **Observability does not control forwarding.** Failures in access logs, bot logs, referral logs, or traffic counters must not affect request forwarding. | [access-log](docs/design/access-log.md), [bot-log](docs/design/bot-log.md), [referer-log](docs/design/referer-log.md), [traffic](docs/design/traffic.md) |
 | 6 | **Failures stay local.** A tun going offline, a site that fails to resolve, a missing certificate, a provider list that fails to download — none of them may take the gateway down. | [rate-limit](docs/design/rate-limit.md), [cert-link](docs/design/cert-link.md), [provider](docs/design/provider.md) |
 | 7 | **What is published is a contract.** The tun wire protocol, the API contract, the configuration keys and the database schema are interfaces that have shipped; changing them is a breaking change that needs a version and a migration note. | [tunnel](docs/design/tunnel.md), [api](docs/apis/dash.md), [migrations](docs/migrations.md) |
@@ -79,15 +79,15 @@ breaks a contract an operator already depends on.
    gateway and the tunnel together. ([tunnel](docs/design/tunnel.md))
 
 9. **The `/api/v1/` signing protocol, error codes and resource shapes are
-   published to the dashboard**; changing them is a breaking change.
+   published to the KynoCDN Console**; changing them is a breaking change.
    ([api](docs/apis/dash.md))
 
 10. **`.env` stays out of the repository; `.env.example` is committed.** The
    tracked test material `crates/ngx/tests/pebble-root.pem` may look
-   secret; keep it. The dashboard's key pair is **not** in the
+   secret; keep it. The KynoCDN Console's key pair is **not** in the
    repository: the public key is compiled into the binary
    (`crates/api/src/console.pub`) and the end-to-end suite verifies
-   the dashboard's signature with a **mock** verifier (issue #262) — no
+   the KynoCDN Console's signature with a **mock** verifier (issue #262) — no
    test ever holds a real private key.
 
 11. **Generated artefacts are never edited by hand:** `assets/app.css` and the

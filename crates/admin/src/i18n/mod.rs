@@ -35,6 +35,17 @@ pub mod catalog;
 #[path = "tests/quality.rs"]
 mod quality;
 
+/// The product-name gates.
+///
+/// They read the catalogs and the templates and reject the old
+/// product name in either of them: the central fleet manager is
+/// called the KynoCDN Console, and a string that still carries the
+/// old name would tell the operator that two products manage the
+/// node.
+#[cfg(test)]
+#[path = "tests/naming.rs"]
+mod naming;
+
 use std::borrow::Cow;
 
 pub use catalog::{AREAS, COMPLETED_AREAS, Catalog, catalog_for};

@@ -955,7 +955,7 @@ async fn an_unknown_name_records_nothing() {
 }
 
 /// The recorded text never carries the token or its sha256 — neither
-/// on the row nor in the dashboard's view (issue #285, R7).
+/// on the row nor in the KynoCDN Console's view (issue #285, R7).
 #[tokio::test]
 async fn last_error_never_contains_the_token() {
     let (_dir, app) = test_app().await;

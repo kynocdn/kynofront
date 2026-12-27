@@ -329,7 +329,7 @@ pub struct ProviderSpec {
     /// admin UI. It lives here so a provider added to the registry
     /// needs no template edit.
     ///
-    /// It is the **short summary** the dashboard reads (`GET
+    /// It is the **short summary** the KynoCDN Console reads (`GET
     /// /api/v1/providers`). The admin UI's own wording — the one
     /// that carries the operator's caveats and the CDN-side switches
     /// — lives in the i18n catalogue (`common.provider.<key>.

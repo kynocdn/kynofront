@@ -41,7 +41,7 @@ fn a_console_api_with_an_unsupported_scheme_is_refused() {
 }
 
 /// The two refusals an operator has to act on differently get two
-/// different sentences — and neither of them echoes the dashboard's
+/// different sentences — and neither of them echoes the KynoCDN Console's
 /// own message.
 #[test]
 fn the_two_refusals_are_told_apart() {
@@ -130,7 +130,7 @@ async fn seed(app: &Arc<App>, console_api: &str) {
                 node_key: "the-node-key".into(),
                 access_token: "the-access-token".into(),
                 console_api: console_api.clone(),
-                // The node dials the dashboard, so it is a cluster node
+                // The node dials the KynoCDN Console, so it is a cluster node
                 // (issue #371).
                 console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),

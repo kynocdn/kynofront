@@ -43,7 +43,7 @@ pub struct CertRow {
     pub error_class_label: &'static str,
     /// Where the blob came from (issue #371): `acme` (the gateway
     /// signed it), `manual` (the operator's own file) or `central`
-    /// (the dashboard handed it down to a cluster node).
+    /// (the KynoCDN Console handed it down to a cluster node).
     pub source: String,
 }
 

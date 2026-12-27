@@ -59,7 +59,7 @@ The gateway can receive traffic directly or sit behind a CDN. Behind a CDN, Pang
 
 The admin UI is available in English and Simplified Chinese. Manage sites, domains, certificates, and tunnel nodes there, or inspect live traffic and access, bot, referral, and tunnel logs. Access, bot, and referral logs persist as daily JSONL files; live traffic counters and tunnel logs are held in memory.
 
-Use the gateway on its own or connect it to the optional **dashboard** for fleet management. In cluster mode, the gateway initiates the dashboard connection and exchanges configuration and certificate state without opening a separate inbound management listener. See [dashboard connectivity](./docs/design/dashboard-channel.md) and [shared certificates](./docs/design/cert-central.md).
+Use the gateway on its own or connect it to the optional **KynoCDN Console** for fleet management. With the console enabled, the gateway initiates the console connection and exchanges configuration and certificate state without opening a separate inbound management listener. See [console connectivity](./docs/design/dashboard-channel.md) and [shared certificates](./docs/design/cert-central.md).
 
 ## Documentation
 

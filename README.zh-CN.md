@@ -118,7 +118,7 @@ Pangolin 是开源的自托管反向代理。一台网关可以按域名将请�
 
 #### 8. 证书自动签发
 
-每个域名可单独开启 `auto_issue` 并选择 ACME 验证方式：自动（配置了 DNS 服务商时使用 `dns-01`，否则使用 `http-01`）、`http-01`、`dns-01` 或 `dns-persist-01`。通配域名不能使用 `http-01`。证书保存在 `acme.cert_dir`：ECDSA 文件名为 `{domain}`，RSA 为 `{domain}+rsa`，文件权限为 `0600`。独立节点直接通过 ACME 申请证书；集群模式由中央面板协调申请，节点执行 ACME 流程并安装下发的证书。
+每个域名可单独开启 `auto_issue` 并选择 ACME 验证方式：自动（配置了 DNS 服务商时使用 `dns-01`，否则使用 `http-01`）、`http-01`、`dns-01` 或 `dns-persist-01`。通配域名不能使用 `http-01`。证书保存在 `acme.cert_dir`：ECDSA 文件名为 `{domain}`，RSA 为 `{domain}+rsa`，文件权限为 `0600`。未启用 KynoCDN 控制台时节点直接通过 ACME 申请证书；启用 KynoCDN 控制台后由控制台协调申请，节点执行 ACME 流程并安装下发的证书。
 
 - 管理界面：`/certs`（状态与失败原因、手工上传、重试）
 - 设计文档：[docs/design/cert-link.md](./docs/design/cert-link.md)（证书与域名的链接）；开关与挑战方式见 [docs/schema.md](./docs/schema.md)
@@ -159,9 +159,9 @@ PID 文件默认取配置文件自身路径推导出来的路径：`ngx.yml` 对
 
 - 设计文档：[docs/design/graceful-reload.md](./docs/design/graceful-reload.md)
 
-## 接入中央面板（可选）
+## 接入 KynoCDN 控制台（可选）
 
-中央面板用于集中管理多个网关，单独部署网关不需要它。在 `/settings` 切换到集群模式，填入面板地址及面板签发的访问令牌。节点密钥由网关生成，也可在本地管理界面轮换。网关主动连接中央面板，同步配置与证书状态，不会为此另开入站管理端口。中央面板协调集群内的证书签发和分发。
+KynoCDN 控制台用于集中管理多个网关，单独部署网关不需要它。在 `/settings` 开启 KynoCDN 控制台，填入控制台地址及控制台签发的访问令牌。节点密钥由网关生成，也可在本地管理界面轮换。网关主动连接 KynoCDN 控制台，同步配置与证书状态，不会为此另开入站管理端口。KynoCDN 控制台协调集群内的证书签发和分发。
 
 - 设计文档：[docs/design/dashboard-channel.md](./docs/design/dashboard-channel.md)、[docs/design/cert-central.md](./docs/design/cert-central.md)
 
@@ -183,7 +183,7 @@ PID 文件默认取配置文件自身路径推导出来的路径：`ngx.yml` 对
 | `/logs/tun` | 隧道日志 |
 | `/traffic` | 流量面板 |
 | `/ratelimit` | 被拒最多的客户端与允许 / 阻止规则 |
-| `/settings` | 网关设置（`P-*` 请求头、源站防护和拒绝计数）、IP 信誉及中央面板连接 |
+| `/settings` | 网关设置（`P-*` 请求头、源站防护和拒绝计数）、IP 信誉及 KynoCDN 控制台连接 |
 
 界面提供**英文与简体中文**两种语言。语言选择记在 `pangolin_lang` cookie 里，取不到时回落到浏览器的 `Accept-Language` 头；`GET /lang/{code}` 负责切换。
 

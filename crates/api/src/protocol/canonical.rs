@@ -1,7 +1,7 @@
 //! The canonical string a request is signed over.
 //!
 //! The canonical string is the **byte-level** contract between the
-//! dashboard and the node. Every line is terminated by a `\n` — the
+//! KynoCDN Console and the node. Every line is terminated by a `\n` — the
 //! last one included — so the string is unambiguous: no field can
 //! contain a newline, and no two different requests share a canonical
 //! string.
@@ -23,7 +23,7 @@
 //! * `TS` — the decimal Unix timestamp in seconds.
 //! * `NONCE` — the nonce, verbatim.
 //! * `sha256_hex(bearer)` — the SHA-256 hex digest of the bearer
-//!   credential — the node key (issue #366). The dashboard signs its
+//!   credential — the node key (issue #366). The KynoCDN Console signs its
 //!   answers over the same digest, so the node can verify them
 //!   against the key it holds.
 //! * `sha256_hex(body)` — the SHA-256 hex digest of the raw request

@@ -37,7 +37,7 @@ pub type Result<T> = std::result::Result<T, PangolinError>;
 ///
 /// The query's own error is carried verbatim: `Display` renders the
 /// database's message unchanged, so the text the operator — or the
-/// dashboard — reads is the text the database produced.
+/// KynoCDN Console — reads is the text the database produced.
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     /// The query failed.

@@ -2,12 +2,12 @@
 
 > **Conventions**
 >
-> 1. These endpoints are available only on the **admin listener** (`admin.addr`), not on the dashboard channel or the public proxy listener.
+> 1. These endpoints are available only on the **admin listener** (`admin.addr`), not on the KynoCDN Console channel or the public proxy listener.
 > 2. Requests that change state require the session's `_csrf` token: in the **request body** for `POST`, `PUT`, and `PATCH`, and in the **query string** for `DELETE`.
 > 3. The authentication and the login flow are the admin UI's own and are **out of scope** for this document.
 
 The local admin UI uses these internal `/api/*` endpoints. They change
-with the UI and are **not** a published contract. The dashboard uses the
+with the UI and are **not** a published contract. The KynoCDN Console uses the
 [management API](dash.md).
 
 The tables list each endpoint's method, path, response type, and purpose.
@@ -34,7 +34,7 @@ fragments, not JSON.
 | `GET` | `/api/logs/bots/summary` | `text/html` fragment | the summary that the bot logs page polls |
 | `GET` | `/api/logs/referers/summary` | `text/html` fragment | the summary that the referral logs page polls |
 | `GET` | `/api/tun/sessions` | `text/html` fragment | the live tunnel sessions of every node, grouped by node; the `/tun` page polls it |
-| `GET` | `/api/settings/dashboard/status` | `text/html` fragment | the connection state of the outbound dashboard channel; the `/settings` page polls it (issue #368) |
+| `GET` | `/api/settings/dashboard/status` | `text/html` fragment | the connection state of the outbound KynoCDN Console channel; the `/settings` page polls it (issue #368) |
 
 ## Mutations
 
@@ -138,5 +138,5 @@ failover rules.
   and the **static assets** (`/assets/*`).
 - The **login flow** and the session cookie.
 - The **health checks** (`/health`, `/ping`, `/healthz`).
-- The **management API** (`/api/v1/`) used by the dashboard,
+- The **management API** (`/api/v1/`) used by the KynoCDN Console,
   documented in [dash.md](dash.md).

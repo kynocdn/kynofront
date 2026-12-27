@@ -16,7 +16,7 @@
 //! spell a host the same way — one rule, not two.
 //!
 //! A host that cannot name itself — the name is empty once it is
-//! cleaned — has no id. The channel still works (the dashboard knows
+//! cleaned — has no id. The channel still works (the KynoCDN Console knows
 //! the node by its bearer token), so the fallback is a constant
 //! rather than an error.
 
@@ -26,7 +26,7 @@ use pangolin_tun::sanitize_hostname;
 
 /// The id a node falls back to when its hostname is unusable.
 ///
-/// The dashboard identifies the node by the bearer token, so the
+/// The KynoCDN Console identifies the node by the bearer token, so the
 /// fallback only has to be *stable* — two nodes on the same network
 /// that both fail to name themselves would share it, which is why the
 /// warning below is loud.

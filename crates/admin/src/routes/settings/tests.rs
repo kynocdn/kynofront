@@ -529,7 +529,7 @@ async fn stored_console_enabled(app: &Arc<App>) -> bool {
     .await
 }
 
-/// Seed the `api_config` singleton — the dashboard form needs a row.
+/// Seed the `api_config` singleton — the KynoCDN Console form needs a row.
 async fn seed_api_config(app: &Arc<App>) {
     app.with_db_res(pangolin_core::db::ensure_api_config)
         .await
@@ -684,10 +684,10 @@ async fn the_settings_page_is_not_cached() {
     );
 }
 
-// ── The dashboard panel (issue #364, reworked by issue #366) ───────────────
+// ── The KynoCDN Console panel (issue #364, reworked by issue #366) ───────────────
 
 /// The panel shows the node id — the hostname — and no longer the
-/// fingerprint of the dashboard key.
+/// fingerprint of the KynoCDN Console key.
 #[tokio::test]
 async fn the_dashboard_panel_shows_the_node_id_and_no_fingerprint() {
     let (app, _dir) = start().await;
@@ -708,7 +708,7 @@ async fn the_dashboard_panel_shows_the_node_id_and_no_fingerprint() {
 
 /// The two credentials are on the page: the operator has to be able
 /// to read the node key the gateway generated and the access token
-/// the dashboard handed them.
+/// the KynoCDN Console handed them.
 ///
 /// The credentials are **masked** (issue #371): the field carries the
 /// true value and submits the true value, but the browser does not
@@ -751,7 +751,7 @@ async fn the_dashboard_panel_shows_the_credentials() {
 /// The node key is a **masked** field (issue #371).
 ///
 /// The operator has to be able to read the node's identity — and to
-/// replace it when the dashboard does not know it any more. The field
+/// replace it when the KynoCDN Console does not know it any more. The field
 /// is masked like every other credential and carries a button that
 /// reveals it.
 #[tokio::test]
@@ -1199,7 +1199,7 @@ async fn an_empty_node_key_field_clears_the_stored_key() {
     );
 }
 
-/// A plain-HTTP dashboard address is accepted (issue #366).
+/// A plain-HTTP KynoCDN Console address is accepted (issue #366).
 ///
 /// The address is the operator's to fill in: a self-hosted deployment
 /// or a test environment has no certificate. The cost of a clear-text
@@ -1362,7 +1362,7 @@ async fn saving_the_dashboard_settings_generates_a_node_key_when_there_is_none()
 /// A save leaves a stored node key alone.
 ///
 /// The node key is the node's **identity** on the channel. Silently
-/// replacing it would make the dashboard see a stranger — and a node
+/// replacing it would make the KynoCDN Console see a stranger — and a node
 /// without an access token would lock itself out (issue #368).
 #[tokio::test]
 async fn saving_the_dashboard_settings_leaves_a_stored_node_key_alone() {
@@ -1432,7 +1432,7 @@ async fn rotating_the_node_key_replaces_the_stored_one() {
 
 /// A rotation without an access token is refused.
 ///
-/// The dashboard would not know the new key, and the old one is gone
+/// The KynoCDN Console would not know the new key, and the old one is gone
 /// from the database for good: the node would be locked out of its
 /// own channel with no way back (issue #368).
 #[tokio::test]
@@ -1530,7 +1530,7 @@ async fn the_status_fragment_marks_its_own_answer() {
     );
 }
 
-/// The status block polls only on the dashboard tab.
+/// The status block polls only on the KynoCDN Console tab.
 ///
 /// The panels share one page, and a live element on a hidden panel
 /// would poll for nothing (issue #368).
@@ -1597,7 +1597,7 @@ async fn the_panel_explains_why_the_rotation_is_not_available() {
 /// A rotation is refused when the access token cannot travel in a
 /// request header.
 ///
-/// The channel refuses to dial with such a token, so the dashboard
+/// The channel refuses to dial with such a token, so the KynoCDN Console
 /// would never enrol the new key — and the old key is gone for good
 /// (issue #368). A row edited by hand can hold one.
 #[tokio::test]
@@ -1690,8 +1690,8 @@ async fn the_settings_page_shows_the_two_versions() {
     );
 }
 
-/// A node that never synchronised with the dashboard says so: the
-/// two counters differ, and the dashboard's next sync will
+/// A node that never synchronised with the KynoCDN Console says so: the
+/// two counters differ, and the KynoCDN Console's next sync will
 /// overwrite the local configuration (issue #273, R15).
 #[tokio::test]
 async fn a_drifted_configuration_says_that_the_dashboard_overwrites_it() {
@@ -1710,7 +1710,7 @@ async fn a_drifted_configuration_says_that_the_dashboard_overwrites_it() {
 
 /// The reputation card names the exception (issue #273, R3).
 ///
-/// The dashboard cannot read a credential back, so a key the
+/// The KynoCDN Console cannot read a credential back, so a key the
 /// operator rotated locally survives every sync — promising that
 /// the change will be overwritten would be a lie on that card.
 #[tokio::test]
@@ -1733,7 +1733,7 @@ async fn the_reputation_card_names_the_credential_exception() {
     );
 }
 
-/// A configuration the dashboard pushed is clean: the two counters
+/// A configuration the KynoCDN Console pushed is clean: the two counters
 /// are equal and the page says nothing about an overwrite.
 #[tokio::test]
 async fn a_synchronised_configuration_shows_no_overwrite_notice() {

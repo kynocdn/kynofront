@@ -3,7 +3,7 @@
 //! The reputation check is configured in the **database**, not in
 //! `ngx.yml`: the only credential it needs is a provider API key, and
 //! a key in the configuration file ends up in backups, in a config
-//! management system and in a shell history. The dashboard edits the
+//! management system and in a shell history. The KynoCDN Console edits the
 //! `badbots_config` singleton row and the gateway rebuilds the
 //! library from it.
 //!
@@ -41,13 +41,13 @@ pub fn parse_badbots_form(
 }
 
 /// Parse the form-encoded body of the reputation form the way the
-/// **dashboard** writes it: the body is the desired state (issue
+/// **KynoCDN Console** writes it: the body is the desired state (issue
 /// #273).
 ///
 /// A field the body does not mention falls back to its default — the
 /// check is on and the evidence bar is `lenient`. The credentials are
 /// the exception: a key the body does not mention **keeps the stored
-/// one**, because the dashboard only ever sees *whether* a key is
+/// one**, because the KynoCDN Console only ever sees *whether* a key is
 /// configured and could not restore a key it never read.
 pub fn parse_badbots_form_replaced(
     body: &[u8],
@@ -139,7 +139,7 @@ fn api_key(body: &[u8], field: &str, clear_field: &str, current: Option<String>)
 ///
 /// The write is a **local** one: the write layer leaves the sync
 /// counter alone, so the row counts as drifted from what the
-/// dashboard last pushed (issue #273).
+/// KynoCDN Console last pushed (issue #273).
 pub async fn save_badbots_settings(app: &Arc<App>, cfg: BadbotsSettings) -> Result<(), String> {
     // The write runs on the blocking pool (issue #254).
     app.with_db_res(move |db| {

@@ -402,7 +402,7 @@ configuration can carry a number that was never meant to be a thread
 count. The count is per **service**, and the gateway has exactly one
 pingora service, so it is the gateway's forwarding total. The host
 runtime adds its own two threads (the ACME service, the admin UI, the
-outbound dashboard channel) on top of them, and the **tunnel runtime**
+outbound KynoCDN Console channel) on top of them, and the **tunnel runtime**
 adds the worker count's threads again — the tunnel's accept loop and
 the QUIC endpoint run on a runtime of their own (issue #347, see
 [`tunnel.md`](tunnel.md#the-tunnels-runtime)); see

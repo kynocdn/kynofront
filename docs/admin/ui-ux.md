@@ -516,7 +516,7 @@ The body holds the fields, grouped into **panels**:
 | `/dns/new`, `/dns/{name}/edit` | none | the provider's identity, then its credentials |
 | `/tun/new`, `/tun/edit` | none | one panel: the identity (5 columns) beside the credentials (7 columns) |
 | `/certs/new` | none | one panel: the domain (5 columns) beside the files (7 columns) |
-| `/settings` | the four panel links (gateway / logs / reputation / dashboard) | four panels, each with its own `<form>` |
+| `/settings` | the four panel links (gateway / logs / reputation / console) | four panels, each with its own `<form>` |
 
 **A form with a single panel draws no tab strip.** The strip would be
 decoration. The domain and the DNS forms have no tabs at all: their
@@ -622,7 +622,7 @@ title that says so.
 ```
 
 The card names the three directories it affects and the process log's
-own file, read-only, and ends with the warning of §5 — the dashboard
+own file, read-only, and ends with the warning of §5 — the KynoCDN Console
 owns the row, so its next sync overwrites a value changed here. The
 bounds the form advertises come from the parser: the maximum retention
 is `MAX_RETENTION_DAYS` and the cleanup interval is either `0` or at
@@ -688,7 +688,7 @@ Every state the operator can be in has a shape of its own.
 | **Warning** (a secret in cleartext, a stale list) | an amber note with a `border-l-4 border-amber-500` |
 | **Success** (a save, a rotation) | an emerald note with a `border-l-4 border-emerald-500` |
 | **Notice** (a completed action) | the same emerald note, announced with `role="status"` |
-| **Live state** (the writer's health, the Dashboard connection) | a polled widget; the polling interval belongs to the feature, not the page |
+| **Live state** (the writer's health, the KynoCDN Console connection) | a polled widget; the polling interval belongs to the feature, not the page |
 
 - A message that belongs to a **field** sits with the field. A message
   that belongs to the **page** sits in the summary. A message that

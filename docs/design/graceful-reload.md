@@ -97,9 +97,9 @@ tun keeps using the transport it negotiated, and the sessions that
 are up stay on the fallback. A handover that lost the QUIC port would
 silently push every tunnel onto the slower transport.
 
-The dashboard channel needs no port at all: the node dials **out** to
-the dashboard (issue #262), so a generation that cannot reach the
-dashboard loses the management channel and nothing else.
+The KynoCDN Console channel needs no port at all: the node dials **out** to
+the console (issue #262), so a generation that cannot reach it loses the
+management channel and nothing else.
 
 ### What it does not change
 

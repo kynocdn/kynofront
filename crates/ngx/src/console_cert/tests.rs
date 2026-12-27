@@ -1,6 +1,6 @@
 use super::*;
 
-/// A granted permit says so, and carries the dashboard's handle.
+/// A granted permit says so, and carries the KynoCDN Console's handle.
 #[test]
 fn a_granted_permit_is_read() {
     let answer: PermitAnswer = serde_json::from_str(

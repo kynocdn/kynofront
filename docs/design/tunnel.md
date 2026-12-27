@@ -227,7 +227,7 @@ endpoint — run on a **runtime of their own**, which the gateway builds
 for them (issue #347).
 
 They used to share the **host runtime** with the ACME service, the
-admin UI, the outbound dashboard channel and the signal handlers — a
+admin UI, the outbound KynoCDN Console channel and the signal handlers — a
 runtime with **two** worker threads, because that work is dominated by
 network I/O and a herd of idle OS threads would be worse than two
 live ones. The tunnel did not fit that budget: a yamux session pumps
@@ -418,7 +418,7 @@ columns added by the V18 migration:
 | `last_error_at` | RFC-3339, when the gateway recorded it |
 | `last_error_transport` | `quic` or `tcp` — the transport the attempt came in on |
 
-`last_error_kind` is a **closed set**, so the dashboard can localise
+`last_error_kind` is a **closed set**, so the KynoCDN Console can localise
 and aggregate on it while the free text keeps the detail:
 
 | kind | the gateway refused the connection because |
@@ -451,7 +451,7 @@ The rules around the four columns:
   `online`. The error describes the current failure, so there is no
   history and no "clear" button.
 - **The tunnel path owns the columns.** `db::upsert_tun` does not write
-  them, so an admin or dashboard write — which reads the whole row,
+  them, so an admin or KynoCDN Console write — which reads the whole row,
   changes a field and writes it back — cannot blank a recorded error.
   Rotating the token, toggling `enabled` or moving `expires_at` leaves
   it alone; the next connection attempt overwrites or clears it.
@@ -486,7 +486,7 @@ tunnel listener accepts — and a generation that is draining does not
 write "offline" when a session ends. The cost is that a tun shows
 "offline" for the moment between the handover and its reconnect.
 
-Both `/tun` (the list page and the edit page) and the dashboard's
+Both `/tun` (the list page and the edit page) and the KynoCDN Console's
 `TunView` show the recorded error next to the status: an offline tun
 with an error gets a red badge and a disabled one keeps its amber
 badge. See [`docs/apis/dash.md`](../apis/dash.md) for the view.

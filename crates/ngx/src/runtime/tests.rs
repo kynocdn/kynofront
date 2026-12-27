@@ -24,7 +24,7 @@ pub(crate) fn set_draining(draining: bool) {
 ///
 /// The tunnel's traffic is what a request waits for, and it used to
 /// share the host runtime's **two** worker threads with the admin UI,
-/// the ACME service and the dashboard channel. The test pins the
+/// the ACME service and the KynoCDN Console channel. The test pins the
 /// structural fact: the service runs on a runtime whose id is not the
 /// host runtime's, and on a thread of the tunnel runtime's own pool.
 ///

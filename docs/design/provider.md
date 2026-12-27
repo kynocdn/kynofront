@@ -134,7 +134,7 @@ copies of each other:
 
 | Where | What it carries |
 | ----- | --------------- |
-| `ProviderSpec::description` (the registry) | the short summary the dashboard reads (`GET /api/v1/providers`) |
+| `ProviderSpec::description` (the registry) | the short summary the KynoCDN Console reads (`GET /api/v1/providers`) |
 | `common.provider.<key>.description` (the i18n catalog) | the operator-facing description, including CDN settings and caveats |
 
 Document caveats in the i18n catalog. Include them in the registry's API
@@ -533,7 +533,7 @@ the class recipes live in [docs/admin/ui-ux.md](../admin/ui-ux.md).
   last error;
 * the guard rejection counter;
 * the two version counters of the global configuration, so an operator
-  can see whether the dashboard's next sync will overwrite a local
+  can see whether the KynoCDN Console's next sync will overwrite a local
   change (issue #273 — see [the API
   specification](../apis/dash.md)).
 

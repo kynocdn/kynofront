@@ -4,10 +4,10 @@
 //! A node runs in one of two modes (issue #371):
 //!
 //! * **standalone** — the node issues its certificates itself, from
-//!   its own DNS credentials, and never talks to a dashboard;
-//! * **cluster** — the node asks a dashboard for a **permit** before
-//!   every issuance, publishes the result to the dashboard's central
-//!   store, and installs the certificates the dashboard hands back.
+//!   its own DNS credentials, and never talks to a KynoCDN Console;
+//! * **cluster** — the node asks a KynoCDN Console for a **permit** before
+//!   every issuance, publishes the result to the KynoCDN Console's central
+//!   store, and installs the certificates the KynoCDN Console hands back.
 //!
 //! The two modes share one ACME engine; they differ in *who decides
 //! whether a certificate is issued*. That difference is exactly what
@@ -41,12 +41,12 @@ pub fn sha256_hex_bytes(bytes: &[u8]) -> String {
     out
 }
 
-/// The view of one certificate, as the dashboard sees it.
+/// The view of one certificate, as the KynoCDN Console sees it.
 ///
 /// The **SAN list**, the expiry and the issuance time are parsed from
 /// the leaf certificate by the node — the node does not take an
 /// external claim about them on trust. `sha256` and `size` describe
-/// the blob the node holds, so the dashboard can tell whether the copy
+/// the blob the node holds, so the KynoCDN Console can tell whether the copy
 /// in its central store is behind the one on the node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertView {
@@ -92,12 +92,12 @@ impl CertView {
     }
 }
 
-/// A certificate the dashboard wants the node to install.
+/// A certificate the KynoCDN Console wants the node to install.
 ///
 /// The body carries the **blob** and nothing else: the private key
 /// followed by the certificate chain, PEM. Everything else — the SAN
 /// list, the expiry, the issuance time — is parsed from the leaf
-/// certificate by the node, so a dashboard cannot talk the node into
+/// certificate by the node, so a KynoCDN Console cannot talk the node into
 /// believing something the material does not say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertInstall {
@@ -109,8 +109,8 @@ pub struct CertInstall {
 
 /// Why a certificate could not be installed.
 ///
-/// The two cases are told apart because the dashboard acts on them
-/// differently: an **invalid** material is the dashboard's mistake and
+/// The two cases are told apart because the KynoCDN Console acts on them
+/// differently: an **invalid** material is the KynoCDN Console's mistake and
 /// it must not be retried, a **storage** failure is the node's and it
 /// may be a temporary one.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -124,7 +124,7 @@ pub enum CertError {
     #[error("{0}")]
     Storage(String),
     /// The node's runtime mode refuses the operation: a standalone
-    /// node does not accept a certificate the dashboard pushes
+    /// node does not accept a certificate the KynoCDN Console pushes
     /// (issue #371).
     #[error("{0}")]
     WrongMode(String),
@@ -140,7 +140,7 @@ pub enum EnsureOutcome {
     /// Nothing was issued, and this is why.
     ///
     /// A cluster node that was refused a permit ends up here: the
-    /// dashboard holds the identifier, or the central store already has
+    /// KynoCDN Console holds the identifier, or the central store already has
     /// a certificate that covers the name.
     Skipped(String),
 }
@@ -169,23 +169,23 @@ pub trait CertProvider: Send + Sync {
     /// Make `domain` have a usable certificate.
     ///
     /// The **trigger** is the node's own renewal loop in both modes:
-    /// the node knows its renewal window, and the dashboard does not
+    /// the node knows its renewal window, and the KynoCDN Console does not
     /// have to guess it. The modes differ in *who decides whether the
     /// issuance happens* — the standalone node decides itself, the
-    /// cluster node needs a permit from the dashboard first.
+    /// cluster node needs a permit from the KynoCDN Console first.
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome>;
 
     /// The key authorization of an ACME HTTP-01 challenge.
     ///
     /// The node answers a challenge from its **local** file first and
-    /// asks the dashboard only when the file is not there: a peer node
+    /// asks the KynoCDN Console only when the file is not there: a peer node
     /// has no copy of the challenge the issuer node is validating.
     ///
     /// `None` means "no answer for this token" — the caller answers
     /// `404`.
     async fn challenge_response(&self, token: &str) -> Option<String>;
 
-    /// Install a certificate the dashboard handed down.
+    /// Install a certificate the KynoCDN Console handed down.
     ///
     /// The installation **overwrites** the certificate the node holds:
     /// one fleet, one certificate. The node validates the material

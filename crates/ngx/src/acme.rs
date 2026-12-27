@@ -401,18 +401,18 @@ fn parse_retry_after_hint(
 }
 
 /// The hook that publishes an http-01 challenge to the cluster's
-/// dashboard (issue #371).
+/// KynoCDN Console (issue #371).
 ///
 /// A cluster node's peers hold no copy of the challenge file, so the
 /// issuer publishes it: the ACME validator may reach a peer, and the
-/// peer pulls the answer from the dashboard.
+/// peer pulls the answer from the KynoCDN Console.
 ///
 /// The publish happens **before** the challenge is announced as ready,
-/// so the answer is in the dashboard before the validator can ask for
+/// so the answer is in the KynoCDN Console before the validator can ask for
 /// it.
 #[async_trait::async_trait]
 pub trait ChallengePublisher: Send + Sync {
-    /// Tell the dashboard that `token` has to be answered with
+    /// Tell the KynoCDN Console that `token` has to be answered with
     /// `key_authorization` for `domain`.
     async fn publish(&self, domain: &str, token: &str, key_authorization: &str);
 }
@@ -890,11 +890,11 @@ impl AcmeClient {
         tokio::fs::write(&path, key_auth).await?;
         log::debug!("ACME challenge written to {}", path.display());
         // The cluster's peers have no copy of this file: the issuer
-        // publishes the challenge to the dashboard, so a validator that
+        // publishes the challenge to the KynoCDN Console, so a validator that
         // reaches a peer can be answered (issue #371).
         //
         // The publish happens **before** the challenge is announced as
-        // ready, so the answer is in the dashboard before the
+        // ready, so the answer is in the KynoCDN Console before the
         // validator can ask for it.
         if let Some(publisher) = self.challenge_publisher.get() {
             publisher.publish(identifier, token, key_auth).await;
@@ -2226,7 +2226,7 @@ pub struct AcmeState {
     /// blob write (issue #328).
     parsed_certs: Arc<ParsedCertCache>,
     /// The hook that publishes an http-01 challenge to the cluster's
-    /// dashboard (issue #371).
+    /// KynoCDN Console (issue #371).
     ///
     /// `None` on a standalone node: it answers every challenge from
     /// its own file and has nobody to tell.
@@ -2251,7 +2251,7 @@ impl AcmeState {
 
     /// The parsed-certificate cache the SNI callback reads.
     ///
-    /// The installation of a certificate the dashboard handed down has
+    /// The installation of a certificate the KynoCDN Console handed down has
     /// to invalidate it — the cached parse of the old blob is
     /// worthless the moment the blob changes (issue #371).
     pub fn parsed_certs(&self) -> Arc<ParsedCertCache> {
@@ -2261,7 +2261,7 @@ impl AcmeState {
     /// Install the hook that publishes http-01 challenges (issue #371).
     ///
     /// A cluster node's peers have no copy of the challenge file, so
-    /// the issuer publishes the challenge to the dashboard: the
+    /// the issuer publishes the challenge to the KynoCDN Console: the
     /// validator may hit a peer, and the peer pulls the answer from
     /// there.
     pub async fn set_challenge_publisher(&self, publisher: Arc<dyn ChallengePublisher>) {
@@ -2365,7 +2365,7 @@ impl AcmeState {
         // The certificate provider of the node's current mode (issue
         // #371). The **trigger** is this loop in both modes — the node
         // knows its renewal window — but the provider decides who else
-        // has to agree: a cluster node asks the dashboard for a permit
+        // has to agree: a cluster node asks the KynoCDN Console for a permit
         // before it issues.
         let provider = app.cert_provider().await;
 
@@ -2434,7 +2434,7 @@ impl AcmeState {
 
             // The issuance itself. With a provider installed, the
             // provider is in charge: it knows whether the node has to
-            // ask the dashboard for a permit first (issue #371). Without
+            // ask the KynoCDN Console for a permit first (issue #371). Without
             // one — a process that runs the ACME service without the
             // gateway's provider slot — the node falls back to issuing
             // locally, which is what the loop did before the modes

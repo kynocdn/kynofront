@@ -1,8 +1,8 @@
 //! The write handlers' own tests (issue #371).
 //!
 //! The certificate endpoints are the **targets** of the command frames
-//! the dashboard pushes down the subscription: the node has no inbound
-//! management port, and the dashboard never calls the node over HTTP.
+//! the KynoCDN Console pushes down the subscription: the node has no inbound
+//! management port, and the KynoCDN Console never calls the node over HTTP.
 //! What the router answers is still a contract, and it is pinned here.
 
 use std::sync::Arc;
@@ -81,7 +81,7 @@ fn error_code(json: &serde_json::Value) -> String {
         .to_string()
 }
 
-/// A standalone node refuses a certificate the dashboard pushes.
+/// A standalone node refuses a certificate the KynoCDN Console pushes.
 ///
 /// The node issues its own certificates: a pushed one would silently
 /// replace a local certificate with a copy of somebody else's
@@ -130,7 +130,7 @@ async fn a_body_without_a_blob_is_refused() {
 
 /// Withdrawing a certificate the node does not hold is not an error.
 ///
-/// The dashboard must not have to know whether the node got the first
+/// The KynoCDN Console must not have to know whether the node got the first
 /// message — the withdrawal is idempotent (issue #371, R8).
 #[tokio::test]
 async fn withdrawing_a_certificate_is_idempotent() {
@@ -141,7 +141,7 @@ async fn withdrawing_a_certificate_is_idempotent() {
         .call("DELETE", "/api/v1/certs/example.com", b"")
         .await;
     // The node has no certificate provider, so it cannot withdraw
-    // either — but the answer is never a `404`: the dashboard must not
+    // either — but the answer is never a `404`: the KynoCDN Console must not
     // have to know whether the node held the certificate.
     assert!(
         status == 500 || status == 200,

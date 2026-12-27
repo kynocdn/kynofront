@@ -21,7 +21,7 @@ responses Pangolin caches and how it chooses a storage tier.
 ## Non-goals
 
 - Exposing the catalog, the invalidation or the counters on
-  `/api/v1/` — the dashboard-facing API is a published contract, and
+  `/api/v1/` — the KynoCDN Console-facing API is a published contract, and
   extending it is a change of its own.
 - Per-site cache policies (a database table, an admin page, an
   `/api/v1/` endpoint).
@@ -661,7 +661,7 @@ like a request for an unknown host.
   policy is a database table, an admin page and an `/api/v1/`
   endpoint of its own.
 - **A published API.** Neither the catalog nor the counters are on
-  `/api/v1/`: that API is a contract with the dashboard, and
+  `/api/v1/`: that API is a contract with the KynoCDN Console, and
   extending it is a change of its own.
 
 ## Observability

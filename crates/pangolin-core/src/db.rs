@@ -1026,10 +1026,10 @@ pub fn get_system_config(conn: &Connection) -> rusqlite::Result<SystemConfig> {
 /// * `revision` goes up by one **only when the content really
 ///   changes**. `updated_at` and the two counters are not content —
 ///   a write that changes nothing leaves the revision alone.
-/// * `synced_revision` follows the writer: a dashboard write aligns
-///   it with the revision (the row is what the dashboard pushed), a
+/// * `synced_revision` follows the writer: a KynoCDN Console write aligns
+///   it with the revision (the row is what the KynoCDN Console pushed), a
 ///   local admin write leaves it alone (the row drifted away from
-///   what the dashboard pushed).
+///   what the KynoCDN Console pushed).
 ///
 /// Caller is responsible for holding the DB write lock if used
 /// concurrently. The admin route handler runs this inside
@@ -1041,7 +1041,7 @@ pub fn update_system_config(
 ) -> rusqlite::Result<SystemConfig> {
     // The current row is the base of the version. A missing row (a
     // manual DELETE slipped through) is written back as revision 1,
-    // never synchronised — the operator's next dashboard sync
+    // never synchronised — the operator's next console sync
     // overwrites it anyway.
     let current = stored_system_config(conn)?;
     let revision = match &current {
@@ -1204,7 +1204,7 @@ pub fn update_badbots_config(
 /// Whether two reputation rows carry the same **content**.
 ///
 /// The credentials are content: replacing a key with another one is
-/// a change, even though the dashboard only ever sees *whether* a
+/// a change, even though the KynoCDN Console only ever sees *whether* a
 /// key is configured.
 fn badbots_content_eq(a: &BadbotsSettings, b: &BadbotsSettings) -> bool {
     a.enabled == b.enabled
@@ -1614,7 +1614,7 @@ pub fn upsert_provider_ip_list(conn: &Connection, row: &ProviderIpList) -> rusql
     Ok(())
 }
 
-// ---- api_config (the dashboard channel, issue #185, reworked by #262 and #366) ----
+// ---- api_config (the KynoCDN Console channel, issue #185, reworked by #262 and #366) ----
 
 /// The KynoCDN Console API base address a node dials when the
 /// operator did not configure one.
@@ -1630,10 +1630,10 @@ pub const DEFAULT_CONSOLE_API: &str = "https://dash.kynocdn.com/api/v1/";
 
 /// The singleton row of the `api_config` table.
 ///
-/// This is the **runtime** state of the dashboard channel: everything
+/// This is the **runtime** state of the KynoCDN Console channel: everything
 /// the operator may need to change without restarting the gateway.
 /// The listen address is *not* here — there is none: since issue
-/// #262 the node dials **out** to the dashboard.
+/// #262 the node dials **out** to the KynoCDN Console.
 ///
 /// The id this node is known by is **not** here either: since issue
 /// #364 it is the machine's hostname, read at runtime — see
@@ -1646,7 +1646,7 @@ pub struct ApiConfigRow {
     ///
     /// The node key is the node's **own** identity on the channel
     /// (issue #366): the gateway generates it, keeps it and presents
-    /// it as the bearer credential of every request. The dashboard
+    /// it as the bearer credential of every request. The KynoCDN Console
     /// only ever records it — it does not generate it and does not
     /// hand it down.
     ///
@@ -1662,9 +1662,9 @@ pub struct ApiConfigRow {
     pub node_key: String,
     /// The organisation's **access token** — the enrolment token.
     ///
-    /// The dashboard issues it for an organisation and hands it to the
-    /// operator, who pastes it into the "Dashboard" card. The node
-    /// presents it on the connect request, the dashboard registers
+    /// The KynoCDN Console issues it for an organisation and hands it to the
+    /// operator, who pastes it into the "KynoCDN Console" panel. The node
+    /// presents it on the connect request, the KynoCDN Console registers
     /// the node key it finds in the `Authorization` header, and the
     /// node key is the credential from then on.
     ///
@@ -1774,7 +1774,7 @@ pub fn upsert_api_config(conn: &Connection, row: &ApiConfigRow) -> rusqlite::Res
 ///
 /// The first boot of a fresh database has no `api_config` row, so the
 /// node has neither a node key nor an access token and does not dial
-/// the dashboard until an operator configures one. This helper makes
+/// the KynoCDN Console until an operator configures one. This helper makes
 /// that first boot explicit: it seeds the row with empty credentials
 /// and leaves an already-configured row alone.
 pub fn ensure_api_config(conn: &Connection) -> rusqlite::Result<ApiConfigRow> {

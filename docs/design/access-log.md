@@ -253,7 +253,7 @@ gateway, so the three log directories grew without bound on a busy
 node and the product had no knob for it.
 
 The retention lives on the `system_config` singleton row — the row the
-dashboard already pushes, so one fleet-wide push carries it:
+KynoCDN Console already pushes, so one fleet-wide push carries it:
 
 | column | meaning | default |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ produce a row the gateway cannot read back.
 
 The operator edits the five values on the `/settings` page — the
 **log panel** (`/settings?tab=logs`), which has a form of its own
-(issue #424) — and the dashboard pushes them through
+(issue #424) — and the KynoCDN Console pushes them through
 `PUT /api/v1/system_config`. Both writes republish the row into the
 in-memory configuration, and both wake the worker — so a saved
 retention applies at once instead of after up to one interval.
@@ -710,7 +710,7 @@ misconfigured key must not take the gateway down.
 | The worker deletes the rolled process log files | `crates/pangolin-core/src/log_retention/tests.rs::the_cleanup_pass_deletes_the_rolled_process_log_files` |
 | The log page states the retention | `crates/admin/src/routes/logs/tests.rs::the_access_log_page_states_its_retention_and_links_to_the_log_settings` |
 | A rejected retention leaves the row alone | `crates/admin/src/routes/settings/tests.rs::an_invalid_log_retention_re_renders_the_panel_and_leaves_the_row_alone` |
-| The dashboard pushes the retention | `tests/src/management_api.rs::the_dashboard_push_stores_the_log_retention` |
+| The KynoCDN Console pushes the retention | `tests/src/management_api.rs::the_dashboard_push_stores_the_log_retention` |
 | A value that does not fit the row is refused | `crates/pangolin-core/src/db/tests.rs::a_cleanup_interval_that_does_not_fit_the_row_is_refused` |
 | An empty field is refused instead of silently kept | `crates/admin/src/routes/system/tests.rs::an_empty_retention_is_refused` |
 | The migration's defaults are the code's defaults | `crates/pangolin-core/src/db/tests.rs::the_migration_defaults_are_the_ones_the_code_carries` |

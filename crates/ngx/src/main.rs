@@ -9,7 +9,7 @@
 //!      - OS signal handlers (cancel a shared `CancellationToken`).
 //!      - `AcmeService`  — periodic cert renewal + initial scan.
 //!      - `AdminService` — the admin UI's own listener.
-//!      - the outbound dashboard channel.
+//!      - the outbound KynoCDN Console channel.
 //! 3. A second tokio runtime ("tunnel") carries the tunnel's services
 //!    — the WebSocket accept loop and the QUIC endpoint — with the
 //!    worker count's threads (issue #347). The tunnel's traffic is
@@ -319,7 +319,7 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
     // ---- The tunnel's own runtime (issue #347) -------------------------
     // The tunnel's accept loop and the QUIC endpoint do not share the
     // host runtime's two threads with the admin UI, the ACME service
-    // and the dashboard channel: the tunnel's traffic is what a
+    // and the KynoCDN Console channel: the tunnel's traffic is what a
     // request waits for, and it must not queue behind a page render.
     //
     // The thread count follows pingora's worker count, so the operator
@@ -423,7 +423,7 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
         app.set_cert_provider(cert_provider).await;
         // The cluster node publishes the http-01 challenges it answers,
         // so a peer that the validator reaches can pull the answer
-        // from the dashboard.
+        // from the KynoCDN Console.
         acme_state
             .set_challenge_publisher(Arc::new(
                 crate::cert_provider::ChallengePublisherHandle::new(
@@ -475,8 +475,8 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
             // operator can turn the check on from the dashboard, and
             // the service picks the new instance up on its next tick.
             Box::new(crate::badbots_feed::BadbotsFeedService::new()),
-            // Issue #262: the dashboard channel. The node dials **out**
-            // to the dashboard and executes the commands it receives —
+            // Issue #262: the KynoCDN Console channel. The node dials **out**
+            // to the KynoCDN Console and executes the commands it receives —
             // the gateway exposes no management port of its own.
             Box::new(crate::console_client::ConsoleService::new(app.clone())?),
             // Issue #261: the admin UI — its own listener, its own

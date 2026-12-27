@@ -224,7 +224,7 @@ enum Priority {
 /// The same rule the link cache is built from, exposed so the
 /// certificate pipeline can ask "which certificate covers this name?"
 /// without rebuilding the cache (issue #371: the cluster node needs
-/// the certificate's primary domain to ask the dashboard for a permit
+/// the certificate's primary domain to ask the KynoCDN Console for a permit
 /// on it).
 pub fn find_best_cert_for(conn: &Connection, domain: &str) -> crate::Result<Option<String>> {
     let issued = CertStatus::Issued.as_str();

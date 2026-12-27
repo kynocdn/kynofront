@@ -18,7 +18,7 @@ fn dt(s: &str) -> DateTime<Utc> {
 }
 
 /// The `api_config` table carries exactly the columns of the
-/// outbound dashboard channel (issue #262, R10) — the node key and the
+/// outbound KynoCDN Console channel (issue #262, R10) — the node key and the
 /// access token (issue #366) — and no instance id any more (issue
 /// #364): the node id is the hostname, read at runtime.
 ///
@@ -172,7 +172,7 @@ fn get_api_config_reads_any_non_zero_flag_as_enabled() {
 ///
 /// The old `token_hash` was a one-way hash: it cannot become the
 /// token again, so the migration leaves the token empty and the
-/// operator has to paste a new one into the "Dashboard" card.
+/// operator has to paste a new one into the "KynoCDN Console" panel.
 ///
 /// The instance id is read from the column rather than through
 /// [`get_api_config`]: V19 drops the column, so the row type no
@@ -261,7 +261,7 @@ fn the_api_config_migration_drops_the_instance_id_and_keeps_the_channel_state() 
 /// The V20 migration drops the token and adds the node key and the
 /// access token (issue #366).
 ///
-/// The old shared token is **not** carried over: the dashboard does
+/// The old shared token is **not** carried over: the KynoCDN Console does
 /// not know it any more, and a node that presents it would be
 /// refused — a node key the settings page cannot even clear.
 #[test]
@@ -504,7 +504,7 @@ fn schema_version_table_tracks_applied_migrations() {
     // drops the list-refresh-interval setting for issue #151; V14
     // rewrites the per-site bot list for the removed crawlers; V15
     // adds the api_config singleton for issue #185; V16 rewrites it
-    // for the outbound dashboard channel of issue #262; V17 adds the
+    // for the outbound KynoCDN Console channel of issue #262; V17 adds the
     // revision counters of the two global singletons for issue #273;
     // V18 adds the tun row's last connection error for issue #285;
     // V19 drops the api_config instance id for issue #364; V20
@@ -1694,8 +1694,8 @@ fn system_config_seeded_after_migrate() {
 ///
 /// The seeded rows read `revision = 1` — the row is the first
 /// version of itself — and `synced_revision = 0`, which means
-/// "never synchronised with the dashboard". The two differ, so an
-/// upgraded node tells the dashboard to push its desired state
+/// "never synchronised with the KynoCDN Console". The two differ, so an
+/// upgraded node tells the KynoCDN Console to push its desired state
 /// once.
 #[test]
 fn the_v17_migration_adds_the_revision_counters() {
@@ -1734,7 +1734,7 @@ fn the_v17_migration_adds_the_revision_counters() {
 ///
 /// The rows keep their content and read `revision = 1` /
 /// `synced_revision = 0` — "never synchronised" — so an upgraded
-/// node tells the dashboard to push its desired state once.
+/// node tells the KynoCDN Console to push its desired state once.
 #[test]
 fn the_v17_migration_upgrades_an_existing_row() {
     let mut conn = Connection::open_in_memory().unwrap();
@@ -1765,7 +1765,7 @@ fn the_v17_migration_upgrades_an_existing_row() {
 ///
 /// The `updated_at` timestamp and the two counters are not
 /// content: a write that re-states the same configuration leaves
-/// the revision alone, so the dashboard's "has this drifted?"
+/// the revision alone, so the KynoCDN Console's "has this drifted?"
 /// question is not answered by a no-op write.
 #[test]
 fn a_write_that_changes_nothing_leaves_the_revision_alone() {
@@ -1781,12 +1781,12 @@ fn a_write_that_changes_nothing_leaves_the_revision_alone() {
     assert_eq!(written.synced_revision, stored.synced_revision);
 }
 
-/// A local write after a dashboard write leaves the row drifted
+/// A local write after a KynoCDN Console write leaves the row drifted
 /// (issue #273, R9).
 ///
-/// The dashboard's write marks the row as synchronised; a local
+/// The KynoCDN Console's write marks the row as synchronised; a local
 /// change moves the revision but not the sync counter, so the two
-/// differ and the dashboard can see that it has to push again.
+/// differ and the KynoCDN Console can see that it has to push again.
 #[test]
 fn a_local_write_makes_the_row_drift() {
     let conn = make_conn();
@@ -1811,10 +1811,10 @@ fn a_local_write_makes_the_row_drift() {
     assert_ne!(drifted.revision, drifted.synced_revision);
 }
 
-/// A dashboard write aligns the sync counter even when the content
+/// A KynoCDN Console write aligns the sync counter even when the content
 /// did not change (issue #273, R8).
 ///
-/// The dashboard's push is the desired state — re-stating it is
+/// The KynoCDN Console's push is the desired state — re-stating it is
 /// still a synchronisation, so the row counts as clean afterwards.
 #[test]
 fn a_dashboard_write_aligns_the_sync_counter_even_without_a_change() {
@@ -1918,14 +1918,14 @@ fn a_deleted_row_is_written_back() {
     assert_eq!(back, written);
 }
 
-/// A local credential rotation survives the next dashboard push
+/// A local credential rotation survives the next KynoCDN Console push
 /// (issue #273, R3).
 ///
-/// The credential is the one field the dashboard cannot read back,
+/// The credential is the one field the KynoCDN Console cannot read back,
 /// so a key the operator rotated locally survives every sync: the
 /// counters go back to "in sync" while the row still holds a key
-/// the dashboard never sent. That is why the wording says "the
-/// fields the dashboard manages".
+/// the KynoCDN Console never sent. That is why the wording says "the
+/// fields the KynoCDN Console manages".
 #[test]
 fn a_local_credential_rotation_survives_the_next_dashboard_push() {
     let conn = make_conn();
@@ -1945,7 +1945,7 @@ fn a_local_credential_rotation_survives_the_next_dashboard_push() {
         "the local write did not sync it"
     );
 
-    // The dashboard pushes its desired state again. The body does
+    // The KynoCDN Console pushes its desired state again. The body does
     // not mention the key, so the parser kept the stored one —
     // and the write aligns the counters.
     let mut again = drifted.clone();
@@ -2139,7 +2139,7 @@ fn a_changed_retention_moves_the_revision() {
     assert_eq!(back.revision, revision + 1);
 }
 
-/// The dashboard's push owns the row: it aligns the sync counter
+/// The KynoCDN Console's push owns the row: it aligns the sync counter
 /// with the revision (issue #406, R12).
 #[test]
 fn a_dashboard_push_aligns_the_sync_counter() {

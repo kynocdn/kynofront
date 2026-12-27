@@ -1,30 +1,30 @@
 # The management API (`/api/v1/`)
 
-The management API lets an optional central dashboard manage a fleet of
+The management API lets an optional KynoCDN Console manage a fleet of
 Pangolin gateways. It is separate from each gateway's local admin UI.
 
 - **Direction:** The gateway opens an outbound subscription to the
-  dashboard and executes commands it receives on that subscription
+  KynoCDN Console and executes commands it receives on that subscription
   (issue #262). It exposes no management port and can connect from a
   private network or behind NAT.
 - **Namespace:** `/api/v1/`. Commands outside this namespace return
   `404`; the admin UI's routes are not reachable through the channel.
 - **Authentication:** Each side authenticates separately from the admin UI.
   The node presents its **node key** as the bearer credential, and the
-  dashboard signs every response with its Ed25519 key.
-- **Transport:** With HTTPS, the node verifies the dashboard's certificate
+  KynoCDN Console signs every response with its Ed25519 key.
+- **Transport:** With HTTPS, the node verifies the KynoCDN Console's certificate
   against the system trust store. Verification cannot be disabled.
   The address may also use `http`; see
   [the channel](#the-channel).
 
-This document is the dashboard integration specification. The reference
+This document is the KynoCDN Console integration specification. The reference
 client is in `crates/api/src/client.rs`. The end-to-end suite
-(`tests/src/api_e2e.rs`) verifies the contract against a mock dashboard.
+(`tests/src/api_e2e.rs`) verifies the contract against a mock KynoCDN Console.
 
 **The protocol version is v4.** The v4 protocol is a **breaking
 change**: it renames the endpoints, removes signatures from node
 requests, and uses an access token to enroll the node.
-A v3 dashboard and a v4 node do not interoperate — see
+A v3 KynoCDN Console and a v4 node do not interoperate — see
 [the versions](#the-versions).
 
 [The onboarding guide](#the-onboarding-guide) explains node enrollment,
@@ -54,13 +54,13 @@ endpoints on the admin listener.
 
 ## The channel
 
-The channel uses two endpoints relative to the dashboard API base
+The channel uses two endpoints relative to the KynoCDN Console API base
 address, which defaults to `https://dash.kynocdn.com/api/v1/`:
 
 | Endpoint | Direction | Purpose |
 | --- | --- | --- |
-| `GET {console_api}connect` | node → dashboard | the **subscription**: an SSE stream of commands |
-| `POST {console_api}result` | node → dashboard | the **result** of one command |
+| `GET {console_api}connect` | node → KynoCDN Console | the **subscription**: an SSE stream of commands |
+| `POST {console_api}result` | node → KynoCDN Console | the **result** of one command |
 
 The base address ends with a slash; a base without one is normalized
 (`{base}/connect`, not `{base}connect` replacing the last segment).
@@ -72,16 +72,16 @@ Other URL schemes are rejected.
 **The cost of a plain-HTTP address**: the node key and the access
 token travel in clear text on such a link, so a third party on the
 path can read them and impersonate the node. **The command stream is
-in clear text too**: the frames the dashboard pushes down the
+in clear text too**: the frames the KynoCDN Console pushes down the
 subscription carry no signature of their own — the handshake
 authenticates the *answer's headers*, not the frames that follow — so
 an on-path attacker can also inject commands and read every result
 the node posts back. Production deployments should use HTTPS, or
-terminate TLS in a reverse proxy in front of the dashboard.
+terminate TLS in a reverse proxy in front of the KynoCDN Console.
 
-The admin UI warns when the dashboard address uses HTTP and is not local.
+The admin UI warns when the KynoCDN Console address uses HTTP and is not local.
 
-The gateway does not listen for dashboard connections. The command channel
+The gateway does not listen for KynoCDN Console connections. The command channel
 does not share the admin UI's cookies, session, or CSRF tokens.
 
 ### The connect request
@@ -101,7 +101,7 @@ Accept: text/event-stream
 | `Authorization` | `Bearer` followed by the node's **node key**. The scheme is case-insensitive; the key must not be empty and must be visible ASCII — it travels in this header. |
 | `X-Pangolin-Node-Ts` | The request's Unix timestamp in seconds, decimal. |
 | `X-Pangolin-Node-Nonce` | 32 hex characters (16 random bytes). A nonce is used **once**. |
-| `X-Pangolin-Access-Token` | The organization's **enrollment token**. Optional: the node sends it on every connect request while it is configured. The dashboard uses it only for unrecognized node keys. |
+| `X-Pangolin-Access-Token` | The organization's **enrollment token**. Optional: the node sends it on every connect request while it is configured. The KynoCDN Console uses it only for unrecognized node keys. |
 | `X-Pangolin-Node-Hostname` | The node's hostname — readable information only. It takes part in no check. |
 | `Accept` | `text/event-stream`. |
 
@@ -125,13 +125,13 @@ The three credentials are the same. The access token and the hostname
 are **not** on the result request: the access token belongs to the
 connect request, and the hostname is not a credential at all.
 
-The dashboard answers `200` when it has taken the result, and a
-non-`2xx` status when it has not. A result the dashboard refused stays
+The KynoCDN Console answers `200` when it has taken the result, and a
+non-`2xx` status when it has not. A result the KynoCDN Console refused stays
 in the node's queue and is reported again after a backoff.
 
 ## The canonical string
 
-The canonical string is the byte-level contract of the **dashboard's**
+The canonical string is the byte-level contract of the **KynoCDN Console's**
 signature. Every line is terminated by a `\n` — **the last one
 included** — so no field can contain a newline and no two different
 requests share a canonical string.
@@ -171,7 +171,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n
 (The seven lines above are one line each; the example is wrapped for
 readability.)
 
-**The dashboard signs its answers over the same string** — the method
+**The KynoCDN Console signs its answers over the same string** — the method
 and path of the request it is answering, its own timestamp, and the
 node's nonce echoed back. The node verifies it.
 
@@ -182,14 +182,14 @@ different jobs:
 
 | credential | who makes it | what it is |
 | --- | --- | --- |
-| **node key** | the **node** | the node's identity on the channel and its credential: 32 bytes of cryptographic randomness, base64url without padding (43 characters). It travels in the `Authorization` header of every request. The dashboard only **records** it — it never generates it and never hands it down. |
-| **access token** | the **dashboard** | The organization's enrollment token. The node sends it on the connect request, and the dashboard registers the node key from `Authorization`. |
+| **node key** | the **node** | the node's identity on the channel and its credential: 32 bytes of cryptographic randomness, base64url without padding (43 characters). It travels in the `Authorization` header of every request. The KynoCDN Console only **records** it — it never generates it and never hands it down. |
+| **access token** | the **KynoCDN Console** | The organization's enrollment token. The node sends it on the connect request, and the KynoCDN Console registers the node key from `Authorization`. |
 
 Enrollment works as follows:
 
 ```
 the node's connect request
-├─ Bearer is a node key the dashboard knows ──► an existing node: let it through
+├─ Bearer is a node key the KynoCDN Console knows ──► an existing node: let it through
 └─ Bearer is unknown
    ├─ X-Pangolin-Access-Token present and equal to the organisation's token
    │  ──► register the Bearer as a new node key, let it through
@@ -198,20 +198,20 @@ the node's connect request
 ```
 
 The node sends **both** on every connect request and keeps **no state**
-about whether it is enrolled: the dashboard decides. An already-enrolled
+about whether it is enrolled: the KynoCDN Console decides. An already-enrolled
 node does not depend on the access token any more — the organisation's
 token may be rotated or revoked without affecting the nodes that are
 already known.
 
-The dashboard's key is **compiled into the binary**
+The KynoCDN Console's key is **compiled into the binary**
 (`crates/api/src/console.pub`). There is no runtime path that reads
 a key file and no configuration knob that replaces it — changing the
-dashboard's key means a new release. The node publishes the key's
+the KynoCDN Console's key means a new release. The node publishes the key's
 fingerprint (the SHA-256 hex digest of the raw public key) in
 `GET /api/v1/instance`, so an operator can see which key the node
 trusts.
 
-The dashboard checks the node's request with four checks, cheapest
+The KynoCDN Console checks the node's request with four checks, cheapest
 first:
 
 | # | check | failure |
@@ -222,21 +222,21 @@ first:
 | 4 | the nonce was not used inside the window | `401 replayed_nonce` |
 
 The node's own view of a refusal is written down in the node's log and
-on the settings page in the **node's own words** — the dashboard's
+on the settings page in the **node's own words** — the KynoCDN Console's
 `message` is never echoed back, because it is third-party text and a
 credential must not reach the log:
 
 | `error.code` | what the node writes down |
 | --- | --- |
-| `invalid_access_token` | the dashboard refused the access token — it was rotated, revoked or never valid; update it on the settings page |
-| `invalid_token` | the dashboard does not know this node key — the node was never enrolled, or its record was deleted |
-| `timestamp_out_of_window` | the dashboard refused the request: this machine's clock is more than five minutes off |
-| anything else | the dashboard refused the connect request: `{status} ({code})` |
+| `invalid_access_token` | the KynoCDN Console refused the access token — it was rotated, revoked or never valid; update it on the settings page |
+| `invalid_token` | the KynoCDN Console does not know this node key — the node was never enrolled, or its record was deleted |
+| `timestamp_out_of_window` | the KynoCDN Console refused the request: this machine's clock is more than five minutes off |
+| anything else | the KynoCDN Console refused the connect request: `{status} ({code})` |
 
 ## The handshake
 
-The dashboard answers the `connect` request with the three headers that
-prove it holds the dashboard's private key:
+The KynoCDN Console answers the `connect` request with the three headers that
+prove it holds the KynoCDN Console's private key:
 
 ```http
 HTTP/1.1 200 OK
@@ -254,13 +254,13 @@ hold:
 3. the signature verifies against the compiled-in key.
 
 The signature covers the canonical string of the **connect request**,
-with the dashboard's own timestamp and the echoed nonce:
+with the KynoCDN Console's own timestamp and the echoed nonce:
 
 ```text
 PANGOLIN-API-V4\n
 GET\n
 /api/v1/connect\n
-{dashboard's ts}\n
+{the console's ts}\n
 {node's nonce}\n
 {sha256_hex(node key)}\n
 {sha256_hex("")}\n
@@ -268,7 +268,7 @@ GET\n
 
 The nonce is the replay protection: the node generates a **fresh** one
 for every request, and the answer has to echo exactly that one — so a
-captured answer from an earlier attempt cannot pass. The dashboard
+captured answer from an earlier attempt cannot pass. The KynoCDN Console
 mirrors the rule on its side: it remembers the nonces it has already
 answered and refuses a request that reuses one.
 
@@ -277,7 +277,7 @@ A refused handshake is not fatal: the node backs off and tries again.
 ## The commands and the results
 
 The subscription is a plain [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
-stream. The dashboard sends one `data:` frame per command:
+stream. The KynoCDN Console sends one `data:` frame per command:
 
 ```json
 { "id": "c-42", "method": "GET", "path": "/api/v1/sites", "body": null }
@@ -285,7 +285,7 @@ stream. The dashboard sends one `data:` frame per command:
 
 | field | meaning |
 | --- | --- |
-| `id` | The dashboard's id for this command. The node carries it back verbatim. |
+| `id` | The KynoCDN Console's id for this command. The node carries it back verbatim. |
 | `method` | The HTTP method, upper-case. |
 | `path` | The request target — path **and** query string, as in today's REST API (`/api/v1/logs/bot/raw?date=2026-01-02`). |
 | `body` | The request body as a JSON value. `null` or absent means "no body". The node serialises it compactly. |
@@ -310,10 +310,10 @@ The node reports the result with `POST {console_api}result`:
 | `headers` | The response headers, as a map of lower-case names to values. |
 | `body` | The response body, **base64**-encoded. Base64 and not text: the body of a raw-log command is arbitrary bytes, and the encoding has to survive the round trip unchanged. |
 
-The dashboard correlates the result with the command by `id`. A command
-the dashboard retried — because its answer did not arrive — is
+The KynoCDN Console correlates the result with the command by `id`. A command
+the KynoCDN Console retried — because its answer did not arrive — is
 executed **again**: the second answer is the resource's own conflict
-(`409 site_exists`), and the first write is not undone. The dashboard
+(`409 site_exists`), and the first write is not undone. The KynoCDN Console
 treats the conflict as "the write happened".
 
 ## The error envelope
@@ -324,7 +324,7 @@ Every failure answers with the same shape:
 { "error": { "code": "site_not_found", "message": "no site named 'x'", "field": null } }
 ```
 
-- `code` is **stable** and machine-readable — a dashboard branches on
+- `code` is **stable** and machine-readable — a KynoCDN Console branches on
   it, never on the message.
 - `message` is for the operator's log.
 - `field` names the offending input when there is one, `null`
@@ -684,7 +684,7 @@ it matches every address, so it is not a range but "allow the whole
 internet", and the origin protection allowlist must never include one.
 `PUT /api/v1/site_origin_allow/{site}` refuses the same value with
 the **same code** and the field `cidrs` — the code is the branch key
-a dashboard acts on, the field names the input of the request that
+a KynoCDN Console acts on, the field names the input of the request that
 carried it.
 
 A range that is not a CIDR at all is refused too — `422
@@ -751,24 +751,24 @@ The node checks the ranges before it writes: a retention is `0` …
 also keep the values inside the `INTEGER` the row stores them in, so
 a body can never write a row the node cannot read back.
 
-**A dashboard that does not send the fields resets them.** The
+**A KynoCDN Console that does not send the fields resets them.** The
 replace semantics apply to them like every other field of the row, so
-a dashboard that predates issue #406 — one that never learned the
+a KynoCDN Console that predates issue #406 — one that never learned the
 fields — puts the node back to `7` / `30` / `30` / `30` / `3600` with
-every push. A dashboard that manages the retention sends all five
+every push. A KynoCDN Console that manages the retention sends all five
 fields on every push.
 
-**The dashboard pushes the four fields only to a node that knows them.**
+**The KynoCDN Console pushes the four fields only to a node that knows them.**
 The `GET` answer is how it finds out: a node whose
 `GET /api/v1/system_config` does not carry `log_access_retention_days`
 is a node that predates issue #406, and pushing the field to it is
 refused — the body carries a field the node does not know, and the
-node answers `400 malformed_request`. The dashboard reads the node's
+node answers `400 malformed_request`. The KynoCDN Console reads the node's
 capabilities from the answer and leaves the field out of the push for
 a node that does not carry it.
 
 `revision` and `synced_revision` are the two version counters — see
-[the versions](#v3--the-dashboard-owns-the-global-configuration-issue-273).
+[the versions](#v3--the-kynocdn-console-owns-the-global-configuration-issue-273).
 
 ### `BadbotsSettingsView`
 
@@ -798,8 +798,8 @@ a node that does not carry it.
 A credential is `null` to **clear** it and a non-empty string to
 replace it; an omitted credential — or an empty one — **keeps the stored
 one**. The credential is the one exception to the replace semantics,
-because the dashboard cannot read a key back and could never restore
-one it never saw: "omitted" must not wipe a credential the dashboard
+because the KynoCDN Console cannot read a key back and could never restore
+one it never saw: "omitted" must not wipe a credential the KynoCDN Console
 does not even know about.
 
 ### `InstanceView`
@@ -828,14 +828,14 @@ the same way. A host that cannot name itself reports `unknown`.
 
 The hostname **follows the machine**: a renamed host reports its new
 name, and a container that is not given one reports its container id,
-which changes on every restart. The dashboard identifies a node by the
+which changes on every restart. The KynoCDN Console identifies a node by the
 **bearer token**, not by this id — the id is what an operator reads
 to tell two nodes apart, so a fleet that wants a stable name has to
 set the hostname (a container's `--hostname`, a Kubernetes
 `spec.hostname`).
 
 `dashboard_key_fingerprint` is the SHA-256 hex digest of the public
-key the node trusts — the dashboard shows it so an operator can tell
+key the node trusts — the KynoCDN Console shows it so an operator can tell
 at a glance which key the node has.
 
 `console_api` is the KynoCDN Console's API base address the node dials
@@ -876,27 +876,27 @@ page.
 ## The certificate extension
 
 A node the **console manages** shares its certificates with the fleet:
-it asks the dashboard for a **permit** before it issues, publishes the
-result to the dashboard's central store, and installs the certificates
-the dashboard hands down (issue #371). The node's side of it is in
+it asks the KynoCDN Console for a **permit** before it issues, publishes the
+result to the KynoCDN Console's central store, and installs the certificates
+the KynoCDN Console hands down (issue #371). The node's side of it is in
 [`../design/cert-central.md`](../design/cert-central.md).
 
-The extension is **part of the protocol**: a dashboard that serves a
+The extension is **part of the protocol**: a KynoCDN Console that serves a
 cluster node implements it. The node does not negotiate it — there is
-no capability handshake and no new header — so a dashboard that does
+no capability handshake and no new header — so a KynoCDN Console that does
 not implement it simply refuses the endpoints below.
 
 ### The direction of the traffic
 
-The node has **no inbound management port**. Everything the dashboard
+The node has **no inbound management port**. Everything the KynoCDN Console
 wants of the node travels down the existing subscription as a command
 frame, and the node executes it with its own `/api/v1/` routes. The
-node never serves an HTTP request from the dashboard.
+node never serves an HTTP request from the KynoCDN Console.
 
 | direction | shape |
 | --- | --- |
-| dashboard → node | a command frame: `PUT /api/v1/certs/{domain}` |
-| node → dashboard | an HTTP request the node makes: `POST {console_api}certs/permits` |
+| KynoCDN Console → node | a command frame: `PUT /api/v1/certs/{domain}` |
+| node → KynoCDN Console | an HTTP request the node makes: `POST {console_api}certs/permits` |
 
 ### The node's endpoints (the command frames' targets)
 
@@ -930,13 +930,13 @@ node's `console_enabled` mode.
 ```
 
 `sha256` is the digest of the blob the node holds and `size` its size
-in bytes — the dashboard compares them to tell whether the copy in its
+in bytes — the KynoCDN Console compares them to tell whether the copy in its
 central store is behind the one on the node. `sans`, `expires_at` and
 `issued_at` are parsed by the node **out of the leaf certificate**: the
 node does not take an external claim about them on trust.
 
 `source` says where the blob came from: `acme` (the node signed it),
-`manual` (the operator's own file) or `central` (the dashboard handed
+`manual` (the operator's own file) or `central` (the KynoCDN Console handed
 it down). It does **not** decide the renewal.
 
 ### Installing a certificate
@@ -966,7 +966,7 @@ no cache invalidation. An accepted one overwrites the certificate the
 node held — one fleet, one certificate — and the answer is the
 certificate's view.
 
-### The dashboard's endpoints (the node calls them)
+### The KynoCDN Console's endpoints (the node calls them)
 
 The node's requests carry the **same credentials** as every other
 request on the channel: the node key as the bearer credential, the
@@ -998,12 +998,12 @@ POST {console_api}certs/permits
 The identifier is the certificate's **primary domain** — the
 certificate that covers the name, not the name itself. Two nodes that
 serve the same name therefore ask for the same identifier, and the
-dashboard hands out one permit. A node that does not hold the
+KynoCDN Console hands out one permit. A node that does not hold the
 certificate's own `domains` row cannot sign it: its request is
 refused with `not_issuer`, and the node that does hold the row renews
 the certificate.
 
-The permit's TTL is the dashboard's decision (an hour is a sensible
+The permit's TTL is the KynoCDN Console's decision (an hour is a sensible
 default). It exists so that an issuer that dies mid-flight does not
 lock the identifier for ever — when it expires, the next applicant
 takes over.
@@ -1018,7 +1018,7 @@ POST {console_api}certs
 {"domain": "*.example.com", "blob": "<the private key PEM followed by the chain>"}
 ```
 
-The dashboard stores the blob, compares its digest with the copies the
+The KynoCDN Console stores the blob, compares its digest with the copies the
 nodes hold and hands it down to the nodes that serve the name.
 
 #### The challenges
@@ -1034,7 +1034,7 @@ GET {console_api}certs/challenges/{token}
 An http-01 challenge has to be answered by whichever node the ACME
 validator reaches. The issuer writes the challenge file **and**
 publishes the challenge; a peer that has no copy of the file pulls the
-answer from the dashboard. The node looks at its **own** file first —
+answer from the KynoCDN Console. The node looks at its **own** file first —
 a hit costs no round trip and has no race.
 
 ### The new error codes
@@ -1059,7 +1059,7 @@ Two rules, and the resource decides which one applies:
 
 There is **no merge** any more. Until v3 the two global singletons were
 merged — a field the body omitted kept the stored value — and the two
-writers of those rows each changed half of them. The dashboard is now
+writers of those rows each changed half of them. The KynoCDN Console is now
 the single source of truth: what it pushes is what the node gets.
 
 The API validates through the **admin UI's own parsers**, so a body
@@ -1083,7 +1083,7 @@ clearing it would be a trap:
   fields — `backend`, `host_mode`, `host_custom` — are replaced.
 - **The credentials** (`badbots_config`) — an omitted (or empty)
   `abuseipdb_api_key` or `crowdsec_api_key` keeps the stored key. A
-  credential is write-only: the dashboard only ever sees *whether* a
+  credential is write-only: the KynoCDN Console only ever sees *whether* a
   key is configured, so it could never restore a key it has not read.
 
 A `PUT` of a per-site sub-resource for a site that does not exist is
@@ -1093,7 +1093,7 @@ later.
 
 ## The logs
 
-The API returns raw log data. The dashboard handles analysis.
+The API returns raw log data. The KynoCDN Console handles analysis.
 
 | Method | Path | Response |
 | --- | --- | --- |
@@ -1128,12 +1128,12 @@ the result's `body` to preserve the original bytes.
 ## The limits
 
 The **report** — the POST the node sends — is capped at **1 MiB**, the
-same limit the inbound API put on a request body. The dashboard
+same limit the inbound API put on a request body. The KynoCDN Console
 refuses a bigger one with a `413`.
 
 A command whose **answer** is bigger than the limit — the raw log of a
 busy day, say — is answered with an **error**: the node reports
-`413 result_too_large` instead of the body. The dashboard learns that
+`413 result_too_large` instead of the body. The KynoCDN Console learns that
 the command failed; it does not wait for an answer that never comes.
 A resource that does not fit has to be fetched in pieces.
 
@@ -1208,7 +1208,7 @@ order the node stores them in.
 
 The order is a property of the node's **live** data: a list that
 changes while it is being read is read as it is. A mirror of the node
-is the state the dashboard saw, not a snapshot.
+is the state the KynoCDN Console saw, not a snapshot.
 
 ## The runtime state
 
@@ -1232,7 +1232,7 @@ API address on the node's `/settings` page (the "KynoCDN Console" tab).
 The page also
 shows the node id and the two credentials — **masked**: the operator
 has to be able to read the node's identity and the token the
-dashboard handed them, but they must not sit on the screen for
+KynoCDN Console handed them, but they must not sit on the screen for
 anybody else. The mask is a display concern: the field carries the
 true value and submits the true value. The page is served with
 `Cache-Control: no-store`. The card also shows the state of the
@@ -1254,13 +1254,13 @@ generates the key the first time the channel needs it — 32 bytes of
 cryptographic randomness, base64url without padding — and keeps it.
 The operator may **replace** it in the settings page, and the panel
 carries a **rotate** button for the common case. A rotation needs an
-access token: the dashboard enrols the new key with it, and without
+access token: the KynoCDN Console enrols the new key with it, and without
 one the node would be locked out of its own channel with no way back.
 
 A node key that is **cleared** is not filled in again behind the
 operator's back: the channel generates the next one when it dials, and
 it enrols itself with the access token under the same hostname — so
-the dashboard sees a new node identity.
+the KynoCDN Console sees a new node identity.
 
 **The console switch decides whether the node dials at all.** A node
 the console does not manage (`console_enabled = 0`) never dials it, not
@@ -1272,8 +1272,8 @@ enrolment credential, and a node without one cannot register itself.
 The lifecycle of the key — and of the channel itself — is in
 [`../design/dashboard-channel.md`](../design/dashboard-channel.md).
 
-**The access token's entropy is the dashboard's responsibility.** It
-must be at least 128 bits of random data, generated by the dashboard
+**The access token's entropy is the KynoCDN Console's responsibility.** It
+must be at least 128 bits of random data, generated by the KynoCDN Console
 for the organisation and handed to the operator.
 
 Both are stored in cleartext because the node has to present them, and
@@ -1291,7 +1291,7 @@ manage never dials, whatever its row carries.
 ### v1 — the inbound listener (issue #185, superseded)
 
 The first version of the API was an **inbound** HTTP listener
-(`api.listen` in `ngx.yml`, default `0.0.0.0:9443`) that the dashboard
+(`api.listen` in `ngx.yml`, default `0.0.0.0:9443`) that the KynoCDN Console
 called with `GET /api/v1/…`. Every request carried a bearer token, a
 timestamp, a nonce and an **Ed25519** signature over the canonical
 string, and the node verified it against the compiled-in key.
@@ -1307,31 +1307,31 @@ What changed:
 
 | | v1 | v2 |
 | --- | --- | --- |
-| direction | the dashboard calls the node | the node calls the dashboard |
+| direction | the KynoCDN Console calls the node | the node calls the KynoCDN Console |
 | listener | `api.listen` in `ngx.yml` | none |
 | node's signature | — | HMAC-SHA256 under the token |
-| dashboard's signature | Ed25519 | Ed25519 |
+| the KynoCDN Console's signature | Ed25519 | Ed25519 |
 | canonical prefix | `PANGOLIN-API-V1` | `PANGOLIN-API-V2` |
 | the token | stored as a digest | stored in cleartext (the node signs with it) |
 | the switch | `api_config.enabled` | none |
-| `GET /api/v1/instance` | reported the dashboard's address | reports the dashboard API base address |
+| `GET /api/v1/instance` | reported the KynoCDN Console's address | reports the KynoCDN Console API base address |
 
 The **resource shapes, the error envelope, the write semantics and the
-validators did not change** — a dashboard that knows the v1 resources
+validators did not change** — a KynoCDN Console that knows the v1 resources
 knows the v2 ones. What changed is the transport, and the two
 signatures that go with it.
 
-### v3 — the dashboard owns the global configuration (issue #273)
+### v3 — the KynoCDN Console owns the global configuration (issue #273)
 
 The two global singletons — `system_config` and `badbots_config` —
-have **two** writers: the node's own admin UI and the dashboard. Both
+have **two** writers: the node's own admin UI and the KynoCDN Console. Both
 wrote the same row, and both **merged**: a field the body did not
 mention kept the stored value. So each of the two writers changed half
-of the row, neither knew what the final state was, and the dashboard
+of the row, neither knew what the final state was, and the KynoCDN Console
 could not tell a clean node from a drifted one — there was no version
 number on the row to compare.
 
-v3 makes the dashboard the **single source of truth** for the two
+v3 makes the KynoCDN Console the **single source of truth** for the two
 singletons:
 
 | | v2 | v3 |
@@ -1368,18 +1368,18 @@ falls back to its default.
 | | `abuseipdb_api_key`, `crowdsec_api_key` | **the stored key is kept** |
 
 The credentials are the exception. A credential is write-only: the
-dashboard only ever sees *whether* a key is configured, so it could
+KynoCDN Console only ever sees *whether* a key is configured, so it could
 never restore a key it has not read. "Omitted" therefore keeps the
 stored key, `null` clears it and a non-empty string replaces it —
 exactly as in v2.
 
-**A dashboard written against v2 must not be used against a v3 node.**
+**A KynoCDN Console written against v2 must not be used against a v3 node.**
 Under v2 a body that changed one field left the others alone; under v3
 the same body clears them. The prefix is what makes the mismatch
 visible instead of silent: both sides build the canonical string with
-the version line, so a v2 dashboard's signature does not verify against
+the version line, so a v2 KynoCDN Console's signature does not verify against
 a v3 node — the channel fails at the signature instead of quietly
-overwriting a configuration the dashboard never asked for.
+overwriting a configuration the KynoCDN Console never asked for.
 
 #### The two version counters
 
@@ -1388,34 +1388,34 @@ Every answer about a global singleton carries two numbers:
 | number | who moves it | what it means |
 | --- | --- | --- |
 | `revision` | the node, **only when the content really changes** | the version of the row the node holds |
-| `synced_revision` | the dashboard's writes | the value `revision` had when the dashboard's last write landed |
+| `synced_revision` | the KynoCDN Console's writes | the value `revision` had when the KynoCDN Console's last write landed |
 
 `revision == synced_revision` means the row still holds what the
-dashboard pushed — **for the fields the dashboard manages**. The
-credentials are the exception: the dashboard cannot read a key back,
+KynoCDN Console pushed — **for the fields the KynoCDN Console manages**. The
+credentials are the exception: the KynoCDN Console cannot read a key back,
 so a key the operator rotated locally survives every sync. The two
 numbers differ once something changed the row locally — a **drift**.
 `synced_revision = 0` means "never synchronised".
 
-The dashboard's rule is one line: **read the two numbers; if they
+The KynoCDN Console's rule is one line: **read the two numbers; if they
 differ, push the whole desired configuration again.** The node answers
 the push with `synced_revision` aligned to `revision`, so the row is
 clean afterwards. No field-level diff is needed — under the replace
-semantics "what I push is what you get" for every field the dashboard
+semantics "what I push is what you get" for every field the KynoCDN Console
 manages.
 
 The node does **not** push a drift notification of its own: the
-dashboard reads the two numbers in the `GET` answer, and one more
+KynoCDN Console reads the two numbers in the `GET` answer, and one more
 upstream channel would buy nothing.
 
 A **local** write — the operator saving the settings form — moves
 `revision` and leaves `synced_revision` alone. The settings page shows
-both numbers and says that the dashboard's next sync will overwrite the
+both numbers and says that the KynoCDN Console's next sync will overwrite the
 local change, so the operator is not surprised by it.
 
 ### v4 — the node enrols itself (issue #366)
 
-The dashboard changed its protocol: the node now holds **its own**
+The KynoCDN Console changed its protocol: the node now holds **its own**
 identity on the channel and enrols itself with an organisation's
 access token. The node's requests are no longer signed, and the
 endpoints were renamed.
@@ -1426,25 +1426,25 @@ endpoints were renamed.
 | canonical prefix | `PANGOLIN-API-V3` | `PANGOLIN-API-V4` |
 | the node's credential | a shared token, signed with HMAC-SHA256 | the **node key**, presented as the bearer credential |
 | the node's signature | `X-Pangolin-Node-Sig` | — gone |
-| enrolment | the operator pasted the dashboard's token into the card | the node presents the organisation's **access token** and the dashboard registers the node key |
-| the old shared token | the node's credential | dropped — the dashboard does not know it any more |
-| the dashboard's signature | Ed25519 | Ed25519 |
+| enrolment | the operator pasted the KynoCDN Console's token into the panel | the node presents the organisation's **access token** and the KynoCDN Console registers the node key |
+| the old shared token | the node's credential | dropped — the KynoCDN Console does not know it any more |
+| the KynoCDN Console's signature | Ed25519 | Ed25519 |
 | the dial address | `https`, or `http` on the loopback | `http` or `https`, any host |
 
 What did **not** change: the resource shapes, the error envelope, the
 write semantics, the validators, the command frames and the result
-frames. A dashboard that knows the v3 resources knows the v4 ones.
+frames. A KynoCDN Console that knows the v3 resources knows the v4 ones.
 
-**A dashboard written against v3 must not be used against a v4 node.**
+**A KynoCDN Console written against v3 must not be used against a v4 node.**
 The prefix is what makes the mismatch visible instead of silent: the
-dashboard signs its answers with the v3 prefix and the node verifies
+KynoCDN Console signs its answers with the v3 prefix and the node verifies
 them against the v4 one, so the handshake fails at the signature
 instead of the two sides talking past each other. The endpoints were
-renamed as well, so a v3 dashboard does not even find the v4 ones.
+renamed as well, so a v3 KynoCDN Console does not even find the v4 ones.
 
-The node's **enrolment** is a state the dashboard owns and the node
+The node's **enrolment** is a state the KynoCDN Console owns and the node
 does not: the node sends its node key and its access token on every
-connect request, and the dashboard decides whether the key is known.
+connect request, and the KynoCDN Console decides whether the key is known.
 The node keeps no state of its own about it — see
 [the credentials](#the-credentials).
 
@@ -1457,15 +1457,15 @@ the `instance_id` field is **gone**. The value is the machine's
 hostname instead of a random id generated on the first boot, so a
 renamed host reports its new name.
 
-This is a **breaking change** to the resource shape: a dashboard that
+This is a **breaking change** to the resource shape: a KynoCDN Console that
 reads `instance_id` has to read `node_id` instead. There is no
 transition alias — the old field is not published any more, and the
-dashboard has to be released alongside the node.
+KynoCDN Console has to be released alongside the node.
 
 The **protocol version does not move**: the canonical string covers
 the *request*, and this change touches the *answer*. The signatures
-still verify, so a node and a dashboard that have not been upgraded
-together still talk to each other — the dashboard simply reads a
+still verify, so a node and a KynoCDN Console that have not been upgraded
+together still talk to each other — the KynoCDN Console simply reads a
 field that is no longer there.
 
 The `V19` migration drops the `api_config.instance_id` column. The
@@ -1505,7 +1505,7 @@ the database from a backup.
 The certificate extension (issue #371) is additive: five endpoints
 (`/api/v1/certs…`), one capability (`"certs"`) and one field
 (`InstanceView.is_cluster`) on the node's side; four endpoints on the
-dashboard's side. The canonical string, the signature and the
+the KynoCDN Console's side. The canonical string, the signature and the
 handshake did not move — the new endpoints are ordinary requests on
 the ordinary channel.
 
@@ -1513,7 +1513,7 @@ the ordinary channel.
 `last_error_kind`, `last_error_at` and `last_error_transport` are
 always present and `null` when the gateway has never refused the tun.
 No existing key changed type or meaning and nothing in the signing
-protocol changed, so the version stays at **v3**: a dashboard that
+protocol changed, so the version stays at **v3**: a KynoCDN Console that
 ignores the four keys keeps working, and one that reads them needs no
 new signature. The `V18` migration adds the columns behind them.
 
@@ -1522,7 +1522,7 @@ new signature. The `V18` migration adds the columns behind them.
 The `V20` migration **drops** `api_config.token` and adds
 `api_config.node_key` and `api_config.access_token`.
 
-The old shared token is **not** carried over. The dashboard does not
+The old shared token is **not** carried over. The KynoCDN Console does not
 know it any more — it was the secret of the v3 channel — and a node
 that presented it would be refused with `invalid_token`. That would
 be worse than useless: the node key cannot be cleared through the
@@ -1530,7 +1530,7 @@ settings page, so the node would be stuck with a credential nobody
 accepts.
 
 An upgraded node therefore needs the **access token** pasted into the
-"KynoCDN Console" card once — the same single value a new node needs. The
+"KynoCDN Console" panel once — the same single value a new node needs. The
 node then makes its own key and enrols itself with it.
 
 Nothing else has to be done on the node.
@@ -1544,10 +1544,10 @@ backup.
 The `V17` migration adds `revision` and `synced_revision` to the two
 global singletons. The seeded rows read `revision = 1` and
 `synced_revision = 0`, so the two differ: an upgraded node tells the
-dashboard that it has to push its desired state once — which it needs
+KynoCDN Console that it has to push its desired state once — which it needs
 anyway, because the write semantics changed with it.
 
-Nothing else has to be done on the node. On the dashboard side the
+Nothing else has to be done on the node. On the KynoCDN Console side the
 canonical prefix becomes `PANGOLIN-API-V3` and the two `PUT`s become
 replaces.
 
@@ -1556,18 +1556,18 @@ replaces.
 The `V16` migration rewrites the `api_config` table. The old
 `token_hash` was a one-way hash of the token, so the token **cannot**
 be recovered from it: after the upgrade the node has no token and does
-not dial the dashboard until the dashboard hands the operator a fresh
-one and the operator pastes it into the "Dashboard" card.
+not dial the KynoCDN Console until the KynoCDN Console hands the operator a fresh
+one and the operator pastes it into the "KynoCDN Console" panel.
 
 The `api.listen` configuration key is **gone** — a configuration that
 still carries an `api:` section is ignored, and the gateway binds no
-port for the dashboard.
+port for the KynoCDN Console.
 
 The error code `api_disabled` is gone with the switch.
 
 ## The onboarding guide
 
-This section is for the dashboard side: how to bring a node onto the
+This section is for the KynoCDN Console side: how to bring a node onto the
 channel, how to check what it sends, how to sign what you send back
 and what to do when something is refused. The sections above are the
 specification; the guide only says how to *use* it. When the two
@@ -1575,20 +1575,20 @@ disagree, the specification wins.
 
 ### Onboarding a node
 
-Two sides meet here: the **node** (the gateway) and the **dashboard**
+Two sides meet here: the **node** (the gateway) and the **KynoCDN Console**
 (the central product). The node dials **out**, so there is nothing to
 open on the node — no management port, and no `api.listen` key: that
 key is gone since the outbound channel (issue #262).
 
 **On the node**, the operator opens the node's `/settings` page and
-fills in the "Dashboard" tab:
+fills in the "KynoCDN Console" tab:
 
 | field | editable | what it is |
 | --- | --- | --- |
-| the dashboard's API base address | yes | where the node dials. `http` or `https`, any host. An empty value means the built-in default is in force. |
+| the KynoCDN Console's API base address | yes | where the node dials. `http` or `https`, any host. An empty value means the built-in default is in force. |
 | the **access token** | yes | the organisation's enrolment token. Shown in cleartext: an empty field **clears** the stored token, a form that does not carry the field keeps it. |
 | the **node key** | yes | the node's own identity on the channel. Shown in cleartext: an empty field **keeps** the stored key, a form that does not carry the field keeps it. Fill in a different one to change the node's identity. |
-| the node id | no | the id the node is known by in the dashboard: the machine's hostname, read at runtime. |
+| the node id | no | the id the node is known by in the KynoCDN Console: the machine's hostname, read at runtime. |
 
 The card also shows whether the channel is up (the last handshake, the
 last error). The state behind it is the `api_config` table — a
@@ -1600,17 +1600,17 @@ gateway. A node whose database predates the channel has no row yet,
 and its card says so instead of accepting the credentials; the operator
 has to restart the gateway once, and the row appears.
 
-**On the dashboard**, three things have to exist before a node can
+**On the KynoCDN Console**, three things have to exist before a node can
 connect:
 
 | thing | who makes it |
 | --- | --- |
-| the **access token** | the dashboard generates it for the organisation — at least 128 bits of random data — and hands it to the operator, who pastes it into the card. It must be visible ASCII without spaces: it travels in a header. |
-| the **node key** | the **node** makes it: 32 bytes of cryptographic randomness, base64url without padding. The dashboard only records it. The operator does not type one — the node key is the node's identity, and the operator may only rotate it (issue #368). |
-| the **Ed25519 seed** | the dashboard's own private key — 32 bytes. The node never has it: the node trusts the **public** key compiled into the binary (`crates/api/src/console.pub`). |
+| the **access token** | the KynoCDN Console generates it for the organisation — at least 128 bits of random data — and hands it to the operator, who pastes it into the panel. It must be visible ASCII without spaces: it travels in a header. |
+| the **node key** | the **node** makes it: 32 bytes of cryptographic randomness, base64url without padding. The KynoCDN Console only records it. The operator does not type one — the node key is the node's identity, and the operator may only rotate it (issue #368). |
+| the **Ed25519 seed** | the KynoCDN Console's own private key — 32 bytes. The node never has it: the node trusts the **public** key compiled into the binary (`crates/api/src/console.pub`). |
 
 The last one is the trap worth knowing before the first handshake: the
-node's trust anchor is **compiled in**. A dashboard whose key does not
+node's trust anchor is **compiled in**. A KynoCDN Console whose key does not
 match the shipped `crates/api/src/console.pub` cannot talk to the
 node at all — every handshake fails. Changing that key means a new
 release of the node.
@@ -1618,27 +1618,27 @@ release of the node.
 **What the operator has to fill in is one value**: the access token.
 Everything else the node does by itself — it makes its node key the
 first time the channel needs it, and it presents both on every connect
-request. A node that is already known to the dashboard (it carries a
-node key the dashboard has seen) is let through without the access
+request. A node that is already known to the KynoCDN Console (it carries a
+node key the KynoCDN Console has seen) is let through without the access
 token being looked at.
 
 The operator may **rotate** the node key — that is the one thing they
-may do with it. A rotation needs an access token: the dashboard
+may do with it. A rotation needs an access token: the KynoCDN Console
 enrols the new key with it, and a node without one could not be
 enrolled again.
 
-The access token's entropy is the dashboard's responsibility. The node
+The access token's entropy is the KynoCDN Console's responsibility. The node
 stores it as it is — it has to present it — and it travels in a request
 header, inside the TLS session. A database dump of a node therefore
 carries a live credential.
 
 ### Signing a request
 
-**Only the dashboard signs.** The node's requests carry no signature:
+**Only the KynoCDN Console signs.** The node's requests carry no signature:
 the node key travels in clear in the `Authorization` header, so a
 signature under the same key would say nothing the bearer does not.
 
-The dashboard signs its answers over the canonical string of the
+The KynoCDN Console signs its answers over the canonical string of the
 request it is answering:
 
 ```text
@@ -1656,7 +1656,7 @@ Every line ends with `\n` — **the last one included**. `path` is the
 request target as it goes on the wire: query string included, not
 percent-decoded. `bearer` is the node key the request presented.
 
-The **dashboard** signs its answers with its own key:
+The **KynoCDN Console** signs its answers with its own key:
 
 ```text
 signature = base64url_no_pad(ed25519_sign(key = key_from_seed(seed), message = canonical))
@@ -1669,7 +1669,7 @@ signature = base64url_no_pad(ed25519_sign(key = key_from_seed(seed), message = c
    padding**: `URLEncoding` appends `=`, and `StdEncoding` produces
    `+` and `/`. Neither is accepted — the signature does not verify.
 
-2. **`ed25519.NewKeyFromSeed(seed)`** — the dashboard's key comes from
+2. **`ed25519.NewKeyFromSeed(seed)`** — the KynoCDN Console's key comes from
    a **32-byte seed**, not from a private-key file. The seed is the
    32 bytes `ed25519.NewKeyFromSeed` takes; `ed25519.PrivateKey` is
    the 64-byte `seed || public` form, and handing that to
@@ -1688,7 +1688,7 @@ signature = base64url_no_pad(ed25519_sign(key = key_from_seed(seed), message = c
 ### The reference client
 
 `crates/api/src/client.rs` is the reference implementation of the
-node's side — the dashboard side mirrors it, and the end-to-end suite
+node's side — the KynoCDN Console side mirrors it, and the end-to-end suite
 drives it, so the two cannot drift apart silently.
 
 | symbol | what it is |
@@ -1710,11 +1710,11 @@ The client does not open a socket: it hands the caller a
 and the transport is the caller's business. That is why the crate
 carries no HTTP client dependency.
 
-**The dashboard's side is no longer in this repository.** The checks
-the dashboard runs — the headers, the timestamp window, the identity
-and the replay check — belong to the dashboard product, and a second
+**The KynoCDN Console's side is no longer in this repository.** The checks
+the KynoCDN Console runs — the headers, the timestamp window, the identity
+and the replay check — belong to the KynoCDN Console product, and a second
 copy of them here would be a second source of truth that drifts from
-the real one. The end-to-end suite's mock dashboard
+the real one. The end-to-end suite's mock KynoCDN Console
 (`tests/src/mock_dashboard.rs`) is the executable copy the node is
 tested against.
 
@@ -1723,16 +1723,16 @@ The Ed25519 half lives in `crates/api/src/protocol/signature.rs`:
 The public key the node trusts is the compiled-in
 `crates/api/src/console.pub`.
 
-There is **no** sample key pair in the repository — the dashboard's
+There is **no** sample key pair in the repository — the KynoCDN Console's
 key pair is not in the repository at all, and the end-to-end suite
-verifies the dashboard's signature with a **mock** verifier (issue
+verifies the KynoCDN Console's signature with a **mock** verifier (issue
 #262): a build with the `test-dashboard-key` feature accepts one
 sentinel signature and refuses every other one. So there is nothing to
-copy for a local run; the seed is the dashboard's to keep.
+copy for a local run; the seed is the KynoCDN Console's to keep.
 
 ### A walkthrough
 
-The whole loop, from the dashboard's side.
+The whole loop, from the KynoCDN Console's side.
 
 **1 — the node dials out.** It opens the subscription:
 
@@ -1747,7 +1747,7 @@ X-Pangolin-Node-Hostname: gateway-01
 Accept: text/event-stream
 ```
 
-**2 — the dashboard verifies it,** cheapest check first:
+**2 — the KynoCDN Console verifies it,** cheapest check first:
 
 | # | check | failure |
 | --- | --- | --- |
@@ -1756,7 +1756,7 @@ Accept: text/event-stream
 | 3 | the node key is known — or the access token enrols it | `401 invalid_token` / `401 invalid_access_token` |
 | 4 | the nonce was not used inside the window | `401 replayed_nonce` |
 
-**3 — the dashboard answers with the handshake,** three headers that
+**3 — the KynoCDN Console answers with the handshake,** three headers that
 prove it holds the private key:
 
 ```http
@@ -1768,13 +1768,13 @@ X-Pangolin-Dashboard-Sig: <base64url(ed25519 signature)>
 ```
 
 The signature covers the canonical string of the **connect** request,
-with the dashboard's own timestamp and the node's nonce echoed back:
+with the KynoCDN Console's own timestamp and the node's nonce echoed back:
 
 ```text
 PANGOLIN-API-V4\n
 GET\n
 /api/v1/connect\n
-{dashboard's ts}\n
+{the console's ts}\n
 {node's nonce}\n
 {sha256_hex(node key)}\n
 {sha256_hex("")}\n
@@ -1784,7 +1784,7 @@ The node refuses the subscription unless the echoed nonce is the nonce
 it just sent, the timestamp is inside ±300 s and the signature
 verifies against the compiled-in key.
 
-**4 — the dashboard sends a command** down the subscription, one
+**4 — the KynoCDN Console sends a command** down the subscription, one
 `data:` frame per command:
 
 ```text
@@ -1802,8 +1802,8 @@ validators are unchanged — and answers a command that is not inside
 { "id": "c-42", "status": 200, "headers": { "content-type": "application/json" }, "body": "eyJ…" }
 ```
 
-The dashboard correlates the result with the command by `id`. A command
-the dashboard retried — because its answer did not arrive — is
+The KynoCDN Console correlates the result with the command by `id`. A command
+the KynoCDN Console retried — because its answer did not arrive — is
 executed **again**: the second answer is the resource's own conflict
 (`409 site_exists`), and the first write is not undone. Treat the
 conflict as "the write happened".
@@ -1815,11 +1815,11 @@ looks like, what causes it and what to do about it.
 
 | code | symptom | cause | what to do |
 | --- | --- | --- | --- |
-| `malformed_request` | the request is refused before it is authenticated | a header is missing or malformed — the timestamp is not a number, the nonce is not 32 hex characters, the `Authorization` header is not a bearer token — or the body is not valid JSON | check the three headers against the table in "The connect request"; the body has to be JSON the dashboard can parse |
+| `malformed_request` | the request is refused before it is authenticated | a header is missing or malformed — the timestamp is not a number, the nonce is not 32 hex characters, the `Authorization` header is not a bearer token — or the body is not valid JSON | check the three headers against the table in "The connect request"; the body has to be JSON the KynoCDN Console can parse |
 | `unauthorized` | the request is refused and no other code explains why | the catch-all for an authentication failure | check the node key; one of the codes below says more |
-| `timestamp_out_of_window` | every request is refused, a fresh one too | the node's clock is more than 300 s away from the dashboard's | sync the node's clock (NTP); the window is ±300 s |
-| `invalid_token` | the request is refused although the timestamp is fine | the node key is not known to the dashboard, and no access token came with the request | the node was never enrolled, or its record was deleted: hand the operator the organisation's access token and paste it into the "Dashboard" card, or paste a node key the dashboard knows |
-| `invalid_access_token` | the request is refused although the timestamp is fine | the access token is not the organisation's — it was rotated, revoked, or never valid | hand the operator a fresh access token and paste it into the "Dashboard" card |
+| `timestamp_out_of_window` | every request is refused, a fresh one too | the node's clock is more than 300 s away from the KynoCDN Console's | sync the node's clock (NTP); the window is ±300 s |
+| `invalid_token` | the request is refused although the timestamp is fine | the node key is not known to the KynoCDN Console, and no access token came with the request | the node was never enrolled, or its record was deleted: hand the operator the organisation's access token and paste it into the "KynoCDN Console" panel, or paste a node key the KynoCDN Console knows |
+| `invalid_access_token` | the request is refused although the timestamp is fine | the access token is not the organisation's — it was rotated, revoked, or never valid | hand the operator a fresh access token and paste it into the "KynoCDN Console" panel |
 | `replayed_nonce` | a retry is refused while a fresh request passes | the nonce was already used inside the window | a fresh nonce per request — 16 random bytes as 32 hex characters — and never reuse one |
 | `not_found` | the command is answered with a `404` | no such endpoint; a target outside `/api/v1/` is refused here too | check the namespace — the admin UI's own routes are not reachable through the channel |
 | `<resource>_not_found` | the command is answered with a `404` and a specific code | the resource does not exist — e.g. `site_not_found` | read the node's state first; a `PUT` of a per-site sub-resource for a site that does not exist is this error too |
@@ -1829,33 +1829,33 @@ looks like, what causes it and what to do about it.
 
 ### Integration notes
 
-Nine things that are easy to get wrong when a dashboard drives a
+Nine things that are easy to get wrong when a KynoCDN Console drives a
 node for the first time.
 
 1. **`DELETE` is idempotent.** `DELETE /api/v1/sites/{name}` on a site
-   that does not exist is a success, not a `404`. The dashboard can
+   that does not exist is a success, not a `404`. The KynoCDN Console can
    delete without reading first.
 
 2. **`PUT` is a full replace.** The body replaces the resource as a
    whole: a field the body omits is cleared or falls back to its
    default. Send the whole resource, or read it first and merge on the
-   dashboard side. The two exceptions — the `enabled` flag and the
+   KynoCDN Console side. The two exceptions — the `enabled` flag and the
    site's sub-objects — keep the stored value; see
    [The write semantics](#the-write-semantics).
 
 3. **The result is capped at 1 MiB.** The result the node sends back
    may not be bigger than that. A command whose *answer* does not fit
    — the raw log of a busy day, say — comes back as an **error**:
-   `413 result_too_large`. The dashboard learns that the command
+   `413 result_too_large`. The KynoCDN Console learns that the command
    failed instead of waiting for an answer that never comes, so a
    resource that does not fit has to be fetched in pieces.
 
 4. **Every write reloads the indexes.** Each write calls
    `reload_indexes()`, so the next proxied request sees the change. A
-   dashboard that writes in a loop pays the reload on every write.
+   KynoCDN Console that writes in a loop pays the reload on every write.
 
 5. **The log endpoints serve raw content.** The analysis belongs to
-   the dashboard: `/api/v1/logs/bot/raw` is the
+   the KynoCDN Console: `/api/v1/logs/bot/raw` is the
    `bot-YYYY-MM-DD.jsonl` byte for byte, and `/api/v1/logs/access` is
    the in-memory ring buffer. The node neither aggregates nor counts
    nor classifies.
@@ -1864,7 +1864,7 @@ node for the first time.
    `has_token`, `has_abuseipdb_api_key` — booleans, not the secret.
    The tunnel token comes back **exactly once**: in the answer of the
    `POST` that created the tunnel and of the `PUT` that rotated it.
-   Keep it — the dashboard cannot read it back.
+   Keep it — the KynoCDN Console cannot read it back.
 
 7. **Clock skew is the only symptom.** A node whose clock drifted out
    of the ±300 s window is refused with `timestamp_out_of_window` and
@@ -1872,34 +1872,34 @@ node for the first time.
    before looking anywhere else.
 
 8. **A nonce is used once.** 32 hex characters — 16 random bytes —
-   and a fresh one per request. The dashboard remembers the nonces it
+   and a fresh one per request. The KynoCDN Console remembers the nonces it
    has answered for **twice** the window (600 s), so a reused nonce is
    refused for longer than the window it was sent in.
 
 9. **The node key is the identity; the access token is the door.**
-   A node the dashboard already knows is let through on its node key
+   A node the KynoCDN Console already knows is let through on its node key
    alone — the access token is not even looked at. A node it does not
    know is enrolled by the access token, and the key it presented
    becomes its identity from then on. Deleting a node's record in the
-   dashboard is what makes it a new node again: the next connect
+   KynoCDN Console is what makes it a new node again: the next connect
    enrols it afresh, under a new key, and the old record stays in the
-   dashboard's list until an operator removes it.
+   the KynoCDN Console's list until an operator removes it.
 
 ### Versioning
 
-`/api/v1/` is a **published contract**. The dashboard is a separate
+`/api/v1/` is a **published contract**. The KynoCDN Console is a separate
 product; it may run a different version than the node, and the two
 have to keep talking. So:
 
 - changing the **signing protocol**, the **error codes** or the
   **resource shapes** is a **breaking change**: it needs a version
-  bump and a migration note, and the node and the dashboard have to be
+  bump and a migration note, and the node and the KynoCDN Console have to be
   shipped together;
 - changing a **message**, the **order of the fields** or a field that
   is not part of a resource's shape is not;
 - the **canonical prefix** names the protocol version, so an old
   client cannot produce a new string by accident;
-- the **dashboard's public key** is compiled into the binary
+- the **KynoCDN Console's public key** is compiled into the binary
   (`crates/api/src/console.pub`): changing it means a new release of
   the node.
 

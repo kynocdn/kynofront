@@ -503,7 +503,7 @@ impl ProxyHttp for AppProxy {
         if let Some(token) = crate::acme::parse_http01_path(&ctx.path) {
             // The answer comes from the certificate provider (issue
             // #371): the local file first, and — on a cluster node —
-            // the dashboard when the file is not there. A peer node
+            // the KynoCDN Console when the file is not there. A peer node
             // holds no copy of the issuer's challenge file.
             let answer = match self.app.cert_provider().await {
                 Some(provider) => provider.challenge_response(token).await,
