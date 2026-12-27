@@ -30,7 +30,7 @@ verified bot logs, per-site rate limits, and tunnels to private backends.
 
 ## APIs
 
-- [Dashboard management API](apis/dash.md): outbound command channel, authentication, and `/api/v1/` resources.
+- [KynoCDN Console management API](apis/dash.md): outbound command channel, authentication, and `/api/v1/` resources.
 - [Admin API](apis/admin.md): HTML fragments, JSON endpoints, and server-sent events on the local admin listener.
 
 ## Design
@@ -50,4 +50,4 @@ verified bot logs, per-site rate limits, and tunnels to private backends.
 - [Certificate selection](design/cert-link.md): map domain names to TLS certificates for SNI.
 - [Shared certificates](design/cert-central.md): issuance permits and certificate distribution in cluster mode.
 - [SSE reconnection](design/sse-reconnect.md): behavior when a server-sent event stream disconnects.
-- [Dashboard connection](design/dashboard-channel.md): outbound connection, node key rotation, and reconnect behavior.
+- [KynoCDN Console connection](design/dashboard-channel.md): outbound connection, node key rotation, and reconnect behavior.

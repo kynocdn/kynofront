@@ -1,6 +1,6 @@
 //! The read views — the JSON shapes the API answers with.
 //!
-//! A view is not the stored row but the row **as the dashboard may
+//! A view is not the stored row but the row **as the KynoCDN Console may
 //! see it**: a credential is never echoed back, only whether one is
 //! configured (issue #185, R12).
 
@@ -95,12 +95,12 @@ pub struct BadbotsSettingsView {
     ///
     /// It goes up by one when the content really changes.
     pub revision: i64,
-    /// The value `revision` had when the dashboard's last write
+    /// The value `revision` had when the KynoCDN Console's last write
     /// landed.
     ///
     /// The two are equal if and only if the row still holds what the
-    /// dashboard pushed — for the fields the dashboard manages. The
-    /// credentials are the exception: the dashboard cannot read a key
+    /// KynoCDN Console pushed — for the fields the KynoCDN Console manages. The
+    /// credentials are the exception: the KynoCDN Console cannot read a key
     /// back, so a key the operator rotated locally survives every
     /// sync. `0` means "never synchronised".
     pub synced_revision: i64,
@@ -136,20 +136,20 @@ pub struct TunnelNodeView {
 /// What this node tells about itself.
 #[derive(Debug, Clone, Serialize)]
 pub struct InstanceView {
-    /// The id this node is known by in the dashboard: the machine's
+    /// The id this node is known by in the KynoCDN Console: the machine's
     /// hostname, read at runtime (issue #364).
     pub node_id: String,
     /// The gateway's version.
     pub version: &'static str,
     /// How long the process has been running, in seconds.
     pub uptime_seconds: u64,
-    /// The SHA-256 hex digest of the dashboard key this node trusts.
+    /// The SHA-256 hex digest of the KynoCDN Console key this node trusts.
     pub dashboard_key_fingerprint: String,
-    /// The dashboard's API base address this node dials out to.
+    /// The KynoCDN Console's API base address this node dials out to.
     ///
-    /// The node connects **out** to the dashboard (issue #262), so the
-    /// address the dashboard has to know is the one the node dials —
-    /// not the address the dashboard happens to be reachable on.
+    /// The node connects **out** to the KynoCDN Console (issue #262), so the
+    /// address the KynoCDN Console has to know is the one the node dials —
+    /// not the address the KynoCDN Console happens to be reachable on.
     pub console_api: String,
     /// Whether the KynoCDN Console manages this node (issue #423).
     ///

@@ -11,7 +11,7 @@
 //! | everything else | **full replace** |
 //!
 //! The two global singletons (`system_config`, `badbots_config`) are a
-//! **full replace** too since issue #273 — the dashboard owns them,
+//! **full replace** too since issue #273 — the KynoCDN Console owns them,
 //! and what it pushes is what the node gets.
 
 use std::collections::BTreeSet;
@@ -1111,7 +1111,7 @@ pub async fn put_site_origin_allow(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
 /// `PUT /api/v1/system_config` — replace.
 ///
 /// The body is the desired state: a field the body does not mention is
-/// cleared or falls back to its default. The write is the dashboard's,
+/// cleared or falls back to its default. The write is the KynoCDN Console's,
 /// so the write layer marks the row as synchronised and the answer
 /// carries the two version counters (issue #273).
 pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
@@ -1163,7 +1163,7 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
 /// The body is the desired state: a field the body does not mention
 /// falls back to its default. The credentials are the exception — a
 /// key the body does not mention keeps the stored one. The write is
-/// the dashboard's, so the write layer marks the row as synchronised
+/// the KynoCDN Console's, so the write layer marks the row as synchronised
 /// and the answer carries the two version counters (issue #273).
 pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
     let dto: BadbotsConfigDto = match ctx.json_body() {
@@ -1219,7 +1219,7 @@ pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
 ///
 /// The body carries the **blob** and nothing else: the SAN list, the
 /// expiry and the issuance time are parsed from the leaf certificate
-/// by the node, so a dashboard cannot talk the node into believing
+/// by the node, so a KynoCDN Console cannot talk the node into believing
 /// something the material does not say.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1293,7 +1293,7 @@ pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
 /// `DELETE /api/v1/certs/{domain}` — withdraw a certificate.
 ///
 /// Idempotent: withdrawing a certificate the node does not hold is not
-/// an error — the dashboard must not have to know whether the node got
+/// an error — the KynoCDN Console must not have to know whether the node got
 /// the first message.
 pub async fn delete_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     let Some(provider) = ctx.state.app.cert_provider().await else {

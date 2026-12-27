@@ -6,7 +6,7 @@
 //!   the individual visible form fields when the hidden `backend` field
 //!   is empty on submit (JS didn't fire, etc.)
 //! - `parse_site_form`    — validate the whole site form and return the
-//!   parsed values (issue #185: the dashboard-facing JSON API shares
+//!   parsed values (issue #185: the KynoCDN Console-facing JSON API shares
 //!   this parser with the HTML form, so both reject the same inputs
 //!   for the same reasons)
 //!
@@ -169,7 +169,7 @@ pub struct SiteFormError {
 
 /// Parse and validate a site form.
 ///
-/// The same parser serves the HTML form and the dashboard-facing JSON
+/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same message.
 ///

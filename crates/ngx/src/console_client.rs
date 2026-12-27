@@ -1,7 +1,7 @@
-//! The outbound dashboard channel (issue #262, reworked by issue
+//! The outbound KynoCDN Console channel (issue #262, reworked by issue
 //! #366).
 //!
-//! The node dials **out** to the dashboard: it opens an SSE
+//! The node dials **out** to the KynoCDN Console: it opens an SSE
 //! subscription, executes the commands that arrive on it and reports
 //! every result back over a plain HTTP POST. A gateway behind a NAT —
 //! or on a private network — is reachable, because it is the one that
@@ -11,7 +11,7 @@
 //! ## The two directions
 //!
 //! * **down** — `GET {console_api}connect` with `Accept:
-//!   text/event-stream`. The dashboard answers with the stream of
+//!   text/event-stream`. The KynoCDN Console answers with the stream of
 //!   commands.
 //! * **up** — `POST {console_api}result` with the JSON body
 //!   `{"id", "status", "headers", "body"}`.
@@ -25,18 +25,18 @@
 //!
 //! The **access token** is the organisation's enrolment token. It
 //! rides on the connect request only, and only when it is
-//! configured: the dashboard registers the node key it finds in the
+//! configured: the KynoCDN Console registers the node key it finds in the
 //! `Authorization` header and remembers it. Every connect request
 //! carries both, so the node needs no state of its own about whether
-//! it is enrolled — the dashboard decides.
+//! it is enrolled — the KynoCDN Console decides.
 //!
-//! The dashboard's answer to the connect request is signed with the
-//! dashboard's Ed25519 key, and the node verifies it against the key
+//! The KynoCDN Console's answer to the connect request is signed with the
+//! KynoCDN Console's Ed25519 key, and the node verifies it against the key
 //! compiled into the binary.
 //!
 //! ## What never happens here
 //!
-//! A dashboard that is unreachable, slow or hostile must not take the
+//! A KynoCDN Console that is unreachable, slow or hostile must not take the
 //! gateway down (invariant 6). Every failure of the channel is
 //! contained: the subscription is retried with an exponential
 //! backoff, a command that cannot be parsed is skipped, and a result
@@ -97,9 +97,9 @@ const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(15);
 /// (issue #368).
 const OFFLINE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
-/// How long the node waits for the dashboard's **response headers**.
+/// How long the node waits for the KynoCDN Console's **response headers**.
 ///
-/// A dashboard that accepts the TCP connection and then says nothing
+/// A KynoCDN Console that accepts the TCP connection and then says nothing
 /// must not park the channel for ever (issue #368): the node would
 /// neither back off nor reconnect, and the operator would watch a
 /// channel that is neither online nor offline.
@@ -110,9 +110,9 @@ const OFFLINE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// the stream off.
 const CONNECT_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How many results may wait for the dashboard.
+/// How many results may wait for the KynoCDN Console.
 ///
-/// The queue is bounded: a dashboard that accepts the subscription but
+/// The queue is bounded: a KynoCDN Console that accepts the subscription but
 /// refuses the reports would otherwise make the node hold a result
 /// per command — up to a megabyte each — until the process runs out
 /// of memory. The oldest result is dropped when the queue is full.
@@ -121,16 +121,16 @@ const MAX_PENDING_RESULTS: usize = 64;
 /// The largest report the node sends, in bytes.
 ///
 /// The same limit the inbound API put on a request body: the
-/// dashboard refuses a bigger one, so the node does not send it. A
+/// KynoCDN Console refuses a bigger one, so the node does not send it. A
 /// result that does not fit is **dropped**, not retried — it never
 /// will.
 pub const MAX_REPORT_BYTES: usize = 1024 * 1024;
 
 /// How many bytes of a refusal the node reads.
 ///
-/// The dashboard's answer to a refused connect carries the error
+/// The KynoCDN Console's answer to a refused connect carries the error
 /// envelope — the node reads the `code` out of it. The read is
-/// bounded: a dashboard that streams a gigabyte of prose is not
+/// bounded: a KynoCDN Console that streams a gigabyte of prose is not
 /// allowed to make the node hold it in memory.
 const MAX_REFUSAL_BYTES: usize = 8 * 1024;
 
@@ -138,15 +138,15 @@ const MAX_REFUSAL_BYTES: usize = 8 * 1024;
 ///
 /// A refusal is answered with a small envelope, so the body is either
 /// already there or never coming. The timeout is what keeps a
-/// dashboard that answers `401` and then holds the connection open
+/// KynoCDN Console that answers `401` and then holds the connection open
 /// from parking the channel: the node gives up on the envelope, logs
 /// the refusal without a code and backs off.
 const REFUSAL_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The command the dashboard sends down the subscription.
+/// The command the KynoCDN Console sends down the subscription.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Command {
-    /// The dashboard's id for this command. The node carries it back
+    /// The KynoCDN Console's id for this command. The node carries it back
     /// in the result.
     pub id: String,
     /// The HTTP method, upper-case.
@@ -185,20 +185,20 @@ struct ChannelConfig {
     node_key: String,
     /// The organisation's enrolment token.
     access_token: String,
-    /// The dashboard's API base address.
+    /// The KynoCDN Console's API base address.
     console_api: String,
     /// Whether the node runs in the **cluster** mode (issue #371).
     ///
-    /// A standalone node does not dial the dashboard at all: it has no
+    /// A standalone node does not dial the KynoCDN Console at all: it has no
     /// fleet to share its certificates with, and "connected to the
-    /// dashboard" is what makes a node a cluster node.
+    /// KynoCDN Console" is what makes a node a cluster node.
     console_enabled: bool,
 }
 
 /// Why a result could not be reported.
 #[derive(Debug)]
 enum ReportFailure {
-    /// The dashboard could not be reached — the result is retried
+    /// The KynoCDN Console could not be reached — the result is retried
     /// after a backoff.
     Transient(anyhow::Error),
     /// The result will never be accepted — it is dropped.
@@ -208,7 +208,7 @@ enum ReportFailure {
 /// Why the subscription ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Disconnect {
-    /// The stream ended — the dashboard closed it or the network
+    /// The stream ended — the KynoCDN Console closed it or the network
     /// dropped. The node reconnects after a backoff.
     Ended,
     /// The operator changed the settings. The node reconnects at once,
@@ -254,13 +254,13 @@ pub(crate) fn endpoint(base: &str, name: &str) -> anyhow::Result<Endpoint> {
 
 /// Read the error code out of a refused request's body.
 ///
-/// The dashboard's envelope is `{"error":{"code":…}}`. Only the
+/// The KynoCDN Console's envelope is `{"error":{"code":…}}`. Only the
 /// **code** is read: the message is third-party text, and a
 /// credential must never reach the node's log (issue #366).
 ///
 /// The read is bounded twice over: at most [`MAX_REFUSAL_BYTES`] are
 /// kept, and the read gives up after [`REFUSAL_READ_TIMEOUT`]. A
-/// dashboard that answers `401` and then holds the body open must not
+/// KynoCDN Console that answers `401` and then holds the body open must not
 /// be able to park the channel for ever — the node would neither back
 /// off nor reconnect, and a cancelled shutdown would not be seen.
 async fn read_refusal(response: reqwest::Response, shutdown: &CancellationToken) -> Option<String> {
@@ -297,15 +297,15 @@ async fn read_refusal(response: reqwest::Response, shutdown: &CancellationToken)
 /// rather than at the dial.
 fn check_console_api(console_api: &str) -> anyhow::Result<()> {
     if let Err(e) = pangolin_core::credential::validate_console_api(console_api) {
-        anyhow::bail!("the dashboard address {console_api:?} is not usable: {e:?}");
+        anyhow::bail!("the KynoCDN Console address {console_api:?} is not usable: {e:?}");
     }
     Ok(())
 }
 
-/// The message the node writes down when the dashboard refuses the
+/// The message the node writes down when the KynoCDN Console refuses the
 /// connect request.
 ///
-/// The wording is the **node's own** — the dashboard's message is
+/// The wording is the **node's own** — the KynoCDN Console's message is
 /// never echoed back. The two refusals an operator has to act on
 /// differently get two different sentences, and each of them names
 /// the way out: a refused access token means the operator has to
@@ -315,21 +315,22 @@ fn check_console_api(console_api: &str) -> anyhow::Result<()> {
 fn refusal_message(code: Option<&str>, status: reqwest::StatusCode) -> String {
     match code {
         Some(codes::INVALID_ACCESS_TOKEN) => {
-            "the dashboard refused the access token — it was rotated, revoked or never valid; \
-             update it on the settings page"
+            "the KynoCDN Console refused the access token — it was rotated, revoked or \
+             never valid; update it on the settings page"
                 .to_string()
         }
         Some(codes::INVALID_TOKEN) => {
-            "the dashboard does not know this node key — the node was never enrolled, or its \
-             record was deleted; check the access token on the settings page"
+            "the KynoCDN Console does not know this node key — the node was never \
+             enrolled, or its record was deleted; check the access token on the settings page"
                 .to_string()
         }
         Some(codes::TIMESTAMP_OUT_OF_WINDOW) => {
-            "the dashboard refused the request: this machine's clock is more than five minutes off"
+            "the KynoCDN Console refused the request: this machine's clock is more than \
+             five minutes off"
                 .to_string()
         }
         other => format!(
-            "the dashboard refused the connect request: {status} ({})",
+            "the KynoCDN Console refused the connect request: {status} ({})",
             other.unwrap_or("no code")
         ),
     }
@@ -338,7 +339,7 @@ fn refusal_message(code: Option<&str>, status: reqwest::StatusCode) -> String {
 /// The exponential backoff between two connection attempts.
 ///
 /// The delay doubles from one second up to a minute, and every delay
-/// carries a jitter: a fleet of nodes that lost the dashboard at the
+/// carries a jitter: a fleet of nodes that lost the KynoCDN Console at the
 /// same moment must not come back at the same moment.
 #[derive(Debug, Default)]
 struct Backoff {
@@ -364,7 +365,7 @@ impl Backoff {
     }
 }
 
-/// The outbound channel to the dashboard.
+/// The outbound channel to the KynoCDN Console.
 pub struct ConsoleClient {
     app: Arc<App>,
     http: reqwest::Client,
@@ -380,7 +381,7 @@ impl ConsoleClient {
     /// Build the client.
     ///
     /// The HTTP client is the gateway's own control-plane client: it
-    /// verifies the dashboard's certificate against the **system's**
+    /// verifies the KynoCDN Console's certificate against the **system's**
     /// certificate store, the same way the provider range fetch does.
     pub fn new(app: Arc<App>, key: Arc<dyn DashboardKey>) -> anyhow::Result<Self> {
         let http = crate::http_client::build_stream_client()?;
@@ -432,7 +433,7 @@ impl ConsoleClient {
                 // The database is unhappy: that is a failure of the
                 // channel, and it is reported like one.
                 Err(e) => {
-                    log::warn!("dashboard: the channel failed: {e}");
+                    log::warn!("console: the channel failed: {e}");
                     self.publish_offline(Some(e.to_string()));
                     if !self.sleep_until_signal(IDLE_POLL_INTERVAL, &shutdown).await {
                         break;
@@ -442,7 +443,7 @@ impl ConsoleClient {
             };
             if !config.console_enabled {
                 // The **standalone** mode (issue #371): the node does
-                // not dial the dashboard at all — not even with
+                // not dial the KynoCDN Console at all — not even with
                 // credentials in the row. It issues its certificates
                 // itself and has nobody to share them with.
                 self.publish_offline(None);
@@ -476,7 +477,7 @@ impl ConsoleClient {
             if let Some(previous) = active.as_ref()
                 && previous != &config
             {
-                log::info!("dashboard: the settings changed — reconnecting at once");
+                log::info!("console: the settings changed — reconnecting at once");
                 backoff.reset();
             }
             active = Some(config.clone());
@@ -491,11 +492,11 @@ impl ConsoleClient {
                 Ok(Disconnect::Ended) => {
                     // The subscription is gone: the node is not
                     // connected any more.
-                    log::info!("dashboard: the subscription ended");
+                    log::info!("console: the subscription ended");
                     self.publish_offline(None);
                 }
                 Err(e) => {
-                    log::warn!("dashboard: the channel failed: {e}");
+                    log::warn!("console: the channel failed: {e}");
                     self.publish_offline(Some(e.to_string()));
                 }
             }
@@ -504,7 +505,7 @@ impl ConsoleClient {
             // have changed the settings in the meantime, and the
             // backoff must not hold the new settings back.
             let delay = backoff.next();
-            log::info!("dashboard: reconnecting in {delay:?}");
+            log::info!("console: reconnecting in {delay:?}");
             match self.wait_for_a_change(&config, delay, &shutdown).await {
                 Wait::Changed => continue,
                 Wait::Stopped => break,
@@ -564,7 +565,7 @@ impl ConsoleClient {
     }
 
     /// Sleep for `delay`, but wake at once when the admin UI raises the
-    /// dashboard signal.
+    /// console signal.
     ///
     /// The idle path has no settings to compare — the channel has
     /// nothing to dial with — but the operator may be configuring it
@@ -599,7 +600,7 @@ impl ConsoleClient {
     ///
     /// Generating it at this point — and not at the first boot — is
     /// what keeps a freshly installed gateway from dialling the
-    /// built-in default dashboard address before an operator has
+    /// built-in default KynoCDN Console address before an operator has
     /// configured anything (issue #366).
     ///
     /// The key is written **once**: the second read of the same
@@ -617,7 +618,7 @@ impl ConsoleClient {
             .app
             .with_db_res(pangolin_core::db::get_api_config)
             .await
-            .map_err(|e| anyhow::anyhow!("the dashboard settings could not be read: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("the KynoCDN Console settings could not be read: {e}"))?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -683,7 +684,7 @@ impl ConsoleClient {
             builder = builder.header(name, value);
         }
         // The enrolment token: only the connect request carries it,
-        // and only when it is configured (issue #366). The dashboard
+        // and only when it is configured (issue #366). The KynoCDN Console
         // registers the node key it finds in the `Authorization`
         // header; an already-enrolled node does not need it.
         //
@@ -702,7 +703,7 @@ impl ConsoleClient {
             }
             builder = builder.header(HEADER_ACCESS_TOKEN, &config.access_token);
         }
-        // The hostname is readable information: the dashboard shows
+        // The hostname is readable information: the KynoCDN Console shows
         // it next to the node, and no check depends on it.
         builder = builder.header(HEADER_NODE_HOSTNAME, pangolin_core::node_id());
 
@@ -712,7 +713,7 @@ impl ConsoleClient {
         self.publish_connecting();
 
         // The exchange is bounded on the **headers** (issue #368): a
-        // dashboard that accepts the connection and then says nothing
+        // KynoCDN Console that accepts the connection and then says nothing
         // must not park the channel for ever. The bound is not on the
         // whole exchange — the answer is an event stream that stays
         // open for as long as the subscription lives.
@@ -734,8 +735,8 @@ impl ConsoleClient {
                 }
                 Err(_) => {
                     anyhow::bail!(
-                        "the dashboard accepted the connection to {} but did not answer with headers \
-                         within {}s",
+                        "the KynoCDN Console accepted the connection to {} but did not answer \
+                         with headers within {}s",
                         connect.url,
                         CONNECT_HEADER_TIMEOUT.as_secs()
                     );
@@ -760,8 +761,8 @@ impl ConsoleClient {
             );
         }
 
-        // The handshake: the dashboard has to prove that it holds the
-        // dashboard's private key, and it has to echo the nonce the
+        // The handshake: the KynoCDN Console has to prove that it holds the
+        // KynoCDN Console's private key, and it has to echo the nonce the
         // node just sent.
         self.verify_handshake(
             response.headers(),
@@ -770,7 +771,7 @@ impl ConsoleClient {
             &request,
         )?;
 
-        log::info!("dashboard: subscribed to {}", connect.url);
+        log::info!("console: subscribed to {}", connect.url);
         self.publish_online();
 
         let mut stream = response.bytes_stream();
@@ -810,7 +811,7 @@ impl ConsoleClient {
                         anyhow::anyhow!("the event stream failed: {e}")
                     })?;
                     log::debug!(
-                        "dashboard: a chunk arrived: {:?}",
+                        "console: a chunk arrived: {:?}",
                         String::from_utf8_lossy(&chunk)
                     );
                     for frame in parser.push(&chunk) {
@@ -821,7 +822,7 @@ impl ConsoleClient {
         }
     }
 
-    /// Verify the dashboard's signature on the answer to the connect
+    /// Verify the KynoCDN Console's signature on the answer to the connect
     /// request.
     ///
     /// Three checks, all of them fatal: the **nonce** has to be the
@@ -859,7 +860,7 @@ impl ConsoleClient {
             .ok_or_else(|| anyhow::anyhow!("the answer carries no {HEADER_DASHBOARD_SIG} header"))?
             .trim()
             .to_string();
-        // The dashboard's signature is base64url. The padding is
+        // The KynoCDN Console's signature is base64url. The padding is
         // optional, so it is trimmed before the decode.
         let signature = URL_SAFE_NO_PAD
             .decode(signature.trim_end_matches('=').as_bytes())
@@ -904,7 +905,7 @@ impl ConsoleClient {
             // The row is gone: the operator removed the configuration.
             Ok(None) => true,
             Err(e) => {
-                log::warn!("dashboard: the settings could not be read: {e}");
+                log::warn!("console: the settings could not be read: {e}");
                 false
             }
         }
@@ -912,29 +913,29 @@ impl ConsoleClient {
 
     /// Execute one command frame.
     async fn handle_frame(&self, frame: SseFrame) {
-        // Only a command frame is executed: the dashboard's own
+        // Only a command frame is executed: the KynoCDN Console's own
         // control traffic (a keep-alive, a future control frame) must
         // not be run as an API request.
         match frame.event.as_deref() {
             None | Some("command") => {}
             Some(other) => {
-                log::debug!("dashboard: a {other} frame arrived — not a command, skipped");
+                log::debug!("console: a {other} frame arrived — not a command, skipped");
                 return;
             }
         }
         if frame.data.trim().is_empty() {
             return;
         }
-        log::debug!("dashboard: a command frame arrived: {}", frame.data);
+        log::debug!("console: a command frame arrived: {}", frame.data);
         let command: Command = match serde_json::from_str(&frame.data) {
             Ok(command) => command,
             Err(e) => {
-                log::warn!("dashboard: a command frame could not be parsed: {e}");
+                log::warn!("console: a command frame could not be parsed: {e}");
                 return;
             }
         };
         if command.id.trim().is_empty() {
-            log::warn!("dashboard: a command frame carries no id — skipped");
+            log::warn!("console: a command frame carries no id — skipped");
             return;
         }
         let result = self.execute(&command).await;
@@ -964,7 +965,7 @@ impl ConsoleClient {
             return result;
         }
         log::error!(
-            "dashboard: the answer to {} does not fit in a report — the command is answered with an error",
+            "console: the answer to {} does not fit in a report — the command is answered with an error",
             command.id
         );
         let error = api::protocol::error::error_body(&api::protocol::error::ApiError::new(
@@ -992,7 +993,7 @@ impl ConsoleClient {
     /// Queue a result for reporting.
     ///
     /// The queue is **bounded**: the oldest result is dropped when it
-    /// is full. A dashboard that never takes the reports must not be
+    /// is full. A KynoCDN Console that never takes the reports must not be
     /// able to make the node eat its memory.
     async fn enqueue(&self, result: CommandResult) {
         let mut pending = self.pending.lock().await;
@@ -1000,7 +1001,7 @@ impl ConsoleClient {
             let dropped = pending.pop_front();
             if let Some(dropped) = dropped {
                 log::error!(
-                    "dashboard: the result of {} is dropped — {} results are already waiting",
+                    "console: the result of {} is dropped — {} results are already waiting",
                     dropped.id,
                     MAX_PENDING_RESULTS
                 );
@@ -1091,11 +1092,11 @@ impl DashboardHandle {
                 Err(ReportFailure::Permanent(e)) => {
                     // The result will never fit — retrying it would
                     // hold the queue for ever.
-                    log::error!("dashboard: the result of {} is dropped: {e}", result.id);
+                    log::error!("console: the result of {} is dropped: {e}", result.id);
                 }
                 Err(ReportFailure::Transient(e)) => {
                     log::warn!(
-                        "dashboard: the result of {} could not be reported: {e}",
+                        "console: the result of {} could not be reported: {e}",
                         result.id
                     );
                     self.pending.lock().await.push_front(result);
@@ -1108,7 +1109,7 @@ impl DashboardHandle {
         }
     }
 
-    /// Post one result to the dashboard.
+    /// Post one result to the KynoCDN Console.
     async fn report(&self, result: &CommandResult) -> Result<(), ReportFailure> {
         let row = self
             .app
@@ -1116,7 +1117,7 @@ impl DashboardHandle {
             .await;
         let Some(row) = row else {
             return Err(ReportFailure::Transient(anyhow::anyhow!(
-                "the dashboard is not configured"
+                "the KynoCDN Console is not configured"
             )));
         };
         if row.node_key.trim().is_empty() {
@@ -1132,11 +1133,12 @@ impl DashboardHandle {
         let body = serde_json::to_vec(result).map_err(|e| {
             ReportFailure::Permanent(anyhow::anyhow!("the result is not JSON: {e}"))
         })?;
-        // The dashboard refuses a report bigger than the limit, and
+        // The KynoCDN Console refuses a report bigger than the limit, and
         // this one will never fit: it is dropped, not retried.
         if body.len() > MAX_REPORT_BYTES {
             return Err(ReportFailure::Permanent(anyhow::anyhow!(
-                "the result is {} bytes — the dashboard refuses a report bigger than {MAX_REPORT_BYTES} bytes",
+                "the result is {} bytes — the KynoCDN Console refuses a report bigger than \
+                 {MAX_REPORT_BYTES} bytes",
                 body.len()
             )));
         }
@@ -1162,14 +1164,14 @@ impl DashboardHandle {
                 target.url
             ))
         })?;
-        log::debug!("dashboard: the result was answered: {}", response.status());
+        log::debug!("console: the result was answered: {}", response.status());
         let status = response.status();
         if !status.is_success() {
             // A 4xx other than "try again later" is definitive: the
-            // dashboard will not take this result, and retrying it
+            // KynoCDN Console will not take this result, and retrying it
             // would hold the queue for ever.
             let definitive = status.is_client_error() && status != 408 && status != 429;
-            let message = anyhow::anyhow!("the dashboard refused the result: {status}");
+            let message = anyhow::anyhow!("the KynoCDN Console refused the result: {status}");
             return Err(if definitive {
                 ReportFailure::Permanent(message)
             } else {
@@ -1211,7 +1213,7 @@ impl Service for ConsoleService {
     async fn run(&self, ctx: ServiceContext) -> anyhow::Result<()> {
         // The row is created on the first boot: no credentials at all
         // — a gateway that was never configured does not dial the
-        // dashboard.
+        // KynoCDN Console.
         seed_api_config(&ctx.app).await;
         self.client.run(ctx.shutdown).await
     }
@@ -1229,7 +1231,7 @@ async fn seed_api_config(app: &Arc<App>) {
     // (issue #254).
     app.with_db_or(|db| {
         if let Err(e) = pangolin_core::db::ensure_api_config(db) {
-            log::warn!("dashboard: seeding the dashboard configuration failed: {e}");
+            log::warn!("console: seeding the KynoCDN Console configuration failed: {e}");
         }
     })
     .await;

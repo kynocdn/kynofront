@@ -145,7 +145,7 @@ pub const MAX_CLEANUP_INTERVAL_SECS: u64 = 31_536_000;
 /// The two flavours of the parser differ here: the **merge** flavour
 /// (the admin form) falls back to the **stored** values, so a form
 /// that does not carry a field keeps it; the **replace** flavour
-/// (the dashboard) falls back to the **documented defaults**, so a
+/// (the KynoCDN Console) falls back to the **documented defaults**, so a
 /// body that does not mention a field resets it (issue #406, R10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogRetentionFallbacks {
@@ -297,7 +297,7 @@ pub fn parse_system_config_form(
         origin_guard_enabled: param_bool(body, "origin_guard_enabled", false),
         // The five log-retention fields (issue #406, issue #424).
         // The names are the column names, so the form, the
-        // dashboard's body and the row all name them the same way.
+        // KynoCDN Console's body and the row all name them the same way.
         log_access_retention_days: retention_days(
             body,
             "log_access_retention_days",
@@ -360,7 +360,7 @@ pub async fn parse_system_config_form_merged(
     Ok(cfg)
 }
 
-/// Parse the system-config form the way the **dashboard** writes it:
+/// Parse the system-config form the way the **KynoCDN Console** writes it:
 /// the body is the desired state (issue #273).
 ///
 /// A field the body does not mention is cleared or falls back to its
@@ -501,7 +501,7 @@ fn header_key(body: &[u8], field: &str) -> Result<Option<String>, String> {
 ///
 /// The write is a **local** one: the write layer leaves the sync
 /// counter alone, so the row counts as drifted from what the
-/// dashboard last pushed (issue #273).
+/// KynoCDN Console last pushed (issue #273).
 ///
 /// Returns `Ok(())` on success, or a human-readable error message
 /// on DB failure (the only failure mode — validation has already

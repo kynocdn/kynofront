@@ -5,7 +5,7 @@
 //! HTML. Nothing here reuses the admin's cookie session or CSRF.
 //!
 //! Since issue #262 the API has **no listener of its own**: the node
-//! dials the dashboard, the dashboard sends commands down an SSE
+//! dials the KynoCDN Console, the KynoCDN Console sends commands down an SSE
 //! subscription, and the node executes them here. A command's
 //! credentials are checked by the **channel**, not by the router — a
 //! command that reaches `route()` has already been authenticated by
@@ -102,7 +102,7 @@ impl ApiResponse {
 pub struct ApiState {
     /// The gateway's shared state.
     pub app: Arc<App>,
-    /// The dashboard key this node trusts.
+    /// The KynoCDN Console key this node trusts.
     ///
     /// The **production** build holds the compile-time embedded key,
     /// so there is no runtime path that replaces it. The `instance`
@@ -287,7 +287,7 @@ async fn dispatch(ctx: Ctx<'_>) -> ApiResponse {
         // ── The certificates (issue #371) ──────────────────────────
         // The node has **no** inbound management port: these five
         // endpoints are the targets of the command frames the
-        // dashboard pushes down the subscription.
+        // KynoCDN Console pushes down the subscription.
         ("GET", ["certs"]) => read::list_certs(&ctx).await,
         ("GET", ["certs", domain]) => read::get_cert(&ctx, domain).await,
         ("GET", ["certs", domain, "blob"]) => read::get_cert_blob(&ctx, domain).await,

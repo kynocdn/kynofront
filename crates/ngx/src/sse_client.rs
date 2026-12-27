@@ -1,6 +1,6 @@
 //! The client side of the Server-Sent Events wire format.
 //!
-//! The dashboard pushes commands down an SSE subscription (issue
+//! The KynoCDN Console pushes commands down an SSE subscription (issue
 //! #262), so the node has to read the format: lines of `field: value`,
 //! frames separated by a blank line, comments that start with a colon.
 //!
@@ -71,7 +71,7 @@ impl SseParser {
     /// line, and a frame that is still being assembled is dispatched.
     ///
     /// The end of the stream dispatches what is pending — the
-    /// dashboard may close the connection right after a frame, without
+    /// KynoCDN Console may close the connection right after a frame, without
     /// the blank line that would have closed it.
     pub fn finish(&mut self) -> Vec<SseFrame> {
         let mut frames = Vec::new();
@@ -139,7 +139,7 @@ impl SseParser {
         if line.is_empty() {
             return self.dispatch();
         }
-        // A comment — the dashboard uses them as keep-alives.
+        // A comment — the KynoCDN Console uses them as keep-alives.
         if line.starts_with(':') {
             return None;
         }

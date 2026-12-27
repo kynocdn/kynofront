@@ -25,7 +25,7 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         .app
         .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
         .await;
-    // The node dials the dashboard, so the address the dashboard has
+    // The node dials the KynoCDN Console, so the address the KynoCDN Console has
     // to reach is the one the node dials **out** to — the console API.
     let (console_api, console_enabled) = match runtime {
         Some(row) => {
@@ -83,7 +83,7 @@ pub async fn read_blob(cert: &pangolin_core::types::Cert) -> Option<Vec<u8>> {
 /// The view of one stored certificate.
 ///
 /// The digest and the size describe the blob the node actually holds,
-/// so the dashboard can tell whether the copy in its central store is
+/// so the KynoCDN Console can tell whether the copy in its central store is
 /// behind the one on the node.
 pub async fn cert_view(cert: &pangolin_core::types::Cert) -> pangolin_core::CertView {
     let blob = read_blob(cert).await;

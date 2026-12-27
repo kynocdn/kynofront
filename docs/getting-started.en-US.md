@@ -273,7 +273,7 @@ token all have to change. The full list is in
    site behind a proxy, confirm that the log shows your client IP. Use
    **Bot logs** (`/logs/bots`) to check verified crawler requests as they arrive.
 
-The local admin UI opens on **Overview**. The optional **Dashboard** in
+The local admin UI opens on **Overview**. The optional **KynoCDN Console** in
 Settings is for managing a fleet; you do not need it to run a single gateway.
 
 ## Before you go to production

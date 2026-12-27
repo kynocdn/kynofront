@@ -62,7 +62,7 @@ fn asn1_unix(time: &openssl::asn1::Asn1TimeRef) -> Option<i64> {
     Some(diff.days as i64 * 86_400 + diff.secs as i64)
 }
 
-/// Validate the material a dashboard handed down.
+/// Validate the material a KynoCDN Console handed down.
 ///
 /// Four things have to hold, and each of them is a reason to refuse
 /// the material rather than to store it:
@@ -119,7 +119,7 @@ fn validate_blob(
     Ok((key, leaf, sans))
 }
 
-/// Install a certificate blob the dashboard handed down.
+/// Install a certificate blob the KynoCDN Console handed down.
 ///
 /// The installation **overwrites** the certificate the node holds: one
 /// fleet, one certificate. A material that fails the validation
@@ -191,7 +191,7 @@ pub async fn install_blob(
         expires_at: Some(not_after),
         created_at: not_before,
         sans: sans.clone(),
-        // The blob came from the dashboard's central store.
+        // The blob came from the KynoCDN Console's central store.
         source: "central".to_string(),
         acme_dns_provider: None,
         acme_account_id: None,
@@ -272,7 +272,7 @@ async fn stored_cert(app: &Arc<App>, domain: &str) -> Option<pangolin_core::Cert
 
 /// The outcome of an issuance attempt, read off the certificate row.
 ///
-/// The row is what the renewal loop and the dashboard both look at, so
+/// The row is what the renewal loop and the KynoCDN Console both look at, so
 /// the outcome is derived from it rather than from a second source of
 /// truth.
 fn outcome_of(
@@ -366,7 +366,7 @@ impl ConsoleCertProvider {
     /// The identifier is the **certificate's primary domain** — the
     /// certificate that covers the name, not the name itself. Two
     /// nodes that serve the same name therefore ask for the same
-    /// identifier, and the dashboard hands out one permit.
+    /// identifier, and the KynoCDN Console hands out one permit.
     ///
     /// A node that does not hold the certificate's own domain row
     /// cannot sign it: the permit request is refused with
@@ -392,7 +392,7 @@ impl ConsoleCertProvider {
 impl CertProvider for ConsoleCertProvider {
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome> {
         // 1 — the permit. The node does not decide whether it may
-        //     issue: the dashboard does (issue #371, R5).
+        //     issue: the KynoCDN Console does (issue #371, R5).
         let identifier = self.identifier_for(domain).await?;
         let permit = self.dash.request_permit(&identifier).await?;
         if !permit.granted {
@@ -406,18 +406,18 @@ impl CertProvider for ConsoleCertProvider {
         }
 
         // 2 — the local ACME run. The trigger is the node's own loop;
-        //     the permit is the only thing the dashboard decides.
+        //     the permit is the only thing the KynoCDN Console decides.
         let before = stored_cert(&self.app, &identifier).await;
         self.acme.ensure_domain(&self.app, &identifier).await?;
         let after = stored_cert(&self.app, &identifier).await;
 
-        // 3 — publish the result. The dashboard stores it and hands it
+        // 3 — publish the result. The KynoCDN Console stores it and hands it
         //     to the peers of the fleet.
         if let Some(cert) = after.as_ref()
             && let Ok(blob) = tokio::fs::read_to_string(&cert.cert_file).await
             && let Err(e) = self.dash.publish_cert(&identifier, &blob).await
         {
-            // The certificate is on disk and in the row — the dashboard
+            // The certificate is on disk and in the row — the KynoCDN Console
             // will pick it up with the next "poll → compare → reinstall"
             // round.
             log::warn!("cert: the certificate for {identifier} could not be published: {e}");
@@ -437,7 +437,7 @@ impl CertProvider for ConsoleCertProvider {
         {
             return Some(local);
         }
-        // Not ours: the issuer is a peer, and the dashboard holds the
+        // Not ours: the issuer is a peer, and the KynoCDN Console holds the
         // challenge it published.
         match self.dash.pull_challenge(token).await {
             Ok(Some(answer)) => Some(answer),
@@ -463,7 +463,7 @@ impl CertProvider for ConsoleCertProvider {
 
 /// Push a line into the activity feed.
 ///
-/// The feed is what the operator (and the dashboard) reads, so a
+/// The feed is what the operator (and the KynoCDN Console) reads, so a
 /// refusal has to be visible there and not only in the log.
 fn app_event(app: &Arc<App>, message: &str) {
     app.add_event(pangolin_core::EventType::Info {
@@ -471,11 +471,11 @@ fn app_event(app: &Arc<App>, message: &str) {
     });
 }
 
-/// The hook that publishes an http-01 challenge to the dashboard.
+/// The hook that publishes an http-01 challenge to the KynoCDN Console.
 ///
 /// The peers of a cluster node hold no copy of the challenge file, so
 /// the issuer publishes it: the ACME validator may reach a peer, and
-/// the peer pulls the answer from the dashboard (issue #371, R9).
+/// the peer pulls the answer from the KynoCDN Console (issue #371, R9).
 pub struct ChallengePublisherHandle {
     app: Arc<App>,
     dash: Arc<ConsoleCert>,
@@ -491,7 +491,7 @@ impl ChallengePublisherHandle {
 #[async_trait::async_trait]
 impl crate::acme::ChallengePublisher for ChallengePublisherHandle {
     async fn publish(&self, domain: &str, token: &str, key_authorization: &str) {
-        // A standalone node has no dashboard to publish to — the
+        // A standalone node has no KynoCDN Console to publish to — the
         // challenge is answered from its own file.
         let console_enabled = self
             .app

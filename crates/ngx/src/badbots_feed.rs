@@ -18,7 +18,7 @@
 //! setting used to default to.
 //!
 //! The service reads the current library instance on every tick, so a
-//! rebuild — the operator changed a provider key in the dashboard —
+//! rebuild — the operator changed a provider key in the KynoCDN Console —
 //! is picked up without a restart.
 
 use std::sync::Arc;

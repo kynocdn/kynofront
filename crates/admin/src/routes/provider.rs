@@ -134,7 +134,7 @@ pub fn total_guard_rejections(app: &Arc<App>) -> u64 {
 /// error code and the field the failure is about.
 ///
 /// The code is part of the **published** `/api/v1` contract (see
-/// `docs/apis/dash.md`): a dashboard branches on it, never on the
+/// `docs/apis/dash.md`): a KynoCDN Console branches on it, never on the
 /// message. It therefore travels with the message instead of being
 /// derived from the field the parser happened to look at — which is
 /// what lets the two write paths (`PUT /api/v1/site_providers/{site}`

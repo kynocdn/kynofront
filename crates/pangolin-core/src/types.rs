@@ -408,7 +408,7 @@ pub struct Tun {
 
 /// Why the gateway refused a tunnel node's connection (V18, issue #285).
 ///
-/// The kind is a **closed set**: the dashboard localises and aggregates
+/// The kind is a **closed set**: the KynoCDN Console localises and aggregates
 /// on it, while the free-text `tun.last_error` keeps the detail. The
 /// database read failure is deliberately absent — when the gateway
 /// cannot read the row it cannot write the reason either.
@@ -427,7 +427,7 @@ pub enum TunErrorKind {
 }
 
 impl TunErrorKind {
-    /// Every kind — the closed set the pages and the dashboard map.
+    /// Every kind — the closed set the pages and the KynoCDN Console map.
     pub const ALL: [TunErrorKind; 4] = [
         TunErrorKind::TokenMismatch,
         TunErrorKind::Expired,
@@ -852,16 +852,16 @@ pub enum BackendKind {
 /// Who wrote a global configuration row (issue #273).
 ///
 /// The two global singletons have two writers: the node's own admin
-/// UI and the dashboard, which pushes the desired state down the
+/// UI and the KynoCDN Console, which pushes the desired state down the
 /// outbound channel. The write layer needs to know which one it is
-/// serving, because only the dashboard's write marks the row as
+/// serving, because only the KynoCDN Console's write marks the row as
 /// synchronised — a local write leaves the sync counter alone, and
 /// the two counters then say that the row drifted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigWriteSource {
     /// A local write from the node's own admin UI.
     Admin,
-    /// A write the dashboard pushed down the outbound channel.
+    /// A write the KynoCDN Console pushed down the outbound channel.
     Dashboard,
 }
 
@@ -927,15 +927,15 @@ pub struct SystemConfig {
     /// The node's own version of this row (issue #273).
     ///
     /// It goes up by one when the **content** really changes — a
-    /// write that changes nothing leaves it alone. The dashboard
+    /// write that changes nothing leaves it alone. The KynoCDN Console
     /// reads it to tell whether the row is still what it last pushed.
     pub revision: i64,
-    /// The value [`Self::revision`] had when the dashboard's last
+    /// The value [`Self::revision`] had when the KynoCDN Console's last
     /// write landed.
     ///
     /// `revision == synced_revision` means the row still holds what
-    /// the dashboard pushed — every field of this row is one the
-    /// dashboard manages. The two differ once something changed the
+    /// the KynoCDN Console pushed — every field of this row is one the
+    /// KynoCDN Console manages. The two differ once something changed the
     /// row locally. `0` means "never synchronised".
     pub synced_revision: i64,
     pub updated_at: DateTime<Utc>,
@@ -975,15 +975,15 @@ pub struct BadbotsSettings {
     /// The node's own version of this row (issue #273).
     ///
     /// It goes up by one when the **content** really changes — a
-    /// write that changes nothing leaves it alone. The dashboard
+    /// write that changes nothing leaves it alone. The KynoCDN Console
     /// reads it to tell whether the row is still what it last pushed.
     pub revision: i64,
-    /// The value [`Self::revision`] had when the dashboard's last
+    /// The value [`Self::revision`] had when the KynoCDN Console's last
     /// write landed.
     ///
     /// `revision == synced_revision` means the row still holds what
-    /// the dashboard pushed — for the fields the dashboard manages.
-    /// The credentials are the exception: the dashboard cannot read a
+    /// the KynoCDN Console pushed — for the fields the KynoCDN Console manages.
+    /// The credentials are the exception: the KynoCDN Console cannot read a
     /// key back, so a key the operator rotated locally survives
     /// every sync. The two differ once something changed the row
     /// locally. `0` means "never synchronised".
@@ -1030,7 +1030,7 @@ impl BadbotsEvidencePolicy {
 
 impl Default for BadbotsSettings {
     /// The documented defaults of a deployment that has never opened
-    /// the dashboard: the check is on, the bar is lenient and neither
+    /// the KynoCDN Console: the check is on, the bar is lenient and neither
     /// keyed provider is queried.
     fn default() -> Self {
         Self {

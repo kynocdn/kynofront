@@ -112,7 +112,7 @@ because they apply to the whole file, not just one section.
 | `addr.http`   | `string`        | `0.0.0.0:80` | no       | Full `host:port` for the HTTP listener. Unlike `addr.https`, it has **no** `"off"` switch: `":0"` is not a value pingora can resolve, and its listener thread panics — the process stays up and serves nothing. Leave the listener on and put the TLS listener in front of it. |
 | `addr.https`  | `string`        | `0.0.0.0:443`| no       | Full `host:port` for the HTTPS listener. Set to `":0"` to disable TLS entirely. |
 | `host`        | `string \| null` | `null`      | no       | Parsed, but **not read by the gateway**. It used to name the virtual host that resolved the per-domain certificate; since v2 the TLS listener is SNI-based and resolves a certificate through the pre-computed domain → cert link, so there is no virtual host any more. Setting it changes nothing. |
-| `workers`     | `usize \| null` | `null`       | no       | The number of pingora **worker threads** — the threads that forward the traffic. `null` → the CPUs the process may use (`available_parallelism`, which honours a cgroup CPU quota); a number → exactly that many threads. `0` and a number above 1024 are refused by the configuration check (the key was ignored before, so an old configuration can carry a number that was never meant to be a thread count). The count is per pingora **service**, and the gateway has exactly one, so it is the gateway's forwarding total. The host runtime's own two threads (ACME, the admin UI, the outbound dashboard channel) run on top of them, and so do the **tunnel runtime's** threads — the tunnel's accept loop and the QUIC endpoint run on a runtime of their own, with the same worker count (see [`tunnel.md`](design/tunnel.md#the-tunnels-runtime)). The upstream keepalive pool is sized from the same number: up to `min(workers × 256, 4096)` idle upstream connections. |
+| `workers`     | `usize \| null` | `null`       | no       | The number of pingora **worker threads** — the threads that forward the traffic. `null` → the CPUs the process may use (`available_parallelism`, which honours a cgroup CPU quota); a number → exactly that many threads. `0` and a number above 1024 are refused by the configuration check (the key was ignored before, so an old configuration can carry a number that was never meant to be a thread count). The count is per pingora **service**, and the gateway has exactly one, so it is the gateway's forwarding total. The host runtime's own two threads (ACME, the admin UI, the outbound KynoCDN Console channel) run on top of them, and so do the **tunnel runtime's** threads — the tunnel's accept loop and the QUIC endpoint run on a runtime of their own, with the same worker count (see [`tunnel.md`](design/tunnel.md#the-tunnels-runtime)). The upstream keepalive pool is sized from the same number: up to `min(workers × 256, 4096)` idle upstream connections. |
 
 ### `[tunnel]` — tunnel endpoint for tun clients
 
@@ -176,10 +176,10 @@ server. Two things follow from that:
 | `username`  | `string` | `admin`          | no       | HTTP basic auth user. |
 | `password`  | `string` | `admin`          | no       | HTTP basic auth password. **Security**: stored in plaintext in `ngx.yml`; use `NGX_ADMIN__PASSWORD` env var to avoid committing secrets. Restrict port 9081 access via firewall (`ufw` / `iptables`) if exposing to untrusted networks. |
 
-### The dashboard channel — no configuration section
+### The KynoCDN Console channel — no configuration section
 
 **There is no `[api]` section any more.** Since issue #262 the gateway
-exposes **no** management port: it dials **out** to the dashboard,
+exposes **no** management port: it dials **out** to the KynoCDN Console,
 opens a subscription and executes the commands that arrive on it. A
 gateway behind a NAT — or on a private network — is reachable, because
 it is the one that opens the connection. See
@@ -187,8 +187,8 @@ it is the one that opens the connection. See
 
 Everything the channel needs is **runtime state** in the `api_config`
 table — the node key, the organisation's access token and the
-dashboard's API base address — so an operator changes them from the
-node's `/settings` page (the "Dashboard" tab) without restarting the
+KynoCDN Console's API base address — so an operator changes them from the
+node's `/settings` page (the "KynoCDN Console" tab) without restarting the
 gateway; see [schema.md](schema.md#api_config).
 
 The id this node is known by is **not** configuration and not state:
@@ -198,7 +198,7 @@ host reports its new name.
 A configuration that still carries an `api:` section is **ignored**:
 the gateway reads no key from it.
 
-**Security**: the node verifies the dashboard's certificate against the
+**Security**: the node verifies the KynoCDN Console's certificate against the
 system's own certificate store — there is no "skip verification" path.
 The **address** may be plain `http` (issue #366): the protocol does not
 insist on TLS, because a self-hosted deployment or a test environment
@@ -206,19 +206,19 @@ often has no certificate. On a plain-HTTP link the node key and the
 access token travel in clear text, so a third party on the path can
 read them and impersonate the node — and the command stream is in
 clear text too, so such a third party can also inject commands. Use
-HTTPS, or terminate TLS in a reverse proxy in front of the dashboard.
+HTTPS, or terminate TLS in a reverse proxy in front of the KynoCDN Console.
 The node's settings page warns about a plain-HTTP address that leaves
 the machine.
 
 Both credentials are stored in cleartext: the node has to present them
 on the wire. The node key is generated by the gateway itself (32 bytes
 of cryptographic randomness); the access token is issued by the
-dashboard for the organisation and handed to the operator.
+KynoCDN Console for the organisation and handed to the operator.
 
 The node key is generated when the column is **empty** — the settings
 page fills it on the operator's first save, and the channel fills it
 if the row was written by hand. Afterwards only a **rotation** changes
-it, and a rotation needs an access token: the dashboard enrols the new
+it, and a rotation needs an access token: the KynoCDN Console enrols the new
 key with it. The lifecycle of the key and of the channel is in
 [design/dashboard-channel.md](design/dashboard-channel.md).
 
@@ -456,7 +456,7 @@ gateway itself keeps running.
 > `stream_broken`, `unsupported_backend`, `upstream_error`), and the
 > tunnel node lifecycle events. The log is in memory only: there is no
 > `dir` key, no file, and no data after a restart. The admin UI's
-> `/logs/tun` page tails `GET /api/logs/tun/stream`, and the dashboard
+> `/logs/tun` page tails `GET /api/logs/tun/stream`, and the KynoCDN Console
 > reads the same snapshot through `GET /api/v1/logs/tun`. See
 > [design/tun-log.md](design/tun-log.md).
 

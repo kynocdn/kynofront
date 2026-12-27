@@ -3,7 +3,7 @@
 The gateway keeps an in-memory log of tunneled requests, tunnel-layer
 failures, and tunnel node connection events (issue #293). The admin UI
 streams the log live, and the management API exposes the entries to
-the dashboard.
+the KynoCDN Console.
 
 For the corresponding config keys, see
 [`configuration.md`](../configuration.md#log).
@@ -57,7 +57,7 @@ For the corresponding config keys, see
                       /api/logs/tun/stream (replay → tail) ──▶ /logs/tun
                                         │
                                         ▼
-                      GET /api/v1/logs/tun (dashboard)
+                      GET /api/v1/logs/tun (KynoCDN Console)
 
    tunnel.rs / tunnel/quic.rs ──▶ push_tun_log(kind=event)      ── connect / disconnect
    tunnel.rs::record_tun_error ──▶ push_tun_log(kind=error)     ── handshake failure
@@ -174,7 +174,7 @@ A lifecycle event:
 
 ### The `error_kind` set
 
-The set is closed: the admin page and the dashboard colour and
+The set is closed: the admin page and the KynoCDN Console colour and
 aggregate by it.
 
 | `error_kind` | Meaning |
@@ -297,5 +297,5 @@ works. `log.tun.capacity: 0` is taken as `max(1)`, because
 - `crates/admin/src/routes/logs.rs` — the `/logs/tun` page handler.
 - `crates/admin/templates/pages/logs_tun.html` — the browser-side
   `EventSource` consumer.
-- `crates/api/src/server/read.rs::tun_log` — the dashboard's snapshot.
+- `crates/api/src/server/read.rs::tun_log` — the KynoCDN Console's snapshot.
 - `tests/src/tun_log_e2e.rs` — the end-to-end coverage.

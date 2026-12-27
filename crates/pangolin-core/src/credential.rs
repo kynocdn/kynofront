@@ -1,4 +1,4 @@
-//! The rules the dashboard channel's credentials have to satisfy.
+//! The rules the KynoCDN Console channel's credentials have to satisfy.
 //!
 //! Two of them, and both are shared: the admin UI checks them when
 //! the operator saves the settings, and the outbound client checks
@@ -48,7 +48,7 @@ pub fn is_valid_token(token: &str) -> bool {
 /// A loopback address is not a risk: nothing else can be on the link.
 /// Every **other** plain-HTTP address is — the node key, the access
 /// token and the command stream all travel in clear text there, so a
-/// third party on the path can read them and act as the dashboard.
+/// third party on the path can read them and act as the KynoCDN Console.
 ///
 /// The address itself is the operator's to fill in (issue #366); this
 /// is what the settings page warns them about.

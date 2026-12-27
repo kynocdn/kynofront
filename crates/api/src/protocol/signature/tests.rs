@@ -11,7 +11,7 @@ fn the_embedded_key_parses() {
 
 /// The embedded key is the one the issue pins, byte for byte.
 ///
-/// The key is a published contract: the dashboard signs with the
+/// The key is a published contract: the KynoCDN Console signs with the
 /// matching private key, so a binary that trusts a different one
 /// cannot talk to it at all.
 #[test]

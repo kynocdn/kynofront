@@ -35,7 +35,7 @@ pub struct DomainForm {
 
 /// Parse and validate a domain form.
 ///
-/// The same parser serves the HTML form and the dashboard-facing JSON
+/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same message.
 ///

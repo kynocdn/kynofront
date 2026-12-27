@@ -2,9 +2,9 @@ use super::*;
 
 /// Both clients are built from the **system's** certificate store.
 ///
-/// The regression this pins: the dashboard channel and the
+/// The regression this pins: the KynoCDN Console channel and the
 /// provider range fetch must trust the same roots. A client built
-/// from a different set would accept a dashboard the rest of the
+/// from a different set would accept a KynoCDN Console the rest of the
 /// gateway does not.
 #[test]
 fn both_clients_are_built() {

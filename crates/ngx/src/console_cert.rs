@@ -1,8 +1,8 @@
 //! The node's four outbound certificate calls (issue #371).
 //!
 //! A cluster node does not hold the certificate material of the whole
-//! fleet: it asks the dashboard for a **permit** before it issues,
-//! publishes the result to the dashboard's central store, and pulls
+//! fleet: it asks the KynoCDN Console for a **permit** before it issues,
+//! publishes the result to the KynoCDN Console's central store, and pulls
 //! the challenges of its peers. Those four calls are here.
 //!
 //! They travel the **same outbound channel** as the rest of the
@@ -11,7 +11,7 @@
 //! authentication scheme and no new header — see `docs/apis/dash.md`.
 //!
 //! The node has **no inbound management port**: everything the
-//! dashboard wants of the node travels down the subscription as a
+//! KynoCDN Console wants of the node travels down the subscription as a
 //! command frame, and the node executes it with its own `/api/v1/`
 //! routes.
 
@@ -35,7 +35,7 @@ pub const CHALLENGES_PATH: &str = "certs/challenges";
 
 /// The answer to a permit request.
 ///
-/// The dashboard grants at most one permit per certificate identifier:
+/// The KynoCDN Console grants at most one permit per certificate identifier:
 /// `granted` is the whole answer, the rest tells the node what to do
 /// next.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +43,7 @@ pub struct PermitAnswer {
     /// Whether the node may issue the certificate.
     #[serde(default)]
     pub granted: bool,
-    /// The permit's id — the dashboard's handle for it.
+    /// The permit's id — the KynoCDN Console's handle for it.
     #[serde(default)]
     pub permit_id: Option<String>,
     /// When the permit expires, RFC-3339.
@@ -65,7 +65,7 @@ impl PermitAnswer {
     /// The reason a refused permit carries, in words.
     ///
     /// The node logs this and waits for its next renewal tick — the
-    /// permit is the dashboard's decision, not an error.
+    /// permit is the KynoCDN Console's decision, not an error.
     pub fn refusal(&self) -> String {
         match self.reason.as_deref() {
             Some("held_by_other") => match self.holder.as_deref() {
@@ -94,17 +94,17 @@ impl ConsoleCert {
     /// Build the client.
     ///
     /// The HTTP client is the gateway's own control-plane client: it
-    /// verifies the dashboard's certificate against the system's
+    /// verifies the KynoCDN Console's certificate against the system's
     /// certificate store, the same way the provider range fetch does.
     pub fn new(app: Arc<App>) -> anyhow::Result<Self> {
         let http = crate::http_client::build_stream_client()?;
         Ok(Self { app, http })
     }
 
-    /// Ask the dashboard for a permit to issue `domain`.
+    /// Ask the KynoCDN Console for a permit to issue `domain`.
     ///
     /// The identifier is the certificate's primary domain — the same
-    /// string every node of the fleet asks for, so the dashboard can
+    /// string every node of the fleet asks for, so the KynoCDN Console can
     /// hand out one permit and only one.
     pub async fn request_permit(&self, domain: &str) -> anyhow::Result<PermitAnswer> {
         let body = serde_json::json!({ "domain": domain });
@@ -114,7 +114,7 @@ impl ConsoleCert {
             .map_err(|e| anyhow::anyhow!("the permit answer is not understood: {e}"))
     }
 
-    /// Publish a signed certificate to the dashboard's central store.
+    /// Publish a signed certificate to the KynoCDN Console's central store.
     pub async fn publish_cert(&self, domain: &str, blob: &str) -> anyhow::Result<()> {
         let body = serde_json::json!({ "domain": domain, "blob": blob });
         let body = serde_json::to_vec(&body)?;
@@ -126,7 +126,7 @@ impl ConsoleCert {
     ///
     /// A peer node has no copy of the challenge file, so the issuer
     /// node publishes it: the validator may hit the peer, and the peer
-    /// pulls the answer from the dashboard.
+    /// pulls the answer from the KynoCDN Console.
     pub async fn publish_challenge(
         &self,
         domain: &str,
@@ -143,18 +143,18 @@ impl ConsoleCert {
         Ok(())
     }
 
-    /// Pull the key authorization of a challenge from the dashboard.
+    /// Pull the key authorization of a challenge from the KynoCDN Console.
     ///
-    /// `None` means "the dashboard does not know this token" — the
+    /// `None` means "the KynoCDN Console does not know this token" — the
     /// caller answers `404`.
     pub async fn pull_challenge(&self, token: &str) -> anyhow::Result<Option<String>> {
         // The token is opaque, but it goes into a path: a token with a
         // slash in it would change the path's shape.
         let path = format!("{CHALLENGES_PATH}/{}", urlencoding::encode(token));
         let answer = self.get(&path).await?;
-        // The answer is a JSON object; a dashboard that answers with the
+        // The answer is a JSON object; a KynoCDN Console that answers with the
         // bare key authorization is accepted too — the shape is the
-        // dashboard's, and the node must not fail on a cosmetic
+        // KynoCDN Console's, and the node must not fail on a cosmetic
         // difference.
         if let Some(text) = answer.get("key_authorization").and_then(|v| v.as_str()) {
             return Ok(Some(text.to_string()));
@@ -168,7 +168,7 @@ impl ConsoleCert {
     /// The credentials and the target of one request.
     ///
     /// `None` when the node has nothing to authenticate with — a node
-    /// without a node key cannot call the dashboard.
+    /// without a node key cannot call the KynoCDN Console.
     async fn request(
         &self,
         method: &str,
@@ -180,7 +180,7 @@ impl ConsoleCert {
             .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
             .await;
         let Some(row) = row else {
-            anyhow::bail!("the dashboard is not configured");
+            anyhow::bail!("the KynoCDN Console is not configured");
         };
         if row.node_key.trim().is_empty() {
             anyhow::bail!("there is no node key to authenticate with");
@@ -197,7 +197,7 @@ impl ConsoleCert {
         Ok((target.url, request.headers))
     }
 
-    /// A `POST` to the dashboard.
+    /// A `POST` to the KynoCDN Console.
     async fn post(&self, path: &str, body: &[u8]) -> anyhow::Result<serde_json::Value> {
         let (url, headers) = self.request("POST", path, body).await?;
         let mut builder = self
@@ -218,7 +218,7 @@ impl ConsoleCert {
             .await
             .map_err(|e| anyhow::anyhow!("the answer from {} could not be read: {e}", url))?;
         if !status.is_success() {
-            anyhow::bail!("the dashboard refused the request: {status}");
+            anyhow::bail!("the KynoCDN Console refused the request: {status}");
         }
         if bytes.is_empty() {
             return Ok(serde_json::Value::Null);
@@ -227,7 +227,7 @@ impl ConsoleCert {
             .map_err(|e| anyhow::anyhow!("the answer from {} is not JSON: {e}", url))
     }
 
-    /// A `GET` to the dashboard.
+    /// A `GET` to the KynoCDN Console.
     async fn get(&self, path: &str) -> anyhow::Result<serde_json::Value> {
         let (url, headers) = self.request("GET", path, b"").await?;
         let mut builder = self.http.get(url.clone());
@@ -247,7 +247,7 @@ impl ConsoleCert {
             return Ok(serde_json::Value::Null);
         }
         if !status.is_success() {
-            anyhow::bail!("the dashboard refused the request: {status}");
+            anyhow::bail!("the KynoCDN Console refused the request: {status}");
         }
         if bytes.is_empty() {
             return Ok(serde_json::Value::Null);

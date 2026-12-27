@@ -10,7 +10,7 @@
 //! losing what they typed).
 //!
 //! The page carries four panels — the gateway settings, the log
-//! settings, the IP reputation settings and the dashboard channel's —
+//! settings, the IP reputation settings and the KynoCDN Console channel's —
 //! and shows one of them at a time (issue #364, issue #424). The tab
 //! is a **link**: `/settings?tab=gateway`, `/settings?tab=logs`,
 //! `/settings?tab=reputation`, `/settings?tab=dashboard`. The four
@@ -48,7 +48,7 @@ pub const TAB_GATEWAY: &str = "gateway";
 pub const TAB_LOGS: &str = "logs";
 /// The tab of the IP reputation settings.
 pub const TAB_REPUTATION: &str = "reputation";
-/// The tab of the dashboard channel's settings.
+/// The tab of the KynoCDN Console channel's settings.
 pub const TAB_DASHBOARD: &str = "dashboard";
 
 /// The header a polled fragment marks its own answer with.
@@ -60,7 +60,7 @@ pub const TAB_DASHBOARD: &str = "dashboard";
 /// asked for.
 const FRAGMENT_MARKER_HEADER: &str = "X-Pangolin-Fragment";
 
-/// The value of [`FRAGMENT_MARKER_HEADER`] for the dashboard status
+/// The value of [`FRAGMENT_MARKER_HEADER`] for the KynoCDN Console status
 /// fragment.
 const DASHBOARD_STATUS_FRAGMENT_MARKER_VALUE: &str = "dashboard-status";
 
@@ -84,7 +84,7 @@ fn tab_url(tab: &str) -> String {
     format!("/settings?tab={tab}")
 }
 
-/// The dashboard tab, with the notice of the action that brought the
+/// The KynoCDN Console tab, with the notice of the action that brought the
 /// operator here.
 ///
 /// The notice travels in the query string: the admin UI has no flash
@@ -112,7 +112,7 @@ fn notice_of(raw: Option<&str>, lang: Lang) -> Option<String> {
 /// A page with four panels needs one slot per panel: a message
 /// about the bearer token belongs next to the token field, not in a
 /// panel the operator did not submit. The notice is the fifth slot —
-/// it belongs to the dashboard panel (issue #368, issue #424).
+/// it belongs to the KynoCDN Console panel (issue #368, issue #424).
 #[derive(Debug, Clone, Default)]
 struct PanelMessages<'a> {
     /// The gateway panel's error.
@@ -121,9 +121,9 @@ struct PanelMessages<'a> {
     logs: Option<&'a str>,
     /// The IP reputation panel's error.
     reputation: Option<&'a str>,
-    /// The dashboard panel's error.
+    /// The KynoCDN Console panel's error.
     dashboard: Option<&'a str>,
-    /// The notice of the last action, on the dashboard panel.
+    /// The notice of the last action, on the KynoCDN Console panel.
     notice: Option<String>,
 }
 
@@ -172,7 +172,7 @@ async fn render_page(
             }
         }
     };
-    // The dashboard row is read once for the whole page: the panel
+    // The KynoCDN Console row is read once for the whole page: the panel
     // shows the settings and the state of the channel, and both come
     // out of the same row.
     let console_row = read_console_row(app).await;
@@ -448,7 +448,7 @@ fn read_console_enabled(body: &[u8]) -> Option<bool> {
     }
 }
 
-/// `POST /settings/dashboard` — the dashboard channel's settings.
+/// `POST /settings/dashboard` — the KynoCDN Console channel's settings.
 ///
 /// The credentials are rendered **masked** (issue #371): the operator
 /// has to be able to read them, but a shoulder surfer must not read
@@ -606,7 +606,7 @@ pub async fn handle_update_dashboard(
 
     // The node key: the panel has to show one — an operator who
     // cannot read their node's identity cannot tell whether the
-    // dashboard knows it.
+    // KynoCDN Console knows it.
     //
     // The write is **conditional**: it only fills an empty column, so
     // a key that is already there is never overwritten (issue #368).
@@ -643,8 +643,8 @@ pub async fn handle_update_dashboard(
 async fn generate_node_key_if_absent(app: &Arc<App>) {
     let written = app.with_db_res(pangolin_core::db::ensure_node_key).await;
     match written {
-        Ok(Some(_)) => log::info!("settings: the dashboard channel has a node key"),
-        Ok(None) => log::warn!("settings: the dashboard channel has no row — no node key yet"),
+        Ok(Some(_)) => log::info!("settings: the KynoCDN Console channel has a node key"),
+        Ok(None) => log::warn!("settings: the KynoCDN Console channel has no row — no node key"),
         Err(e) => log::warn!("settings: the node key could not be stored: {e}"),
     }
 }
@@ -654,10 +654,10 @@ async fn generate_node_key_if_absent(app: &Arc<App>) {
 /// The node key is the node's identity on the channel. The operator
 /// cannot type one any more — the gateway generates it — but the
 /// operator may **rotate** it: the old key stops working and the
-/// dashboard enrols the new one with the access token.
+/// KynoCDN Console enrols the new one with the access token.
 ///
 /// A rotation **without a usable access token** is refused: the
-/// dashboard would not know the new key, so it would refuse it — and
+/// KynoCDN Console would not know the new key, so it would refuse it — and
 /// the node would be locked out of its own channel with no way back,
 /// because the old key is gone from the database and the panel cannot
 /// show it any more.
@@ -765,9 +765,9 @@ pub async fn handle_status_fragment(
             // take the status block — and the poll that re-arms it —
             // out of the page. htmx leaves the DOM alone on a 5xx, so
             // the last good markup survives until the next poll.
-            log::error!("dashboard status fragment error: {e}");
+            log::error!("console status fragment error: {e}");
             return super::helpers::internal_error_html(
-                "The dashboard connection status could not be rendered.",
+                "The KynoCDN Console connection status could not be rendered.",
             );
         }
     };
@@ -934,10 +934,10 @@ pub async fn render_with_badbots_error(
     .await
 }
 
-/// Render the settings page with an error message in the **dashboard**
+/// Render the settings page with an error message in the **KynoCDN Console**
 /// panel.
 ///
-/// The dashboard form has a slot of its own: a message about the
+/// The KynoCDN Console form has a slot of its own: a message about the
 /// bearer token belongs next to the token field, not in a panel the
 /// operator did not submit.
 pub async fn render_with_dashboard_error(

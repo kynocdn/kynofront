@@ -5,10 +5,10 @@
 //! certificate store. The client is built with
 //! `rustls-tls-manual-roots`, so the native roots are loaded and
 //! added explicitly — there is no bundled root set, and there is no
-//! "skip verification" path. A dashboard with an invalid certificate
+//! "skip verification" path. A KynoCDN Console with an invalid certificate
 //! is refused, exactly like a provider range list served by one.
 //!
-//! The two callers differ in one thing only: the dashboard's SSE
+//! The two callers differ in one thing only: the KynoCDN Console's SSE
 //! subscription must not be cut off by a total timeout, so it gets a
 //! client without one.
 
@@ -29,10 +29,10 @@ pub fn build_request_client(timeout: Duration) -> anyhow::Result<reqwest::Client
     Ok(builder.build()?)
 }
 
-/// The client for a long-lived stream — the dashboard's subscription.
+/// The client for a long-lived stream — the KynoCDN Console's subscription.
 ///
 /// There is **no** total timeout: the stream is supposed to stay
-/// open for hours. The connect is still bounded, so a dashboard that
+/// open for hours. The connect is still bounded, so a KynoCDN Console that
 /// accepts the connection and then says nothing does not hold a
 /// socket forever.
 pub fn build_stream_client() -> anyhow::Result<reqwest::Client> {

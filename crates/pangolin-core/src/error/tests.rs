@@ -2,7 +2,7 @@ use super::*;
 
 /// The query's error keeps its text (issue #254).
 ///
-/// The message reaches the operator — and the dashboard, which
+/// The message reaches the operator — and the KynoCDN Console, which
 /// renders it in the error body — so the wrapper must not add a
 /// prefix to the database's own message.
 #[test]

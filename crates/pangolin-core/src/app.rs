@@ -331,7 +331,7 @@ fn default_system_config() -> SystemConfig {
         // stream.
         log_process_retention_days: DEFAULT_LOG_PROCESS_RETENTION_DAYS,
         log_cleanup_interval_secs: DEFAULT_LOG_CLEANUP_INTERVAL_SECS,
-        // The fallback is not a row the dashboard ever pushed, so it
+        // The fallback is not a row the KynoCDN Console ever pushed, so it
         // is never "synchronised" (issue #273).
         revision: 1,
         synced_revision: 0,
@@ -399,9 +399,9 @@ pub struct App {
     log_retention_task: parking_lot::Mutex<Option<JoinHandle<()>>>,
     /// Global configuration
     pub config: Config,
-    /// The state of the outbound dashboard channel (issue #262).
+    /// The state of the outbound KynoCDN Console channel (issue #262).
     ///
-    /// The node dials **out** to the dashboard, so the connection is
+    /// The node dials **out** to the KynoCDN Console, so the connection is
     /// not visible from the socket table — the node publishes it here
     /// and the settings page reads it.
     ///
@@ -409,7 +409,7 @@ pub struct App {
     /// the node's configuration. A restart empties it and the channel
     /// re-establishes itself.
     pub console_status: Arc<parking_lot::RwLock<ConsoleStatus>>,
-    /// Wakes the outbound dashboard channel when its settings change
+    /// Wakes the outbound KynoCDN Console channel when its settings change
     /// (issue #368).
     ///
     /// The channel polls the settings, but a poll is a wait: the
@@ -470,7 +470,7 @@ pub struct App {
     /// The certificate provider of this node (issue #371).
     ///
     /// One implementation per runtime mode: the standalone node issues
-    /// its certificates itself, the cluster node asks the dashboard
+    /// its certificates itself, the cluster node asks the KynoCDN Console
     /// for a permit first. The renewal loop, the proxy's challenge
     /// answering and the API's certificate endpoints all go through
     /// this slot, so they do not have to know which mode the node runs
@@ -704,7 +704,7 @@ pub struct App {
     ///
     ///   - [`Self::tun_log_recent`] — in-memory ring buffer for the
     ///     admin UI's `/logs/tun` late-join replay and for the
-    ///     dashboard's `GET /api/v1/logs/tun` snapshot.
+    ///     KynoCDN Console's `GET /api/v1/logs/tun` snapshot.
     ///   - [`Self::tun_log_tx`] — the dedicated SSE channel
     ///     (`/api/logs/tun/stream`).
     ///
@@ -1056,7 +1056,7 @@ impl App {
         })
     }
 
-    /// The state of the outbound dashboard channel (issue #262).
+    /// The state of the outbound KynoCDN Console channel (issue #262).
     ///
     /// A snapshot: the caller gets a copy and releases the lock
     /// immediately, so a request future never holds a lock guard
@@ -1065,7 +1065,7 @@ impl App {
         self.console_status.read().clone()
     }
 
-    /// Publish the state of the outbound dashboard channel.
+    /// Publish the state of the outbound KynoCDN Console channel.
     ///
     /// The lock is **sync** (`parking_lot`): the outbound client
     /// writes the state from an async task, but the write is a single
@@ -1074,7 +1074,7 @@ impl App {
         *self.console_status.write() = status;
     }
 
-    /// Tell the outbound dashboard channel that its settings changed
+    /// Tell the outbound KynoCDN Console channel that its settings changed
     /// (issue #368).
     ///
     /// The channel re-reads the settings and compares them with the
@@ -1088,7 +1088,7 @@ impl App {
         self.console_signal.notify_one();
     }
 
-    /// Ask the outbound dashboard channel to reconnect at once
+    /// Ask the outbound KynoCDN Console channel to reconnect at once
     /// (issue #368).
     ///
     /// The operator's "reconnect now" button: the channel may be
@@ -1296,7 +1296,7 @@ impl App {
     /// Rebuild the IP reputation library from the operator's settings
     /// (issue #141).
     ///
-    /// Called after the dashboard wrote new settings. A provider key is
+    /// Called after the KynoCDN Console wrote new settings. A provider key is
     /// baked into the library instance when it is built, so a new key
     /// needs a new instance — there is no way to change one in place.
     ///
@@ -1812,7 +1812,7 @@ impl App {
     /// Fan one row out to the tun log (issue #293).
     ///
     /// The row goes into the ring buffer (the replay source and the
-    /// dashboard's snapshot) and onto the live channel (the admin
+    /// KynoCDN Console's snapshot) and onto the live channel (the admin
     /// page's SSE tail).
     ///
     /// The whole fan-out is synchronous — no `await` on the request
@@ -1828,7 +1828,7 @@ impl App {
 
     /// Snapshot the tun log ring buffer in chronological order (oldest
     /// first). Used by `/api/logs/tun/stream` to replay rows on
-    /// connect, and by `GET /api/v1/logs/tun` for the dashboard.
+    /// connect, and by `GET /api/v1/logs/tun` for the KynoCDN Console.
     /// Empty Vec when `tun.recent: 0`.
     ///
     /// The rows are `Arc`s: the caller shares the very same

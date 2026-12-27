@@ -7,7 +7,7 @@
 //! for it.
 //!
 //! This module is the gateway's own answer. The retention lives on
-//! the `system_config` singleton row — the row the dashboard already
+//! the `system_config` singleton row — the row the KynoCDN Console already
 //! pushes, so one push carries it fleet-wide — and a background task
 //! sweeps the three directories and deletes the files that fell out of
 //! the window.
@@ -356,7 +356,7 @@ async fn delete_one(path: &Path) -> std::io::Result<()> {
 ///
 /// The retention is read from the in-memory configuration — the
 /// `ArcSwap<SystemConfig>` the app republishes — so the worker
-/// never reads the row from SQLite and a dashboard push reaches it
+/// never reads the row from SQLite and a KynoCDN Console push reaches it
 /// like an admin save.
 ///
 /// A cleanup interval of `0` turns the periodic sweep off: the files

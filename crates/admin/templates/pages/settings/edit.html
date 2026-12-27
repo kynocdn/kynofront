@@ -58,7 +58,7 @@
               {{ lang.t("settings.last_updated") }} <span class="font-mono">{{ updated_at }}</span>
             </div>
             {# The two version counters (issue #273). They differ once the
-               configuration was changed locally: the dashboard's next
+               configuration was changed locally: the console's next
                sync overwrites the local change. #}
             <div class="text-xs text-slate-500 dark:text-slate-400" data-testid="system-config-revision">
               {{ lang.t("settings.revision") }} <span class="font-mono">{{ revision }}</span>
@@ -610,7 +610,7 @@
                not have to reload the page to see the channel come up
                (issue #368).
 
-               The block is only rendered on the dashboard tab: the
+               The block is only rendered on the console tab: the
                panels share one page, and a live element on a hidden
                panel would poll for nothing. #}
             {% if active_tab == "dashboard" %}

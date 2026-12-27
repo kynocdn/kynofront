@@ -1,6 +1,6 @@
-//! The state of the outbound dashboard channel (issue #262).
+//! The state of the outbound KynoCDN Console channel (issue #262).
 //!
-//! The node dials **out** to the dashboard, so its connection is
+//! The node dials **out** to the KynoCDN Console, so its connection is
 //! something the operator can no longer read off the socket table —
 //! the node has to publish it. This is the small, in-memory record the
 //! outbound client writes and the settings page reads.
@@ -10,7 +10,7 @@
 //! node's configuration. A restart empties it, and the channel
 //! re-establishes itself within a second.
 
-/// What the node's connection to the dashboard looks like.
+/// What the node's connection to the KynoCDN Console looks like.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConsoleStatus {
     /// Where the channel is in its lifecycle.
@@ -27,7 +27,7 @@ pub struct ConsoleStatus {
     /// The message never carries the token: a credential must not
     /// reach the log.
     pub last_error: Option<String>,
-    /// The fingerprint of the dashboard key this build trusts — the
+    /// The fingerprint of the KynoCDN Console key this build trusts — the
     /// SHA-256 hex digest of the raw public key.
     ///
     /// The key itself lives in the API crate (the admin crate cannot

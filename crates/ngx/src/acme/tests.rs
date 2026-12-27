@@ -860,7 +860,7 @@ fn parse_blob_metadata_falls_back_to_cn_when_no_san() {
 /// parse_blob_metadata and parse_blob_expiry must agree on which
 /// block is the leaf. If they ever diverge the renewal loop would
 /// make decisions based on a different cert than the one shown
-/// on the dashboard.
+/// on the KynoCDN Console.
 #[test]
 fn parse_blob_metadata_and_expiry_agree_on_leaf() {
     let (leaf_pem, leaf_key) = build_test_cert(&["example.com"], 90, true);

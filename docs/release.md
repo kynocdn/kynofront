@@ -13,13 +13,13 @@ version. No manual version bump is needed. Local builds report `v0.0.0`;
 release builds report the tagged version in `--version`, `/healthz`, and
 the User-Agent header. All three use `CARGO_PKG_VERSION`.
 
-0. **Check the dashboard key** (issue #185, reworked by issue #262).
-   The node verifies the dashboard's Ed25519 signature against the
+0. **Check the KynoCDN Console key** (issue #185, reworked by issue #262).
+   The node verifies the KynoCDN Console's Ed25519 signature against the
    public key compiled into the binary (`crates/api/src/console.pub`).
    The repository carries the **published** key, and the release
    workflow **refuses to build** while the retired development key is
    still in place. Rotating the key is a **breaking change**: the
-   dashboard has to sign with the new private key, and the change
+   KynoCDN Console has to sign with the new private key, and the change
    needs a version and a migration note.
 
 1. **Merge to `main`.** Tag a commit that passed CI. The release workflow
@@ -506,7 +506,7 @@ not have to change.
 
 The base image is `debian:bookworm-slim` with `ca-certificates`
 installed: the gateway talks HTTPS to the ACME directory and to the
-dashboard, and both need a CA bundle, which the slim image does not
+KynoCDN Console, and both need a CA bundle, which the slim image does not
 ship. Before anything is pushed, the workflow measures the glibc
 floor of the binaries with `objdump -T` and compares it with the
 base image's own glibc — the same measurement the packages declare,

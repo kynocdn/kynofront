@@ -201,7 +201,7 @@ impl AuthFailure {
 /// tun receives is unchanged (401 / 403 / 500).
 ///
 /// No message here may carry the presented token or its sha256: the
-/// text lands on the row and in the dashboard's view.
+/// text lands on the row and in the KynoCDN Console's view.
 pub(crate) async fn validate_token(
     app: &App,
     token: &str,

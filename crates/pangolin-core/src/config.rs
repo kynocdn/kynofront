@@ -691,7 +691,7 @@ pub struct LogConfig {
     /// Tun log side-channel (issue #293). **Memory only** — no file is
     /// ever written. An in-memory ring buffer + a dedicated SSE stream
     /// for the admin UI's `/logs/tun` page, plus the snapshot the
-    /// dashboard reads through `GET /api/v1/logs/tun`.
+    /// KynoCDN Console reads through `GET /api/v1/logs/tun`.
     #[serde(default)]
     pub tun: TunLogConfig,
     /// In-memory traffic stats (no persistence). When `false` the
@@ -746,7 +746,7 @@ fn default_referer_dir() -> PathBuf {
 ///
 /// The tun log is **memory only**: it has no `dir` key and writes no
 /// file — the operator's question ("what did the tunnel do?") is
-/// answered by the live stream and by the dashboard's snapshot, both
+/// answered by the live stream and by the KynoCDN Console's snapshot, both
 /// of which are gone on restart.
 ///
 /// There is no `enabled` key either: the tun log is always on. It
