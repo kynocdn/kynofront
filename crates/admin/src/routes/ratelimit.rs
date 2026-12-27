@@ -133,7 +133,7 @@ pub async fn api_rules(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<R
 }
 
 /// `GET /api/ratelimit/blocked` — the live "blocked clients" list of
-/// the KynoCDN Console.
+/// the Overview page.
 ///
 /// The fragment carries no buttons, so it needs no CSRF token.
 pub async fn api_blocked(app: &Arc<App>, lang: Lang) -> http::Result<Resp> {

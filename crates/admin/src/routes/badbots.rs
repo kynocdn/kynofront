@@ -3,9 +3,9 @@
 //! The reputation check is configured in the **database**, not in
 //! `ngx.yml`: the only credential it needs is a provider API key, and
 //! a key in the configuration file ends up in backups, in a config
-//! management system and in a shell history. The KynoCDN Console edits the
-//! `badbots_config` singleton row and the gateway rebuilds the
-//! library from it.
+//! management system and in a shell history. The settings page and the
+//! KynoCDN Console edit the `badbots_config` singleton row, and the
+//! gateway rebuilds the library from it.
 //!
 //! The key fields are write-only. The form shows whether a key is
 //! configured and takes a new one to replace it; the stored key is

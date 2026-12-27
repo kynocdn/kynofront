@@ -242,7 +242,7 @@ pub fn dashboard_key() -> Arc<dyn DashboardKey> {
     #[cfg(feature = "test-dashboard-key")]
     {
         log::warn!(
-            "api: the MOCK dashboard key is compiled in — the dashboard's Ed25519 \
+            "api: the MOCK KynoCDN Console key is compiled in — the KynoCDN Console's Ed25519 \
              signatures are not verified. This build is for tests only."
         );
         Arc::new(MockDashboardKey)

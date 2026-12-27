@@ -21,6 +21,9 @@
 //! - the `quality` module — the gates that keep the Chinese catalog
 //!   from rotting into a machine translation. They are a test-only
 //!   module: nothing in the running process needs them.
+//! - the `naming` module — the gate that keeps the old product name
+//!   out of the catalogs and the templates. It is a test-only module
+//!   as well.
 //!
 //! ## The fallback chain
 //!
@@ -35,13 +38,19 @@ pub mod catalog;
 #[path = "tests/quality.rs"]
 mod quality;
 
-/// The product-name gates.
+/// The product-name gate.
 ///
-/// They read the catalogs and the templates and reject the old
+/// It reads the catalogs and the templates and rejects the old
 /// product name in either of them: the central fleet manager is
 /// called the KynoCDN Console, and a string that still carries the
 /// old name would tell the operator that two products manage the
 /// node.
+///
+/// The templates are scanned for **prose**, not for the substring:
+/// the identifiers that keep the old name — the `?tab=dashboard`
+/// query parameter, the `nav.dashboard` catalog key, the element
+/// ids and the route paths — are internal, and the operator never
+/// reads them.
 #[cfg(test)]
 #[path = "tests/naming.rs"]
 mod naming;

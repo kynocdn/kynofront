@@ -33,11 +33,12 @@ pub struct ProviderOption {
 /// `/settings` page — operator-facing editor for the system_config
 /// singleton (fix-client-ip).
 ///
-/// The page carries three panels — the gateway settings, the IP
-/// reputation settings and the KynoCDN Console channel's — and shows one of
-/// them at a time. The tab is a **link** (`/settings?tab=…`), not a
-/// client-side switch, so a deep link, a refresh and the back button
-/// all work without any JavaScript.
+/// The page carries four panels — the gateway settings, the log
+/// settings, the IP reputation settings and the KynoCDN Console
+/// channel's — and shows one of them at a time (issue #364, issue
+/// #424). The tab is a **link** (`/settings?tab=…`), not a client-side
+/// switch, so a deep link, a refresh and the back button all work
+/// without any JavaScript.
 #[derive(Template)]
 #[template(path = "pages/settings/edit.html")]
 pub struct SettingsTemplate<'a> {

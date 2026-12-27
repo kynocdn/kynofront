@@ -122,7 +122,7 @@ its own to submit, so it carries no `data-form-toolbar`.
 
 ### The shell
 
-Every full page is a dashboard shell: a **sidebar** of destinations
+Every full page is an admin shell: a **sidebar** of destinations
 and the `<main>` of §2. Below 1024 pixels a 60-pixel top bar opens
 the overlay drawer. The sidebar is the only navigation between the
 pages, so its shape is a contract.

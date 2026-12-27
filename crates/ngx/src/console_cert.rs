@@ -180,7 +180,7 @@ impl ConsoleCert {
             .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
             .await;
         let Some(row) = row else {
-            anyhow::bail!("the dashboard is not configured");
+            anyhow::bail!("the KynoCDN Console is not configured");
         };
         if row.node_key.trim().is_empty() {
             anyhow::bail!("there is no node key to authenticate with");
@@ -218,7 +218,7 @@ impl ConsoleCert {
             .await
             .map_err(|e| anyhow::anyhow!("the answer from {} could not be read: {e}", url))?;
         if !status.is_success() {
-            anyhow::bail!("the dashboard refused the request: {status}");
+            anyhow::bail!("the KynoCDN Console refused the request: {status}");
         }
         if bytes.is_empty() {
             return Ok(serde_json::Value::Null);
@@ -247,7 +247,7 @@ impl ConsoleCert {
             return Ok(serde_json::Value::Null);
         }
         if !status.is_success() {
-            anyhow::bail!("the dashboard refused the request: {status}");
+            anyhow::bail!("the KynoCDN Console refused the request: {status}");
         }
         if bytes.is_empty() {
             return Ok(serde_json::Value::Null);

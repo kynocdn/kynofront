@@ -643,8 +643,8 @@ pub async fn handle_update_dashboard(
 async fn generate_node_key_if_absent(app: &Arc<App>) {
     let written = app.with_db_res(pangolin_core::db::ensure_node_key).await;
     match written {
-        Ok(Some(_)) => log::info!("settings: the dashboard channel has a node key"),
-        Ok(None) => log::warn!("settings: the dashboard channel has no row — no node key yet"),
+        Ok(Some(_)) => log::info!("settings: the KynoCDN Console channel has a node key"),
+        Ok(None) => log::warn!("settings: the KynoCDN Console channel has no row — no node key"),
         Err(e) => log::warn!("settings: the node key could not be stored: {e}"),
     }
 }
@@ -765,9 +765,9 @@ pub async fn handle_status_fragment(
             // take the status block — and the poll that re-arms it —
             // out of the page. htmx leaves the DOM alone on a 5xx, so
             // the last good markup survives until the next poll.
-            log::error!("dashboard status fragment error: {e}");
+            log::error!("console status fragment error: {e}");
             return super::helpers::internal_error_html(
-                "The dashboard connection status could not be rendered.",
+                "The KynoCDN Console connection status could not be rendered.",
             );
         }
     };

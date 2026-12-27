@@ -297,7 +297,7 @@ async fn read_refusal(response: reqwest::Response, shutdown: &CancellationToken)
 /// rather than at the dial.
 fn check_console_api(console_api: &str) -> anyhow::Result<()> {
     if let Err(e) = pangolin_core::credential::validate_console_api(console_api) {
-        anyhow::bail!("the dashboard address {console_api:?} is not usable: {e:?}");
+        anyhow::bail!("the KynoCDN Console address {console_api:?} is not usable: {e:?}");
     }
     Ok(())
 }
@@ -315,21 +315,22 @@ fn check_console_api(console_api: &str) -> anyhow::Result<()> {
 fn refusal_message(code: Option<&str>, status: reqwest::StatusCode) -> String {
     match code {
         Some(codes::INVALID_ACCESS_TOKEN) => {
-            "the dashboard refused the access token — it was rotated, revoked or never valid; \
-             update it on the settings page"
+            "the KynoCDN Console refused the access token — it was rotated, revoked or \
+             never valid; update it on the settings page"
                 .to_string()
         }
         Some(codes::INVALID_TOKEN) => {
-            "the dashboard does not know this node key — the node was never enrolled, or its \
-             record was deleted; check the access token on the settings page"
+            "the KynoCDN Console does not know this node key — the node was never \
+             enrolled, or its record was deleted; check the access token on the settings page"
                 .to_string()
         }
         Some(codes::TIMESTAMP_OUT_OF_WINDOW) => {
-            "the dashboard refused the request: this machine's clock is more than five minutes off"
+            "the KynoCDN Console refused the request: this machine's clock is more than \
+             five minutes off"
                 .to_string()
         }
         other => format!(
-            "the dashboard refused the connect request: {status} ({})",
+            "the KynoCDN Console refused the connect request: {status} ({})",
             other.unwrap_or("no code")
         ),
     }
@@ -432,7 +433,7 @@ impl ConsoleClient {
                 // The database is unhappy: that is a failure of the
                 // channel, and it is reported like one.
                 Err(e) => {
-                    log::warn!("dashboard: the channel failed: {e}");
+                    log::warn!("console: the channel failed: {e}");
                     self.publish_offline(Some(e.to_string()));
                     if !self.sleep_until_signal(IDLE_POLL_INTERVAL, &shutdown).await {
                         break;
@@ -476,7 +477,7 @@ impl ConsoleClient {
             if let Some(previous) = active.as_ref()
                 && previous != &config
             {
-                log::info!("dashboard: the settings changed — reconnecting at once");
+                log::info!("console: the settings changed — reconnecting at once");
                 backoff.reset();
             }
             active = Some(config.clone());
@@ -491,11 +492,11 @@ impl ConsoleClient {
                 Ok(Disconnect::Ended) => {
                     // The subscription is gone: the node is not
                     // connected any more.
-                    log::info!("dashboard: the subscription ended");
+                    log::info!("console: the subscription ended");
                     self.publish_offline(None);
                 }
                 Err(e) => {
-                    log::warn!("dashboard: the channel failed: {e}");
+                    log::warn!("console: the channel failed: {e}");
                     self.publish_offline(Some(e.to_string()));
                 }
             }
@@ -504,7 +505,7 @@ impl ConsoleClient {
             // have changed the settings in the meantime, and the
             // backoff must not hold the new settings back.
             let delay = backoff.next();
-            log::info!("dashboard: reconnecting in {delay:?}");
+            log::info!("console: reconnecting in {delay:?}");
             match self.wait_for_a_change(&config, delay, &shutdown).await {
                 Wait::Changed => continue,
                 Wait::Stopped => break,
@@ -617,7 +618,7 @@ impl ConsoleClient {
             .app
             .with_db_res(pangolin_core::db::get_api_config)
             .await
-            .map_err(|e| anyhow::anyhow!("the dashboard settings could not be read: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("the KynoCDN Console settings could not be read: {e}"))?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -734,8 +735,8 @@ impl ConsoleClient {
                 }
                 Err(_) => {
                     anyhow::bail!(
-                        "the dashboard accepted the connection to {} but did not answer with headers \
-                         within {}s",
+                        "the KynoCDN Console accepted the connection to {} but did not answer \
+                         with headers within {}s",
                         connect.url,
                         CONNECT_HEADER_TIMEOUT.as_secs()
                     );
@@ -770,7 +771,7 @@ impl ConsoleClient {
             &request,
         )?;
 
-        log::info!("dashboard: subscribed to {}", connect.url);
+        log::info!("console: subscribed to {}", connect.url);
         self.publish_online();
 
         let mut stream = response.bytes_stream();
@@ -810,7 +811,7 @@ impl ConsoleClient {
                         anyhow::anyhow!("the event stream failed: {e}")
                     })?;
                     log::debug!(
-                        "dashboard: a chunk arrived: {:?}",
+                        "console: a chunk arrived: {:?}",
                         String::from_utf8_lossy(&chunk)
                     );
                     for frame in parser.push(&chunk) {
@@ -904,7 +905,7 @@ impl ConsoleClient {
             // The row is gone: the operator removed the configuration.
             Ok(None) => true,
             Err(e) => {
-                log::warn!("dashboard: the settings could not be read: {e}");
+                log::warn!("console: the settings could not be read: {e}");
                 false
             }
         }
@@ -918,23 +919,23 @@ impl ConsoleClient {
         match frame.event.as_deref() {
             None | Some("command") => {}
             Some(other) => {
-                log::debug!("dashboard: a {other} frame arrived — not a command, skipped");
+                log::debug!("console: a {other} frame arrived — not a command, skipped");
                 return;
             }
         }
         if frame.data.trim().is_empty() {
             return;
         }
-        log::debug!("dashboard: a command frame arrived: {}", frame.data);
+        log::debug!("console: a command frame arrived: {}", frame.data);
         let command: Command = match serde_json::from_str(&frame.data) {
             Ok(command) => command,
             Err(e) => {
-                log::warn!("dashboard: a command frame could not be parsed: {e}");
+                log::warn!("console: a command frame could not be parsed: {e}");
                 return;
             }
         };
         if command.id.trim().is_empty() {
-            log::warn!("dashboard: a command frame carries no id — skipped");
+            log::warn!("console: a command frame carries no id — skipped");
             return;
         }
         let result = self.execute(&command).await;
@@ -964,7 +965,7 @@ impl ConsoleClient {
             return result;
         }
         log::error!(
-            "dashboard: the answer to {} does not fit in a report — the command is answered with an error",
+            "console: the answer to {} does not fit in a report — the command is answered with an error",
             command.id
         );
         let error = api::protocol::error::error_body(&api::protocol::error::ApiError::new(
@@ -1000,7 +1001,7 @@ impl ConsoleClient {
             let dropped = pending.pop_front();
             if let Some(dropped) = dropped {
                 log::error!(
-                    "dashboard: the result of {} is dropped — {} results are already waiting",
+                    "console: the result of {} is dropped — {} results are already waiting",
                     dropped.id,
                     MAX_PENDING_RESULTS
                 );
@@ -1091,11 +1092,11 @@ impl DashboardHandle {
                 Err(ReportFailure::Permanent(e)) => {
                     // The result will never fit — retrying it would
                     // hold the queue for ever.
-                    log::error!("dashboard: the result of {} is dropped: {e}", result.id);
+                    log::error!("console: the result of {} is dropped: {e}", result.id);
                 }
                 Err(ReportFailure::Transient(e)) => {
                     log::warn!(
-                        "dashboard: the result of {} could not be reported: {e}",
+                        "console: the result of {} could not be reported: {e}",
                         result.id
                     );
                     self.pending.lock().await.push_front(result);
@@ -1116,7 +1117,7 @@ impl DashboardHandle {
             .await;
         let Some(row) = row else {
             return Err(ReportFailure::Transient(anyhow::anyhow!(
-                "the dashboard is not configured"
+                "the KynoCDN Console is not configured"
             )));
         };
         if row.node_key.trim().is_empty() {
@@ -1136,7 +1137,8 @@ impl DashboardHandle {
         // this one will never fit: it is dropped, not retried.
         if body.len() > MAX_REPORT_BYTES {
             return Err(ReportFailure::Permanent(anyhow::anyhow!(
-                "the result is {} bytes — the dashboard refuses a report bigger than {MAX_REPORT_BYTES} bytes",
+                "the result is {} bytes — the KynoCDN Console refuses a report bigger than \
+                 {MAX_REPORT_BYTES} bytes",
                 body.len()
             )));
         }
@@ -1162,14 +1164,14 @@ impl DashboardHandle {
                 target.url
             ))
         })?;
-        log::debug!("dashboard: the result was answered: {}", response.status());
+        log::debug!("console: the result was answered: {}", response.status());
         let status = response.status();
         if !status.is_success() {
             // A 4xx other than "try again later" is definitive: the
             // KynoCDN Console will not take this result, and retrying it
             // would hold the queue for ever.
             let definitive = status.is_client_error() && status != 408 && status != 429;
-            let message = anyhow::anyhow!("the dashboard refused the result: {status}");
+            let message = anyhow::anyhow!("the KynoCDN Console refused the result: {status}");
             return Err(if definitive {
                 ReportFailure::Permanent(message)
             } else {
@@ -1229,7 +1231,7 @@ async fn seed_api_config(app: &Arc<App>) {
     // (issue #254).
     app.with_db_or(|db| {
         if let Err(e) = pangolin_core::db::ensure_api_config(db) {
-            log::warn!("dashboard: seeding the dashboard configuration failed: {e}");
+            log::warn!("console: seeding the KynoCDN Console configuration failed: {e}");
         }
     })
     .await;
