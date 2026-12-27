@@ -135,7 +135,7 @@ PUT /api/v1/certs/{domain}
 
 The node validates the material, writes it, and answers with the
 certificate's view. The installation is **idempotent**, so the
-the KynoCDN Console's "poll → compare the digest → reinstall" loop fills in
+KynoCDN Console's "poll → compare the digest → reinstall" loop fills in
 what a node missed while it was offline.
 
 ### ③ The challenges
@@ -168,13 +168,29 @@ them with its own copy to tell a renewal from a first issuance — a node
 whose copy is not older than the central one may re-issue. A node that
 holds nothing for the identifier sends neither field.
 
+The console does not take the node's word for it: the digest is checked
+against the blob the console stores for the identifier, and the expiry
+is only **advisory** — the console reads the expiry from its own copy
+of the blob, not from the node's claim. A node that claims a
+far-future expiry with a digest that does not match the central blob
+does not get to decide the renewal.
+
 **The refusal.** A refused permit is a decision, not an error, and it
 is visible: the node logs it, shows it in the activity feed and writes
-a retryable state to the identifier's certificate row.
+a retryable state to the **name's** certificate row — the row of the
+name the node was asked about, which is the row the renewal loop reads
+before it tries the name again.
+
+The refusal does not touch the **status** of a certificate the node
+holds: the status belongs to the ACME engine, and a refusal says that
+no permit was granted, not that the certificate is broken. The covering
+certificate therefore keeps resolving the identifier, the node asks for
+its next permit under the same identifier, and the fleet keeps one
+certificate per name.
 
 | column | value |
 | --- | --- |
-| `status` | `failed` |
+| `status` | `failed` — unless the row holds a certificate, and then it keeps its `issued` status |
 | `error_class` | `transient` |
 | `last_error` | the reason, and the moment the node comes back |
 | `next_retry_at` | now + the delay |
@@ -183,19 +199,22 @@ a retryable state to the identifier's certificate row.
 The delay is the console's own `retry_after_secs` when the answer
 carries one, and the node's own fallback otherwise: 60 s for
 `held_by_other`, 300 s for `covered`, 900 s for `not_issuer` and
-`not_eligible`. The delay is clamped into the node's renewal tick, so
+`not_eligible`, and 300 s for a reason the node does not know. A
+`retry_after_secs` of zero is "no hint" — the fallback of the reason
+applies. The delay is clamped into the node's renewal tick, so
 a console can neither make the node hammer it nor park it for longer
 than the tick.
 
-`failed` is already part of the renewal loop's due set, so
 `next_retry_at` is honoured: the loop wakes at the moment the console
-asked for, not at the next tick.
+asked for, not at the next tick. The schedule speaks whatever the
+row's status is — a row that keeps its `issued` status waits for the
+console just the same.
 
 **A valid certificate is left alone.** The state is written only when
 the node holds no valid certificate for the identifier. A node that
 holds one and is refused is normal operation — a peer holds the permit
-— and the certificate keeps serving either way: the handshake reads
-the blob from disk and never looks at the row's status.
+— and the certificate keeps serving either way: the row keeps its
+`issued` status, and the serving link is built from the issued rows.
 
 ## The node's side
 
