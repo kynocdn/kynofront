@@ -989,19 +989,36 @@ POST {console_api}certs/permits
 → 200 {"granted": false, "reason": "held_by_other", "holder": "gw-02", "retry_after_secs": 60}
 ```
 
+| field | required | what it is |
+| --- | --- | --- |
+| `domain` | yes | the identifier the permit is asked for |
+| `sha256` | no | the SHA-256 hex digest of the blob the node holds for the identifier |
+| `expires_at` | no | when the leaf certificate the node holds expires, RFC-3339 |
+
+The two optional fields describe the material the node **already holds**
+for the identifier. The KynoCDN Console compares them with its own copy
+to tell a renewal from a first issuance: a node whose copy is not older
+than the central one may re-issue. A node that holds nothing for the
+identifier — a first issuance — sends neither field, and no digest is
+ever invented.
+
+Both fields are **additive**: a console that ignores them behaves
+exactly as before, and their absence means "the node holds nothing".
+
 | reason | what it means |
 | --- | --- |
 | `held_by_other` | another node holds the permit for this identifier |
 | `covered` | the central store already has a certificate that covers the name |
 | `not_issuer` | the node has no `domains` row for the name — it cannot sign it |
+| `not_eligible` | the console does not coordinate this node — it is not in cluster mode, or it does not offer the `certs` capability |
 
 The identifier is the certificate's **primary domain** — the
 certificate that covers the name, not the name itself. Two nodes that
 serve the same name therefore ask for the same identifier, and the
 KynoCDN Console hands out one permit. A node that does not hold the
-certificate's own `domains` row cannot sign it: its request is
-refused with `not_issuer`, and the node that does hold the row renews
-the certificate.
+certificate's own `domains` row cannot sign it: it does not ask for a
+permit at all, and the node that does hold the row renews the
+certificate.
 
 The permit's TTL is the KynoCDN Console's decision (an hour is a sensible
 default). It exists so that an issuer that dies mid-flight does not
@@ -1009,7 +1026,10 @@ lock the identifier for ever — when it expires, the next applicant
 takes over.
 
 A refused permit is **not** an error: the node records it, shows it in
-its activity feed and waits for its next renewal tick.
+its activity feed and comes back on the console's own schedule — after
+`retry_after_secs` when the answer carries one, and after the node's
+own fallback otherwise. A node that holds a valid certificate for the
+identifier is left alone: the refusal is normal operation there.
 
 #### The published certificate
 
@@ -1504,7 +1524,7 @@ the database from a backup.
 
 The certificate extension (issue #371) is additive: five endpoints
 (`/api/v1/certs…`), one capability (`"certs"`) and one field
-(`InstanceView.is_cluster`) on the node's side; four endpoints on the
+(`InstanceView.console_enabled`) on the node's side; four endpoints on the
 the KynoCDN Console's side. The canonical string, the signature and the
 handshake did not move — the new endpoints are ordinary requests on
 the ordinary channel.

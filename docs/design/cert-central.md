@@ -55,7 +55,8 @@ already true. V24 renames the column the flag lives in.
 3. **A permit that is refused is not an error.** It is a decision:
    another node holds the identifier, the central store already
    covers the name, or this node may not sign it. The node logs it,
-   shows it in the activity feed and waits for its next tick.
+   shows it in the activity feed and comes back on the console's own
+   schedule.
 4. **A KynoCDN Console that is unreachable costs a round, not a
    certificate.** The node reports the failure, skips the round and
    tries again at the next tick. The certificate it already holds
@@ -69,6 +70,10 @@ already true. V24 renames the column the flag lives in.
    certificate follows.
 7. **The new certificate replaces the old one.** One fleet, one
    certificate: the installation overwrites what the node holds.
+8. **A node asks for a permit only for an identifier it can sign.**
+   The identifier needs a `domains` row of its own — a permit the
+   node would never use blocks the identifier for the console's
+   permit lifetime, and the node takes a new one on every tick.
 
 ## The flows
 
@@ -83,7 +88,9 @@ the node's renewal loop        the console
         │  certificate                │
         │                             │
         │  POST {console_api}certs/permits
-        │  {"domain": "*.example.com"}│
+        │  {"domain": "*.example.com",
+        │   "sha256": "e3b0…",
+        │   "expires_at": "2026-12-20T12:00:00Z"}
         │ ───────────────────────────>│
         │                             │  one permit per identifier
         │  {"granted": true, ...}     │
@@ -105,10 +112,16 @@ the node's renewal loop        the console
 The **identifier** of the permit is the certificate's primary domain —
 the certificate that *covers* the name, not the name itself. Two nodes
 that serve the same name therefore ask for the same identifier, and the
-KynoCDN Console hands out one permit. A node that does not hold the
-certificate's own `domains` row cannot sign it: the KynoCDN Console refuses
-its request with `not_issuer`, and the node that does hold the row
-renews the certificate.
+KynoCDN Console hands out one permit.
+
+The node checks the identifier **before** it asks for a permit: the
+identifier needs a `domains` row of its own with `auto_issue` enabled —
+the same condition the issuance itself imposes. A node that cannot sign
+the identifier does not ask for a permit at all: a permit it would never
+use blocks the identifier for the console's permit lifetime, and the
+node takes a new one on every tick. The reason goes to the log and to
+the activity feed, and the node that does hold the row renews the
+certificate.
 
 ### ② The distribution
 
@@ -135,12 +148,54 @@ the file pulls the answer from there.
 The answer is looked up **locally first**: a node that has the file
 answers without a round trip, and there is no race.
 
-### ④ The renewal and the failover
+The publisher reaches the ACME client that writes the challenge. The
+client is built **lazily**, long after the publisher was installed, so
+the state hands the publisher to the client it builds. A client that
+does not know the publisher keeps the challenge on its own disk, and
+the peer the validator reaches cannot answer it.
+
+### ④ The renewal, the refusal and the failover
 
 The permit's TTL releases the identifier when it expires — and the
 issuance's result releases it too. An issuer that dies mid-flight
 therefore does not lock the identifier: the next node that asks for a
 permit gets it, signs, publishes and the distribution follows.
+
+**The renewal handshake.** The permit request carries the material the
+node already holds for the identifier: the SHA-256 digest of the blob
+and the expiry of its leaf certificate. The KynoCDN Console compares
+them with its own copy to tell a renewal from a first issuance — a node
+whose copy is not older than the central one may re-issue. A node that
+holds nothing for the identifier sends neither field.
+
+**The refusal.** A refused permit is a decision, not an error, and it
+is visible: the node logs it, shows it in the activity feed and writes
+a retryable state to the identifier's certificate row.
+
+| column | value |
+| --- | --- |
+| `status` | `failed` |
+| `error_class` | `transient` |
+| `last_error` | the reason, and the moment the node comes back |
+| `next_retry_at` | now + the delay |
+| `attempt_count` | the previous value + 1 |
+
+The delay is the console's own `retry_after_secs` when the answer
+carries one, and the node's own fallback otherwise: 60 s for
+`held_by_other`, 300 s for `covered`, 900 s for `not_issuer` and
+`not_eligible`. The delay is clamped into the node's renewal tick, so
+a console can neither make the node hammer it nor park it for longer
+than the tick.
+
+`failed` is already part of the renewal loop's due set, so
+`next_retry_at` is honoured: the loop wakes at the moment the console
+asked for, not at the next tick.
+
+**A valid certificate is left alone.** The state is written only when
+the node holds no valid certificate for the identifier. A node that
+holds one and is refused is normal operation — a peer holds the permit
+— and the certificate keeps serving either way: the handshake reads
+the blob from disk and never looks at the row's status.
 
 ## The node's side
 

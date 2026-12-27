@@ -26,10 +26,10 @@ use std::sync::Arc;
 use openssl::pkey::{Id, PKey};
 use openssl::x509::X509;
 use pangolin_core::cert_provider::{CertError, CertInstall, CertProvider, CertView, EnsureOutcome};
-use pangolin_core::{App, CertStatus};
+use pangolin_core::{App, CertErrorClass, CertStatus};
 
 use crate::acme::AcmeState;
-use crate::console_cert::ConsoleCert;
+use crate::console_cert::{ConsoleCert, HeldMaterial};
 
 /// The blob file name of a certificate, by its key type.
 ///
@@ -348,6 +348,26 @@ impl CertProvider for LocalCertProvider {
     }
 }
 
+/// The delay the node waits before it asks again after it found out
+/// that it cannot sign the identifier at all.
+///
+/// It is the delay the console's own `not_issuer` refusal carries:
+/// the operator has to add the domain row, and a node that asked
+/// every minute would only fill the log.
+const NOT_ISSUER_DELAY_SECS: u64 = 900;
+
+/// Where a refusal came from.
+///
+/// The row says so: the KynoCDN Console's refusal comes back on the
+/// console's schedule, the node's own on the node's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefusalSource {
+    /// The KynoCDN Console refused the permit.
+    Console,
+    /// The node found out that it cannot sign the identifier.
+    Node,
+}
+
 /// The cluster node's certificate provider.
 pub struct ConsoleCertProvider {
     app: Arc<App>,
@@ -386,22 +406,189 @@ impl ConsoleCertProvider {
             .await;
         Ok(covering.unwrap_or_else(|| domain.to_string()))
     }
+
+    /// The material the node already holds for the identifier.
+    ///
+    /// `None` when the node holds nothing for it: no row, a blob that
+    /// cannot be read, or a row without an expiry. No digest is ever
+    /// invented.
+    async fn held_material(&self, identifier: &str) -> Option<HeldMaterial> {
+        let row = stored_cert(&self.app, identifier).await?;
+        let bytes = tokio::fs::read(&row.cert_file).await.ok()?;
+        // An empty blob is not material: its digest would be the
+        // digest of nothing.
+        if bytes.is_empty() {
+            return None;
+        }
+        let view = CertView::of(&row, Some(&bytes));
+        // No expiry, no material: the console cannot compare what it
+        // does not know.
+        let expires_at = view.expires_at?;
+        Some(HeldMaterial {
+            sha256: view.sha256,
+            expires_at,
+        })
+    }
+
+    /// Why the node cannot sign the identifier — `None` when it can.
+    ///
+    /// The identifier needs a `domains` row of its own with
+    /// `auto_issue` enabled: the same condition
+    /// `AcmeState::ensure_domain` imposes when the issuance runs.
+    async fn sign_blocker(&self, identifier: &str) -> anyhow::Result<Option<String>> {
+        let name = identifier.to_string();
+        let row = self
+            .app
+            .with_db_res(move |conn| pangolin_core::db::get_domain(conn, &name))
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!("the domain row of {identifier} could not be read: {e}")
+            })?;
+        Ok(match row {
+            None => Some(format!(
+                "the node has no domains row for {identifier} — it cannot sign it"
+            )),
+            Some(domain) if !domain.auto_issue => Some(format!(
+                "the domains row for {identifier} does not have auto_issue enabled — \
+                 the node cannot sign it"
+            )),
+            Some(_) => None,
+        })
+    }
+
+    /// Whether the node holds a valid certificate for the identifier.
+    ///
+    /// A row that is not `issued`, or whose expiry lies in the past,
+    /// does not count: the certificate the node serves has to be one
+    /// it can still use.
+    async fn holds_valid_certificate(&self, identifier: &str) -> bool {
+        let Some(row) = stored_cert(&self.app, identifier).await else {
+            return false;
+        };
+        if row.status != CertStatus::Issued {
+            return false;
+        }
+        match row.expires_at {
+            Some(expiry) => expiry > chrono::Utc::now(),
+            None => true,
+        }
+    }
+
+    /// The ceiling of a retry delay: the node's renewal tick.
+    fn retry_ceiling_secs(&self) -> u64 {
+        self.app.config.acme.renew_check_interval_hours.max(1) as u64 * 3600
+    }
+
+    /// Write the retryable state of a refused permit to the row of
+    /// the identifier.
+    ///
+    /// The state is written **only** when the node holds no valid
+    /// certificate for the identifier: a node that holds one and is
+    /// refused is normal operation — a peer holds the permit — and
+    /// marking its row as failed would make the dashboard's failure
+    /// counts meaningless. The certificate keeps serving either way:
+    /// the handshake reads the blob from disk.
+    async fn write_refusal(
+        &self,
+        identifier: &str,
+        reason: &str,
+        delay_secs: u64,
+        source: RefusalSource,
+    ) {
+        if self.holds_valid_certificate(identifier).await {
+            return;
+        }
+        // The row has to exist before it can carry the state.
+        let cert_dir = self.app.cert_manager.cert_dir.clone();
+        let name = identifier.to_string();
+        let _ = self
+            .app
+            .with_db_res(move |conn| {
+                pangolin_core::db::ensure_pending_cert_row(conn, &name, &cert_dir)
+            })
+            .await;
+
+        let attempts = stored_cert(&self.app, identifier)
+            .await
+            .map(|row| row.attempt_count)
+            .unwrap_or(0)
+            + 1;
+        let message = match source {
+            RefusalSource::Console => format!(
+                "cert: the permit for {identifier} was refused — {reason} \
+                 (the console asked to come back in {delay_secs}s)"
+            ),
+            RefusalSource::Node => format!(
+                "cert: the permit for {identifier} was refused — {reason} \
+                 (the node comes back in {delay_secs}s)"
+            ),
+        };
+        let next_retry_at = chrono::Utc::now() + chrono::Duration::seconds(delay_secs as i64);
+        let name = identifier.to_string();
+        let _ = self
+            .app
+            .with_db_res(move |conn| {
+                pangolin_core::db::set_cert_failure(
+                    conn,
+                    &name,
+                    CertStatus::Failed,
+                    &message,
+                    &CertErrorClass::Transient,
+                    next_retry_at,
+                    attempts,
+                )
+            })
+            .await;
+    }
 }
 
 #[async_trait::async_trait]
 impl CertProvider for ConsoleCertProvider {
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome> {
-        // 1 — the permit. The node does not decide whether it may
-        //     issue: the KynoCDN Console does (issue #371, R5).
+        // 0 — the identifier, and whether the node can sign it at all.
+        //     The check comes **before** the permit: a permit the node
+        //     will never use blocks the identifier for the console's
+        //     permit lifetime, and the node takes a new one on every
+        //     tick.
         let identifier = self.identifier_for(domain).await?;
-        let permit = self.dash.request_permit(&identifier).await?;
-        if !permit.granted {
-            let reason = permit.refusal();
+        if let Some(reason) = self.sign_blocker(&identifier).await? {
             log::info!("cert: no permit for {identifier} — {reason}");
             app_event(
                 &self.app,
                 &format!("cert: no permit for {identifier} — {reason}"),
             );
+            // The operator has to see why the identifier is not
+            // signed: the row carries the reason and the moment the
+            // node tries again.
+            self.write_refusal(
+                &identifier,
+                &reason,
+                NOT_ISSUER_DELAY_SECS,
+                RefusalSource::Node,
+            )
+            .await;
+            return Ok(EnsureOutcome::Skipped(reason));
+        }
+
+        // 1 — the permit. The node does not decide whether it may
+        //     issue: the KynoCDN Console does (issue #371, R5). The
+        //     request carries the material the node holds, so the
+        //     console can tell a renewal from a first issuance.
+        let held = self.held_material(&identifier).await;
+        let permit = self.dash.request_permit(&identifier, held.as_ref()).await?;
+        if !permit.granted {
+            let reason = permit.refusal();
+            let delay = permit.retry_after(self.retry_ceiling_secs());
+            log::info!("cert: no permit for {identifier} — {reason}");
+            app_event(
+                &self.app,
+                &format!("cert: no permit for {identifier} — {reason}"),
+            );
+            // A refusal is a decision, not an error — but it has to
+            // be visible, and it has to come back on the console's
+            // own schedule.
+            self.write_refusal(&identifier, &reason, delay, RefusalSource::Console)
+                .await;
             return Ok(EnsureOutcome::Skipped(reason));
         }
 
