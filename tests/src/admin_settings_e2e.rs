@@ -21,6 +21,39 @@ async fn start_ngx() -> NgxProcess {
     NgxProcess::start(init_pangolin_db).await
 }
 
+/// The value of one column of the `api_config` singleton, once the
+/// gateway has written the row.
+///
+/// The row is created by the gateway's console service on the first
+/// boot, in parallel with the admin listener: a test that reads it
+/// right after the start can lose that race and see no row at all.
+/// The helper waits for the row instead.
+///
+/// The column name comes from the test itself, never from a request.
+async fn api_config_column(ngx: &NgxProcess, column: &str) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let row = rusqlite::Connection::open(ngx.db_path())
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    &format!("SELECT {column} FROM api_config WHERE id = 1"),
+                    [],
+                    |r| r.get(0),
+                )
+                .ok()
+            });
+        if let Some(value) = row {
+            return value;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the gateway must seed the api_config row on its first boot"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// The value of the input named `name`.
 ///
 /// The input is written over two lines, so the tag is read as a
@@ -770,14 +803,7 @@ async fn settings_post_dashboard_refuses_a_credential_that_cannot_travel_in_a_he
     );
 
     // Nothing was written.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
-    let token: String = conn
-        .query_row(
-            "SELECT access_token FROM api_config WHERE id = 1",
-            [],
-            |r| r.get(0),
-        )
-        .expect("the row exists");
+    let token = api_config_column(&ngx, "access_token").await;
     assert_eq!(token, "", "a refused form must not write");
 }
 
@@ -831,14 +857,11 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
 
     // The address the row carries **before** the refused save. A
     // fresh node carries the built-in default: the column is never
-    // empty (issue #423, R6).
-    let before: String = {
-        let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
-        conn.query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
-            r.get(0)
-        })
-        .expect("the row exists")
-    };
+    // empty (issue #423, R6). The row itself is written by the
+    // gateway's console service on the first boot, in parallel with
+    // the admin listener — so the test waits for it instead of
+    // reading a row that may not be there yet.
+    let before = api_config_column(&ngx, "console_api").await;
     assert_eq!(
         before, "https://dash.kynocdn.com/api/v1/",
         "a fresh row carries the built-in console address"
