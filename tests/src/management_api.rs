@@ -285,6 +285,7 @@ async fn the_dashboard_push_stores_the_log_retention() {
     let body = serde_json::json!({
         "provider": "direct",
         "log_access_retention_days": 14,
+        "log_process_retention_days": 45,
     })
     .to_string();
 
@@ -293,11 +294,16 @@ async fn the_dashboard_push_stores_the_log_retention() {
         .await;
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["log_access_retention_days"], 14, "{json}");
+    assert_eq!(json["log_process_retention_days"], 45, "{json}");
 
     // The read answers with the stored value.
     let (status, json) = server.call("GET", "/api/v1/system_config", b"").await;
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["log_access_retention_days"], 14, "{json}");
+    assert_eq!(
+        json["log_process_retention_days"], 45,
+        "the read carries the process log's retention (issue #424): {json}"
+    );
 }
 
 /// The push is a **full replace**: a body that does not mention the
@@ -325,6 +331,7 @@ async fn a_dashboard_push_without_the_retention_resets_it() {
     assert_eq!(json["log_access_retention_days"], 7, "{json}");
     assert_eq!(json["log_bot_retention_days"], 30, "{json}");
     assert_eq!(json["log_referer_retention_days"], 30, "{json}");
+    assert_eq!(json["log_process_retention_days"], 30, "{json}");
     assert_eq!(json["log_cleanup_interval_secs"], 3600, "{json}");
 }
 

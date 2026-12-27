@@ -7864,6 +7864,7 @@ async fn the_settings_page_saves_from_the_title_row() {
 
     for (tab, form_id) in [
         ("gateway", "settings-gateway-form"),
+        ("logs", "settings-logs-form"),
         ("reputation", "settings-reputation-form"),
         ("dashboard", "settings-dashboard-form"),
     ] {
@@ -7876,7 +7877,7 @@ async fn the_settings_page_saves_from_the_title_row() {
             .unwrap();
         let doc = Html::parse_document(&body);
 
-        // The sticky bar carries the three panels' navigation.
+        // The sticky bar carries the four panels' navigation.
         let nav = doc
             .select(&Selector::parse("[data-form-header-nav]").unwrap())
             .next()
@@ -7884,11 +7885,12 @@ async fn the_settings_page_saves_from_the_title_row() {
         let links: Vec<_> = nav.select(&Selector::parse("a").unwrap()).collect();
         assert_eq!(
             links.len(),
-            3,
-            "the navigation slot must carry the three panels: {body}"
+            4,
+            "the navigation slot must carry the four panels: {body}"
         );
         for (link, href) in links.iter().zip([
             "/settings?tab=gateway",
+            "/settings?tab=logs",
             "/settings?tab=reputation",
             "/settings?tab=dashboard",
         ]) {

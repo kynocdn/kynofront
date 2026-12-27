@@ -71,12 +71,8 @@ async fn the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retentio
 
     let resp = client
         .post_form(
-            "/settings",
-            &[
-                ("provider", "direct"),
-                ("log_access_retention_days", "1"),
-                ("_csrf", &csrf),
-            ],
+            "/settings/logs",
+            &[("log_access_retention_days", "1"), ("_csrf", &csrf)],
         )
         .await
         .unwrap();
@@ -91,6 +87,55 @@ async fn the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retentio
         "the file that fell out of the retention window is gone"
     );
     assert!(current.exists(), "the file of today is still there");
+}
+
+/// The gateway's own log file is rolled daily and the rolled files
+/// are deleted by the same worker (issue #424, R7).
+///
+/// The gateway runs with `log.file` pointing at a file in its own
+/// working directory, so the rolled file the test plants sits beside
+/// the active one — exactly where the worker looks for it.
+#[tokio::test]
+async fn the_gateway_deletes_a_rolled_process_log_file_after_the_operator_saves_a_retention() {
+    let ngx = NgxProcess::start_with_log_config(init_pangolin_db, "file: \"pangolin.log\"").await;
+    let dir = ngx.work_dir();
+    let today = chrono::Utc::now().date_naive();
+    // A rolled file of two days ago: inside the default window of
+    // thirty days, and outside the window of one day the operator is
+    // about to save.
+    let rolled = dir.join(format!(
+        "pangolin.log.{}",
+        today - chrono::Duration::days(2)
+    ));
+    std::fs::write(&rolled, "{}\n").expect("plant the rolled file");
+
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+    let csrf = client
+        .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())
+        .expect("csrf on /settings");
+
+    let resp = client
+        .post_form(
+            "/settings/logs",
+            &[("log_process_retention_days", "1"), ("_csrf", &csrf)],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        302,
+        "the saved retention is accepted"
+    );
+
+    assert!(
+        wait_for_removal(&rolled).await,
+        "the rolled file that fell out of the retention window is gone"
+    );
+    assert!(
+        dir.join("pangolin.log").exists(),
+        "the active file is not a candidate — it carries no date"
+    );
 }
 
 /// A retention of zero keeps the files forever (issue #406, R2).
@@ -112,12 +157,8 @@ async fn a_retention_of_zero_keeps_the_old_files() {
 
     let resp = client
         .post_form(
-            "/settings",
-            &[
-                ("provider", "direct"),
-                ("log_access_retention_days", "0"),
-                ("_csrf", &csrf),
-            ],
+            "/settings/logs",
+            &[("log_access_retention_days", "0"), ("_csrf", &csrf)],
         )
         .await
         .unwrap();
