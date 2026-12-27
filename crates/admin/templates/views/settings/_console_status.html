@@ -1,4 +1,4 @@
-{# The dashboard channel's connection status (issue #368). #}
+{# The console channel's connection status (issue #368, renamed by #423). #}
 {# #}
 {# Refreshed through htmx from GET /api/settings/dashboard/status: the #}
 {# operator must not have to reload the page to see the channel come #}
@@ -7,7 +7,7 @@
 {# Nothing interactive lives inside it: the block is destroyed and    #}
 {# recreated every three seconds, and a button that vanishes under   #}
 {# the pointer swallows the click.  The "reconnect now" button is a   #}
-{# sibling of this block, in the page's left column.                   #}
+{# sibling of this block, in the connection group below it.          #}
 <div id="dashboard-status" data-testid="dashboard-status"
      hx-get="/api/settings/dashboard/status"
      hx-trigger="every 3s"

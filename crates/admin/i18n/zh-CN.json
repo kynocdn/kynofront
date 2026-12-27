@@ -164,7 +164,7 @@
   "certs.class.transient": "临时（会自动重试）",
   "certs.delete.confirm": "确定删除 {name} 的证书？",
   "certs.error.cert_file_required": "请填写证书文件路径",
-  "certs.error.cluster_mode": "该节点运行在集群模式：证书由仪表盘统一管理，不能手工上传。",
+  "certs.error.console_managed": "KynoCDN 控制台管理该节点时不能手工上传证书。",
   "certs.error.domain_required": "请填写域名",
   "certs.error.key_file_required": "请填写私钥文件路径",
   "certs.list.new": "添加证书",

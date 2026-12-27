@@ -1466,15 +1466,42 @@ together still talk to each other — the dashboard simply reads a
 field that is no longer there.
 
 The `V19` migration drops the `api_config.instance_id` column. The
-row's `token`, `console_api` and `updated_at` are untouched. There is no
+row's `token`, `dash_api` and `updated_at` are untouched. There is no
 downgrade path: the column is gone, and the previous release selects
 it — a rollback has to restore the database from a backup.
+
+#### A breaking shape change that did not move the version (issue #423)
+
+`GET /api/v1/instance` reports the console's address under
+**`console_api`** now; the `dash_api` field is **gone**. The field
+that said whether the node was in the cluster mode is
+**`console_enabled`** now; `is_cluster` is **gone**.
+
+This is a **breaking change** to the resource shape: a console that
+reads `dash_api` or `is_cluster` has to read `console_api` and
+`console_enabled` instead. There is no transition alias — the old
+fields are not published any more, and the console has to be released
+alongside the node.
+
+The **protocol version does not move**: the canonical string covers
+the *request*, and this change touches the *answer*. The signatures
+still verify, so a node and a console that have not been upgraded
+together still talk to each other — the console simply reads a field
+that is no longer there.
+
+The `V24` migration renames the two columns in place:
+`api_config.is_cluster` becomes `console_enabled` and
+`api_config.dash_api` becomes `console_api`. It also writes the
+built-in console address into every row that carries none, so the
+column never holds an empty value. There is no downgrade path: the
+previous release selects the old columns, so a rollback has to restore
+the database from a backup.
 
 #### Additive changes that did not move the version
 
 The certificate extension (issue #371) is additive: five endpoints
 (`/api/v1/certs…`), one capability (`"certs"`) and one field
-(`InstanceView.console_enabled`) on the node's side; four endpoints on the
+(`InstanceView.is_cluster`) on the node's side; four endpoints on the
 dashboard's side. The canonical string, the signature and the
 handshake did not move — the new endpoints are ordinary requests on
 the ordinary channel.
@@ -1500,7 +1527,7 @@ settings page, so the node would be stuck with a credential nobody
 accepts.
 
 An upgraded node therefore needs the **access token** pasted into the
-"Dashboard" card once — the same single value a new node needs. The
+"KynoCDN Console" card once — the same single value a new node needs. The
 node then makes its own key and enrols itself with it.
 
 Nothing else has to be done on the node.

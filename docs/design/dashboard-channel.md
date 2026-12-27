@@ -203,9 +203,9 @@ service, and the gateway keeps serving while it fails.
 
 | piece | where |
 |---|---|
-| the channel | `crates/ngx/src/dashboard_client.rs` |
+| the channel | `crates/ngx/src/console_client.rs` |
 | the node key's generation | `crates/pangolin-core/src/credential.rs` |
-| the state | `crates/pangolin-core/src/dashboard.rs` |
+| the state | `crates/pangolin-core/src/console.rs` |
 | the signal and the reconnect request | `crates/pangolin-core/src/app.rs` |
 | the panel | `crates/admin/src/routes/settings.rs` |
 | the protocol | [`../apis/dash.md`](../apis/dash.md) |

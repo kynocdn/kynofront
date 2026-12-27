@@ -1,19 +1,19 @@
-//! The certificate providers — the node's two runtime modes (issue
-//! #371).
+//! The certificate providers — the node's two certificate paths (issue
+//! #371, renamed by issue #423).
 //!
-//! Both modes share one ACME engine; they differ in **who decides
+//! Both paths share one ACME engine; they differ in **who decides
 //! whether a certificate is issued**:
 //!
-//! * [`LocalCertProvider`] — the standalone node. It decides itself
-//!   and issues from its own DNS credentials. It never talks to a
-//!   dashboard.
-//! * [`ConsoleCertProvider`] — the cluster node. It asks the
-//!   dashboard for a **permit** before every issuance, publishes the
-//!   result to the dashboard's central store, and installs the
-//!   certificates the dashboard hands down.
+//! * [`LocalCertProvider`] — the node the console does not manage. It
+//!   decides itself and issues from its own DNS credentials. It never
+//!   talks to the console.
+//! * [`ConsoleCertProvider`] — the node the console manages. It asks
+//!   the console for a **permit** before every issuance, publishes the
+//!   result to the console's central store, and installs the
+//!   certificates the console hands down.
 //!
-//! The **trigger** is the node's own renewal loop in both modes: the
-//! node knows its renewal window and the dashboard must not guess it.
+//! The **trigger** is the node's own renewal loop on both paths: the
+//! node knows its renewal window and the console must not guess it.
 //!
 //! The installation logic is shared: the material is validated, the
 //! blob is written atomically, the row is upserted with
@@ -515,11 +515,11 @@ impl crate::acme::ChallengePublisher for ChallengePublisherHandle {
 
 /// The certificate provider of this node.
 ///
-/// It dispatches on the node's **runtime mode** (issue #371): the mode
-/// is changed on the settings page while the process runs, so the
-/// provider cannot be picked once at startup — a node that is switched
-/// to the cluster mode has to start asking for permits right away, and
-/// a node that is switched back has to issue locally again.
+/// It dispatches on the node's **console switch** (issue #371, renamed
+/// by issue #423): the switch is changed on the settings page while the
+/// process runs, so the provider cannot be picked once at startup — a
+/// node the console starts to manage has to ask for permits right away,
+/// and a node it stops managing has to issue locally again.
 pub struct NodeCertProvider {
     local: Arc<LocalCertProvider>,
     cluster: Arc<ConsoleCertProvider>,
@@ -534,10 +534,10 @@ impl NodeCertProvider {
         })
     }
 
-    /// Whether the node runs in the cluster mode right now.
+    /// Whether the console manages the node right now.
     ///
     /// The read runs on the blocking pool (issue #254). A row that
-    /// cannot be read counts as "standalone": the node then keeps its
+    /// cannot be read counts as "not managed": the node then keeps its
     /// certificates to itself, which is the safe side of the switch.
     async fn console_enabled(&self) -> bool {
         self.local
@@ -568,12 +568,12 @@ impl CertProvider for NodeCertProvider {
     }
 
     async fn install_cert(&self, req: &CertInstall) -> Result<CertView, CertError> {
-        // A standalone node issues its own certificates: it refuses a
-        // certificate the dashboard pushes.
+        // A node the console does not manage issues its own
+        // certificates: it refuses a certificate the console pushes.
         if !self.console_enabled().await {
             return Err(CertError::WrongMode(
-                "this node runs in the standalone mode and does not accept certificates \
-                 from the dashboard"
+                "the KynoCDN Console does not manage this node, so it does not accept \
+                 certificates pushed from the console"
                     .to_string(),
             ));
         }

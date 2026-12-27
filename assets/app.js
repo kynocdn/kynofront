@@ -7,6 +7,7 @@
 //   - sidebar collapse (data-nav-collapse → icon rail at lg)
 //   - nav sections (data-nav-section → one open group at a time)
 //   - DNS provider kind radiogroup → toggles [data-kind-panel] visibility
+//   - KynoCDN Console switch (data-console-toggle → [data-console-off])
 //   - secret-field show/hide (data-toggle-password=<input id>)
 //   - secret-field mask/replace (data-show-replace, data-show-mask)
 //   - DNS provider Test connection (data-test-connection → /admin/dns/test)
@@ -296,10 +297,13 @@
       // The seed is that **own** reason, not `el.disabled`: the server
       // renders `disabled` on the gated controls while the console is
       // off, and that is the lock the switch lifts.
-      if (el.dataset.originalDisabled === undefined) {
-        el.dataset.originalDisabled = el.hasAttribute('data-console-needs-token') ? '1' : '0';
+      //
+      // The dataset key is this hook's own: the DNS kind panels keep
+      // one of their own, and the two must not share it.
+      if (el.dataset.consoleOriginalDisabled === undefined) {
+        el.dataset.consoleOriginalDisabled = el.hasAttribute('data-console-needs-token') ? '1' : '0';
       }
-      el.disabled = !enabled || el.dataset.originalDisabled === '1';
+      el.disabled = !enabled || el.dataset.consoleOriginalDisabled === '1';
     });
     var group = document.querySelector('[data-console-identity]');
     if (group) group.classList.toggle('opacity-60', !enabled);
@@ -307,7 +311,10 @@
     if (hint) hint.hidden = enabled;
   }
   document.addEventListener('change', function (e) {
-    if (e.target.matches('[data-console-toggle]')) syncConsoleControls();
+    var target = e.target;
+    if (target && target.matches && target.matches('[data-console-toggle]')) {
+      syncConsoleControls();
+    }
   });
   syncConsoleControls();
 

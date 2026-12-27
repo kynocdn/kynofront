@@ -60,8 +60,8 @@ async fn start_api() -> TestServer {
     }
 }
 
-/// Put the node into the cluster mode (issue #371).
-async fn set_cluster(server: &TestServer, console_enabled: bool) {
+/// Put the node under the console's management (issue #371).
+async fn set_console_managed(server: &TestServer, console_enabled: bool) {
     server
         .app
         .with_db_res(move |db| {
@@ -89,7 +89,7 @@ fn error_code(json: &serde_json::Value) -> String {
 #[tokio::test]
 async fn a_standalone_node_refuses_a_pushed_certificate() {
     let server = start_api().await;
-    set_cluster(&server, false).await;
+    set_console_managed(&server, false).await;
 
     let (status, json) = server
         .call("PUT", "/api/v1/certs/example.com", br#"{"blob":"x"}"#)
@@ -106,7 +106,7 @@ async fn a_standalone_node_refuses_a_pushed_certificate() {
 #[tokio::test]
 async fn a_cluster_node_without_a_provider_says_so() {
     let server = start_api().await;
-    set_cluster(&server, true).await;
+    set_console_managed(&server, true).await;
 
     let (status, json) = server
         .call("PUT", "/api/v1/certs/example.com", br#"{"blob":"x"}"#)
@@ -119,7 +119,7 @@ async fn a_cluster_node_without_a_provider_says_so() {
 #[tokio::test]
 async fn a_body_without_a_blob_is_refused() {
     let server = start_api().await;
-    set_cluster(&server, true).await;
+    set_console_managed(&server, true).await;
 
     let (status, json) = server
         .call("PUT", "/api/v1/certs/example.com", br#"{"nope":1}"#)
@@ -135,7 +135,7 @@ async fn a_body_without_a_blob_is_refused() {
 #[tokio::test]
 async fn withdrawing_a_certificate_is_idempotent() {
     let server = start_api().await;
-    set_cluster(&server, true).await;
+    set_console_managed(&server, true).await;
 
     let (status, json) = server
         .call("DELETE", "/api/v1/certs/example.com", b"")

@@ -164,7 +164,7 @@
   "certs.class.transient": "Transient (will retry)",
   "certs.delete.confirm": "Delete the certificate for {name}?",
   "certs.error.cert_file_required": "Certificate file path is required",
-  "certs.error.cluster_mode": "You can't upload certificates in cluster mode. Dashboard manages them for this node.",
+  "certs.error.console_managed": "You can't upload certificates while the KynoCDN Console manages this node.",
   "certs.error.domain_required": "Domain is required",
   "certs.error.key_file_required": "Key file path is required",
   "certs.list.new": "Add certificate",

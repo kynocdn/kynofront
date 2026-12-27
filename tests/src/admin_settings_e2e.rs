@@ -816,6 +816,21 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
 
+    // The address the row carries **before** the refused save. A
+    // fresh node carries the built-in default: the column is never
+    // empty (issue #423, R6).
+    let before: String = {
+        let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+        conn.query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .expect("the row exists")
+    };
+    assert_eq!(
+        before, "https://dash.kynocdn.com/api/v1/",
+        "a fresh row carries the built-in console address"
+    );
+
     let csrf = client
         .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())
         .expect("csrf on /settings");
@@ -837,14 +852,15 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
         "the error must be shown in the dashboard card: {body}"
     );
 
-    // Nothing was written.
+    // Nothing was written: the column still carries the address it
+    // held before the refused save.
     let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
     let console_api: String = conn
         .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
         })
         .expect("the row exists");
-    assert_eq!(console_api, "", "a refused form must not write");
+    assert_eq!(console_api, before, "a refused form must not write");
 }
 
 /// The dashboard form writes the row — the access token in the clear

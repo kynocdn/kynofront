@@ -407,13 +407,13 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
         let acme_for_service = acme_state.clone();
         acme_state.install_on(&app).await;
 
-        // The certificate provider of the node's runtime mode (issue
-        // #371). It dispatches on the mode, so the operator can switch
-        // the node between the standalone and the cluster mode while
-        // the process runs.
+        // The certificate provider of the node's console switch (issue
+        // #371, renamed by issue #423). It dispatches on the switch, so
+        // the operator can hand the node over to the console and take
+        // it back while the process runs.
         let console_cert = Arc::new(
             crate::console_cert::ConsoleCert::new(app.clone())
-                .map_err(|e| anyhow::anyhow!("the dashboard client could not be built: {e}"))?,
+                .map_err(|e| anyhow::anyhow!("the console client could not be built: {e}"))?,
         );
         let cert_provider = crate::cert_provider::NodeCertProvider::new(
             app.clone(),

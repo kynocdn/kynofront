@@ -151,13 +151,13 @@ jobs:
           fi
           echo "tagged commit $(git rev-parse --short HEAD) is on main"
 
-      - name: Assert the dashboard key is not the development placeholder
-        # The dashboard's Ed25519 public key is compiled into the
+      - name: Assert the console key is not the development placeholder
+        # The console's Ed25519 public key is compiled into the
         # binary (issue #185). The repository carries the published
         # key; the DEVELOPMENT key that used to live here — together
         # with its private half in `tests/fixtures/` — must never
         # reach a release. The end-to-end suite no longer needs a
-        # private key at all: it verifies the dashboard's signature
+        # private key at all: it verifies the console's signature
         # with a mock verifier (issue #262).
         #
         # The other build jobs compile the same source, so this one
@@ -168,10 +168,10 @@ jobs:
           placeholder=439a24963d8250a37a685231546de534176238a9b43e7e1ce23c48d01b3795ea
           key=$(grep -v '^[[:space:]]*#' "$key_file" | tr -d '[:space:]')
           if [[ "$key" == "$placeholder" ]]; then
-            echo "::error::$key_file still holds the retired development key — put the published dashboard key there before tagging"
+            echo "::error::$key_file still holds the retired development key — put the published console key there before tagging"
             exit 1
           fi
-          echo "the dashboard key is not the development placeholder"
+          echo "the console key is not the development placeholder"
 
       - name: Set the workspace version from the tag
         # The tag is the single source of truth for the release
