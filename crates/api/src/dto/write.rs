@@ -609,6 +609,10 @@ pub struct SystemConfigDto {
     /// #406). `0` means "keep them forever".
     #[serde(default)]
     pub log_referer_retention_days: Option<u32>,
+    /// How many days of rolled process-log files the gateway keeps
+    /// (issue #424). `0` means "keep them forever".
+    #[serde(default)]
+    pub log_process_retention_days: Option<u32>,
     /// How often the cleanup worker sweeps the three log directories,
     /// in seconds (issue #406). `0` turns the periodic sweep off.
     #[serde(default)]
@@ -643,10 +647,10 @@ impl SystemConfigDto {
         if let Some(v) = &self.client_region_header {
             p.insert("client_region_header".into(), v.clone());
         }
-        // The four log-retention fields (issue #406). A field the
-        // body does not carry is left out, so the parser applies its
-        // fallback — the documented defaults, under the replace
-        // semantics of this endpoint.
+        // The five log-retention fields (issue #406, issue #424). A
+        // field the body does not carry is left out, so the parser
+        // applies its fallback — the documented defaults, under the
+        // replace semantics of this endpoint.
         put_value_number(
             &mut p,
             "log_access_retention_days",
@@ -661,6 +665,11 @@ impl SystemConfigDto {
             &mut p,
             "log_referer_retention_days",
             self.log_referer_retention_days,
+        );
+        put_value_number(
+            &mut p,
+            "log_process_retention_days",
+            self.log_process_retention_days,
         );
         put_value_number(
             &mut p,
