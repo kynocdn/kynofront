@@ -79,11 +79,11 @@ pub struct SettingsTemplate<'a> {
     /// The version the dashboard last pushed. The two differ once
     /// something changed the configuration locally.
     pub synced_revision: i64,
-    /// The log-retention settings (issue #406).
+    /// The log-retention settings (issue #406, issue #424).
     ///
-    /// The four values live on the `system_config` row, so the card
-    /// belongs to the gateway panel: one row, one form, one POST
-    /// endpoint.
+    /// The five values live on the `system_config` row. They have a
+    /// panel of their own — the log settings tab — because the
+    /// settings page had no entry point that says "logs" (issue #424).
     pub log_retention: LogRetentionView,
     /// The IP reputation settings (issue #141).
     ///
@@ -98,8 +98,8 @@ pub struct SettingsTemplate<'a> {
     /// — so it is rendered from a view of its own and not from the
     /// settings view.
     pub console_status: ConsoleStatusView,
-    /// The tab the page shows: `"gateway"`, `"reputation"` or
-    /// `"dashboard"`.
+    /// The tab the page shows: `"gateway"`, `"logs"`,
+    /// `"reputation"` or `"dashboard"`.
     ///
     /// The value is decided on the server — the tab bar is a set of
     /// links, so the page that comes back is the one the operator
@@ -109,6 +109,9 @@ pub struct SettingsTemplate<'a> {
     /// failed POST; `None` on the initial GET and on a successful
     /// POST (which 302s back to this URL).
     pub error: Option<&'a str>,
+    /// The error of the **log** panel, when its own form was
+    /// rejected (issue #424).
+    pub logs_error: Option<&'a str>,
     /// The error of the **IP reputation** panel, when its own form
     /// was rejected. A page with three forms needs one slot per
     /// form, or the message ends up in a panel the operator did not
@@ -124,9 +127,9 @@ pub struct SettingsTemplate<'a> {
 }
 
 /// The log-retention settings as the settings page renders them
-/// (issue #406).
+/// (issue #406, issue #424).
 ///
-/// The three retentions are counted in days and the cleanup interval
+/// The four retentions are counted in days and the cleanup interval
 /// in seconds — the unit the row stores them in.
 #[derive(Clone, Debug)]
 pub struct LogRetentionView {
@@ -136,6 +139,12 @@ pub struct LogRetentionView {
     pub bot_retention_days: u32,
     /// How many days of referer-log files are kept.
     pub referer_retention_days: u32,
+    /// How many days of rolled process-log files are kept.
+    ///
+    /// The process log is the gateway's own log file (`log.file`),
+    /// not one of the three JSONL streams — it is rolled daily and
+    /// cleaned by the same worker (issue #424).
+    pub process_retention_days: u32,
     /// How often the cleanup worker sweeps the directories, in
     /// seconds.
     pub cleanup_interval_secs: u64,
@@ -147,6 +156,12 @@ pub struct LogRetentionView {
     pub max_retention_days: u32,
     /// The three directories the retention applies to.
     pub dirs: LogDirsView,
+    /// The process log's own file (`log.file`), when the operator
+    /// configured one.
+    ///
+    /// `None` means "stderr only": there is no file to roll and
+    /// nothing to delete (issue #424).
+    pub process_path: Option<String>,
 }
 
 /// The three log directories, as the card names them.

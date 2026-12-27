@@ -361,6 +361,7 @@ fn render_bots_page_in(
         health: BotVerificationHealth::default(),
         writer,
         stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        retention_days: 7,
         lang,
     };
     tmpl.render().expect("BotLogsTemplate render")
@@ -393,6 +394,7 @@ fn render_referers_page_with(
         site_scoped: false,
         writer,
         stats_cap: pangolin_core::referer_stats::MAX_UNIQUE_PAIRS,
+        retention_days: 7,
         lang: Lang::En,
     };
     tmpl.render().expect("RefererLogsTemplate render")
@@ -713,6 +715,7 @@ fn logs_template_renders_minimal_shell() {
         csrf_token: "csrf".into(),
         active_nav: "logs",
         active_subnav: subnav::LIVE,
+        retention_days: 7,
         lang: Lang::En,
         writer: WriterHealth {
             available: true,
@@ -742,6 +745,7 @@ fn logs_page_shows_the_jsonl_writer_status() {
         csrf_token: "csrf".into(),
         active_nav: "logs",
         active_subnav: subnav::LIVE,
+        retention_days: 7,
         lang: Lang::En,
         writer: WriterHealth {
             available: true,
@@ -767,6 +771,7 @@ fn logs_page_shows_a_stopped_jsonl_writer() {
         csrf_token: "csrf".into(),
         active_nav: "logs",
         active_subnav: subnav::LIVE,
+        retention_days: 7,
         lang: Lang::En,
         writer: WriterHealth {
             available: true,
@@ -829,6 +834,7 @@ fn bot_template_renders_minimal_shell() {
         health: BotVerificationHealth::default(),
         writer: pangolin_core::supervisor::WriterHealth::default(),
         stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        retention_days: 7,
         lang: Lang::En,
     };
     let html = tmpl.render().expect("BotLogsTemplate render");
@@ -853,6 +859,7 @@ fn render_bots_with_health(health: BotVerificationHealth) -> String {
         health,
         writer: pangolin_core::supervisor::WriterHealth::default(),
         stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        retention_days: 7,
         lang: Lang::En,
     };
     tmpl.render().expect("BotLogsTemplate render")
@@ -2119,7 +2126,136 @@ async fn response_html(resp: Response<Full<Bytes>>) -> String {
     String::from_utf8(body.to_vec()).expect("utf-8")
 }
 
-/// Whether the fragment carries `url` as an `href`.
+// -- The retention on the log pages (issue #424) ------------------------
+
+/// The `/logs` page states the access log's retention and links to
+/// the log settings (issue #424, R8).
+#[tokio::test]
+async fn the_access_log_page_states_its_retention_and_links_to_the_log_settings() {
+    let (_dir, app) = make_test_app();
+    let resp = render(&app, "csrf-token", Lang::En)
+        .await
+        .expect("render should succeed");
+    let html = response_html(resp).await;
+
+    assert!(
+        html.contains("Retention: 7 days"),
+        "the page must state the access log's retention"
+    );
+    assert!(
+        html.contains(r#"href="/settings?tab=logs""#),
+        "the page must link to the log settings"
+    );
+}
+
+/// The `/logs/bots` page states the bot log's retention and links to
+/// the log settings (issue #424, R8).
+#[tokio::test]
+async fn the_bot_log_page_states_its_retention_and_links_to_the_log_settings() {
+    let (_dir, app) = make_test_app();
+    let resp = render_bots(&app, "csrf-token", Lang::En)
+        .await
+        .expect("render_bots should succeed");
+    let html = response_html(resp).await;
+
+    assert!(
+        html.contains("Retention: 30 days"),
+        "the page must state the bot log's retention"
+    );
+    assert!(
+        html.contains(r#"href="/settings?tab=logs""#),
+        "the page must link to the log settings"
+    );
+}
+
+/// The `/logs/referers` page states the referer log's retention and
+/// links to the log settings (issue #424, R8).
+#[tokio::test]
+async fn the_referer_log_page_states_its_retention_and_links_to_the_log_settings() {
+    let (_dir, app) = make_test_app();
+    let resp = render_referers(&app, "csrf-token", b"", Lang::En)
+        .await
+        .expect("render_referers should succeed");
+    let html = response_html(resp).await;
+
+    assert!(
+        html.contains("Retention: 30 days"),
+        "the page must state the referer log's retention"
+    );
+    assert!(
+        html.contains(r#"href="/settings?tab=logs""#),
+        "the page must link to the log settings"
+    );
+}
+
+/// A retention of zero means "forever": the page says so instead of
+/// showing a number of days (issue #424, R8).
+#[tokio::test]
+async fn a_retention_of_zero_is_shown_as_forever() {
+    let (_dir, app) = make_test_app();
+    {
+        let mut cfg = (*app.system_config.load_full()).clone();
+        cfg.log_access_retention_days = 0;
+        app.system_config.store(Arc::new(cfg));
+    }
+
+    let resp = render(&app, "csrf-token", Lang::En)
+        .await
+        .expect("render should succeed");
+    let html = response_html(resp).await;
+
+    assert!(
+        html.contains("Retention: forever"),
+        "a retention of zero is shown as forever"
+    );
+}
+
+/// The log pages no longer claim that the files are never deleted:
+/// the gateway deletes them itself, and the retention is set in the
+/// settings (issue #424, R9).
+#[test]
+fn no_log_footnote_claims_the_files_are_never_deleted() {
+    for lang in [Lang::En, Lang::ZhCn] {
+        let catalog = crate::i18n::catalog::catalog_for(lang);
+        for (key, value) in catalog.iter() {
+            let area = crate::i18n::catalog::area_of(key);
+            if !matches!(area, "logs" | "bots" | "referers") {
+                continue;
+            }
+            assert!(
+                !value.contains("aren't deleted automatically"),
+                "the {} catalog value {key} still claims the files are never deleted",
+                lang.code()
+            );
+            assert!(
+                !value.contains("不自动清理"),
+                "the {} catalog value {key} still claims the files are never deleted",
+                lang.code()
+            );
+        }
+    }
+}
+
+/// The three footnotes that talk about the files say that the gateway
+/// deletes them itself and where the retention is set (issue #424,
+/// R9).
+#[test]
+fn the_log_footnotes_name_the_gateway_and_the_retention() {
+    let catalog = crate::i18n::catalog::catalog_for(Lang::En);
+    for key in ["logs.footnote_5", "bots.footnote_7", "referers.footnote_9"] {
+        let value = catalog
+            .get(key)
+            .unwrap_or_else(|| panic!("the catalog carries {key}"));
+        assert!(
+            value.contains("gateway deletes"),
+            "the {key} must say that the gateway deletes the files"
+        );
+        assert!(
+            value.contains("the retention is set in the log settings"),
+            "the {key} must say where the retention is set"
+        );
+    }
+} // Whether the fragment carries `url` as an `href`.
 ///
 /// The `&` between the query parameters is escaped by the
 /// template engine, and askama changed the spelling of that

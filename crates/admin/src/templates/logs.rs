@@ -109,6 +109,13 @@ pub struct LogsTemplate<'a> {
     /// Sub-nav token. Always [`subnav::LIVE`] for this template;
     /// the sub-nav strip links the three access-log views.
     pub active_subnav: &'a str,
+    /// How many days of access-log files the gateway keeps
+    /// (issue #424).
+    ///
+    /// The page shows the retention next to a link to the log
+    /// settings, so the operator does not have to look for the knob
+    /// to learn that it exists.
+    pub retention_days: u32,
 }
 
 /// Full-page template for `GET /logs/tun` (issue #293).
@@ -193,6 +200,8 @@ pub struct BotLogsTemplate<'a> {
     /// the number the code enforces — a bump of the constant shows up
     /// on the page without a translation change.
     pub stats_cap: usize,
+    /// How many days of bot-log files the gateway keeps (issue #424).
+    pub retention_days: u32,
     /// The interface language this page is rendered in.
     pub lang: Lang,
 }
@@ -730,6 +739,9 @@ pub struct RefererLogsTemplate<'a> {
     /// the number the code enforces — a bump of the constant shows up
     /// on the page without a translation change.
     pub stats_cap: usize,
+    /// How many days of referer-log files the gateway keeps
+    /// (issue #424).
+    pub retention_days: u32,
     /// The interface language this page is rendered in.
     pub lang: Lang,
 }

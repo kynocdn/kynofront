@@ -397,6 +397,14 @@ pub async fn handle(
             routes::settings::handle_update_settings(&app, &csrf_token, &merged_params, lang)
                 .await?
         }
+        // Issue #424: the log settings have a form of their own, so
+        // the retention the gateway panel used to carry cannot reset
+        // the provider or the header switches behind the operator's
+        // back.
+        ("settings/logs", "POST") => {
+            routes::settings::handle_update_log_settings(&app, &csrf_token, &merged_params, lang)
+                .await?
+        }
         // Issue #141: the IP reputation settings live in the database,
         // not in `ngx.yml` — the only credential they carry is a
         // provider API key.

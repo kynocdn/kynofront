@@ -1107,10 +1107,12 @@ fn settings() -> String {
         updated_at: String::new(),
         revision: 0,
         synced_revision: 0,
+        logs_error: None,
         log_retention: LogRetentionView {
             access_retention_days: 0,
             bot_retention_days: 0,
             referer_retention_days: 0,
+            process_retention_days: 0,
             cleanup_interval_secs: 0,
             max_retention_days: 0,
             dirs: LogDirsView {
@@ -1118,6 +1120,7 @@ fn settings() -> String {
                 bot: String::new(),
                 referer: String::new(),
             },
+            process_path: None,
         },
         badbots: BadbotsSettingsView {
             enabled: false,

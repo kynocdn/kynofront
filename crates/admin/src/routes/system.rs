@@ -140,7 +140,7 @@ pub const MIN_CLEANUP_INTERVAL_SECS: u64 = 60;
 /// row unreadable, which stops the gateway from booting (issue #406).
 pub const MAX_CLEANUP_INTERVAL_SECS: u64 = 31_536_000;
 
-/// The fallback values of the four log-retention fields.
+/// The fallback values of the five log-retention fields.
 ///
 /// The two flavours of the parser differ here: the **merge** flavour
 /// (the admin form) falls back to the **stored** values, so a form
@@ -155,18 +155,22 @@ pub struct LogRetentionFallbacks {
     pub bot_retention_days: u32,
     /// The referer log's retention, in days.
     pub referer_retention_days: u32,
+    /// The process log's retention, in days (issue #424).
+    pub process_retention_days: u32,
     /// The cleanup interval, in seconds.
     pub cleanup_interval_secs: u64,
 }
 
 impl LogRetentionFallbacks {
-    /// The documented defaults (issue #406, R1).
+    /// The documented defaults (issue #406, R1, issue #424, R6).
     pub fn defaults() -> Self {
         LogRetentionFallbacks {
             access_retention_days: pangolin_core::log_retention::DEFAULT_LOG_ACCESS_RETENTION_DAYS,
             bot_retention_days: pangolin_core::log_retention::DEFAULT_LOG_BOT_RETENTION_DAYS,
             referer_retention_days:
                 pangolin_core::log_retention::DEFAULT_LOG_REFERER_RETENTION_DAYS,
+            process_retention_days:
+                pangolin_core::log_retention::DEFAULT_LOG_PROCESS_RETENTION_DAYS,
             cleanup_interval_secs: pangolin_core::log_retention::DEFAULT_LOG_CLEANUP_INTERVAL_SECS,
         }
     }
@@ -177,9 +181,73 @@ impl LogRetentionFallbacks {
             access_retention_days: cfg.log_access_retention_days,
             bot_retention_days: cfg.log_bot_retention_days,
             referer_retention_days: cfg.log_referer_retention_days,
+            process_retention_days: cfg.log_process_retention_days,
             cleanup_interval_secs: cfg.log_cleanup_interval_secs,
         }
     }
+}
+
+/// The five log-retention values, as the log settings form carries
+/// them (issue #424).
+///
+/// The log settings have a form of their own, so they have a value
+/// type of their own too: the form carries nothing but these five
+/// numbers, and the handler merges them into the stored row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogSettingsValues {
+    /// The access log's retention, in days.
+    pub access_retention_days: u32,
+    /// The bot log's retention, in days.
+    pub bot_retention_days: u32,
+    /// The referer log's retention, in days.
+    pub referer_retention_days: u32,
+    /// The process log's retention, in days.
+    pub process_retention_days: u32,
+    /// The cleanup interval, in seconds.
+    pub cleanup_interval_secs: u64,
+}
+
+/// Parse the log settings form.
+///
+/// The form carries the five log values and nothing else: the
+/// provider, the header switches, the header names and the origin
+/// guard belong to the gateway panel and are left alone (issue #424,
+/// R3).
+///
+/// The semantics are **merge**, like the gateway form's: a field the
+/// body does not carry keeps the stored value (`fallback`), a field
+/// it carries has to be a whole number in range.
+pub fn parse_log_settings_form(
+    body: &[u8],
+    fallback: &LogRetentionFallbacks,
+) -> Result<LogSettingsValues, String> {
+    Ok(LogSettingsValues {
+        access_retention_days: retention_days(
+            body,
+            "log_access_retention_days",
+            fallback.access_retention_days,
+        )?,
+        bot_retention_days: retention_days(
+            body,
+            "log_bot_retention_days",
+            fallback.bot_retention_days,
+        )?,
+        referer_retention_days: retention_days(
+            body,
+            "log_referer_retention_days",
+            fallback.referer_retention_days,
+        )?,
+        process_retention_days: retention_days(
+            body,
+            "log_process_retention_days",
+            fallback.process_retention_days,
+        )?,
+        cleanup_interval_secs: cleanup_interval_secs(
+            body,
+            "log_cleanup_interval_secs",
+            fallback.cleanup_interval_secs,
+        )?,
+    })
 }
 
 /// Parse the form-encoded body for the system config endpoint.
@@ -189,7 +257,7 @@ impl LogRetentionFallbacks {
 /// on failure. Shared between the JSON API handler and the HTML
 /// `/settings` page so both endpoints enforce identical validation.
 ///
-/// `retention` carries the fallback values of the four log-retention
+/// `retention` carries the fallback values of the five log-retention
 /// fields: the two flavours of the write disagree on what an absent
 /// field means (issue #406, R10), so the caller decides.
 ///
@@ -227,9 +295,9 @@ pub fn parse_system_config_form(
         // Absent → the documented default (`false`); the settings
         // form always sends it explicitly.
         origin_guard_enabled: param_bool(body, "origin_guard_enabled", false),
-        // The four log-retention fields (issue #406). The names are
-        // the column names, so the form, the dashboard's body and
-        // the row all name them the same way.
+        // The five log-retention fields (issue #406, issue #424).
+        // The names are the column names, so the form, the
+        // dashboard's body and the row all name them the same way.
         log_access_retention_days: retention_days(
             body,
             "log_access_retention_days",
@@ -244,6 +312,11 @@ pub fn parse_system_config_form(
             body,
             "log_referer_retention_days",
             retention.referer_retention_days,
+        )?,
+        log_process_retention_days: retention_days(
+            body,
+            "log_process_retention_days",
+            retention.process_retention_days,
         )?,
         log_cleanup_interval_secs: cleanup_interval_secs(
             body,
