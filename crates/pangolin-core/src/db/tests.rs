@@ -2270,3 +2270,35 @@ fn a_cleanup_interval_that_does_not_fit_the_row_is_refused() {
         "the stored row is unchanged"
     );
 }
+
+/// The renewal loop's sleep follows the rows that carry a schedule.
+///
+/// A refused permit puts the KynoCDN Console's delay on the row it
+/// wrote — and that row keeps its `issued` status (the ACME engine
+/// owns it, issue #433), so the query has to look past the status.
+#[test]
+fn the_earliest_pending_retry_sees_an_issued_row_that_waits() {
+    let conn = make_conn();
+    let issued = Cert {
+        domain: "example.com".into(),
+        cert_file: "/etc/ssl/example.com.crt".into(),
+        key_file: "/etc/ssl/example.com.key".into(),
+        expires_at: Some(dt("2026-12-31T00:00:00+00:00")),
+        created_at: dt("2026-01-01T00:00:00+00:00"),
+        sans: vec!["example.com".into()],
+        source: "acme".into(),
+        acme_dns_provider: None,
+        acme_account_id: None,
+        issued_at: 0,
+        status: CertStatus::Issued,
+        started_at: None,
+        last_error: None,
+        next_retry_at: Some(dt("2026-02-01T00:00:00+00:00")),
+        error_class: None,
+        attempt_count: 1,
+        order_url: None,
+    };
+    upsert_cert(&conn, &issued).unwrap();
+    let next = earliest_pending_retry(&conn).unwrap();
+    assert_eq!(next, Some(dt("2026-02-01T00:00:00+00:00")));
+}

@@ -29,7 +29,7 @@ use pangolin_core::cert_provider::{CertError, CertInstall, CertProvider, CertVie
 use pangolin_core::{App, CertErrorClass, CertStatus};
 
 use crate::acme::AcmeState;
-use crate::console_cert::{ConsoleCert, HeldMaterial};
+use crate::console_cert::{ConsoleCert, HeldMaterial, NOT_ISSUER_DELAY_SECS};
 
 /// The blob file name of a certificate, by its key type.
 ///
@@ -348,14 +348,6 @@ impl CertProvider for LocalCertProvider {
     }
 }
 
-/// The delay the node waits before it asks again after it found out
-/// that it cannot sign the identifier at all.
-///
-/// It is the delay the console's own `not_issuer` refusal carries:
-/// the operator has to add the domain row, and a node that asked
-/// every minute would only fill the log.
-const NOT_ISSUER_DELAY_SECS: u64 = 900;
-
 /// Where a refusal came from.
 ///
 /// The row says so: the KynoCDN Console's refusal comes back on the
@@ -389,8 +381,9 @@ impl ConsoleCertProvider {
     /// identifier, and the KynoCDN Console hands out one permit.
     ///
     /// A node that does not hold the certificate's own domain row
-    /// cannot sign it: the permit request is refused with
-    /// `not_issuer`, and the node that does hold the row renews it.
+    /// cannot sign it: the node finds that out **before** it asks
+    /// (see `sign_blocker`), and the node that does hold the row
+    /// renews the certificate.
     async fn identifier_for(&self, domain: &str) -> anyhow::Result<String> {
         // The read runs on the blocking pool (issue #254). A lookup
         // that fails is treated as "no certificate covers this name" —
@@ -407,27 +400,31 @@ impl ConsoleCertProvider {
         Ok(covering.unwrap_or_else(|| domain.to_string()))
     }
 
-    /// The material the node already holds for the identifier.
+    /// The material the node holds for the identifier: the digest of
+    /// the blob and the expiry of the leaf inside it.
     ///
-    /// `None` when the node holds nothing for it: no row, a blob that
-    /// cannot be read, or a row without an expiry. No digest is ever
-    /// invented.
-    async fn held_material(&self, identifier: &str) -> Option<HeldMaterial> {
+    /// `None` when the node holds nothing usable: no row, no blob, or
+    /// a blob whose leaf does not parse. No digest is ever invented.
+    ///
+    /// The expiry is the **leaf's own** `notAfter`, not the row's:
+    /// the console compares the expiry with the digest of the same
+    /// bytes, so the pair has to describe one material — a row that
+    /// lags behind the blob would make the node misreport what it
+    /// holds.
+    async fn held_material(
+        &self,
+        identifier: &str,
+    ) -> Option<(String, chrono::DateTime<chrono::Utc>)> {
         let row = stored_cert(&self.app, identifier).await?;
-        let bytes = tokio::fs::read(&row.cert_file).await.ok()?;
+        let blob = tokio::fs::read_to_string(&row.cert_file).await.ok()?;
         // An empty blob is not material: its digest would be the
         // digest of nothing.
-        if bytes.is_empty() {
+        if blob.is_empty() {
             return None;
         }
-        let view = CertView::of(&row, Some(&bytes));
-        // No expiry, no material: the console cannot compare what it
-        // does not know.
-        let expires_at = view.expires_at?;
-        Some(HeldMaterial {
-            sha256: view.sha256,
-            expires_at,
-        })
+        let view = CertView::of(&row, Some(blob.as_bytes()));
+        let (_, not_after, _) = crate::acme::parse_blob_metadata(&blob).ok()?;
+        Some((view.sha256, not_after))
     }
 
     /// Why the node cannot sign the identifier — `None` when it can.
@@ -456,11 +453,13 @@ impl ConsoleCertProvider {
         })
     }
 
-    /// Whether the node holds a valid certificate for the identifier.
+    /// Whether the node holds a certificate it can still serve for the
+    /// identifier.
     ///
-    /// A row that is not `issued`, or whose expiry lies in the past,
-    /// does not count: the certificate the node serves has to be one
-    /// it can still use.
+    /// The leaf decides: a certificate that has expired is not one the
+    /// node can serve, whatever the row says. A row that is not
+    /// `issued` does not count either — the node does not consider
+    /// that certificate its own.
     async fn holds_valid_certificate(&self, identifier: &str) -> bool {
         let Some(row) = stored_cert(&self.app, identifier).await else {
             return false;
@@ -468,9 +467,9 @@ impl ConsoleCertProvider {
         if row.status != CertStatus::Issued {
             return false;
         }
-        match row.expires_at {
-            Some(expiry) => expiry > chrono::Utc::now(),
-            None => true,
+        match self.held_material(identifier).await {
+            Some((_, not_after)) => not_after > chrono::Utc::now(),
+            None => false,
         }
     }
 
@@ -480,7 +479,16 @@ impl ConsoleCertProvider {
     }
 
     /// Write the retryable state of a refused permit to the row of
-    /// the identifier.
+    /// the **domain** the node was asked about.
+    ///
+    /// The domain's row and not the identifier's: the renewal loop
+    /// decides whether it may try a name again from that row
+    /// (`AcmeState::ensure_certs` reads the domain's row), so the
+    /// schedule is only honoured there. And the identifier's row may
+    /// be a **covering** certificate's row — flipping its status would
+    /// drop that certificate from the candidates the identifier is
+    /// resolved from (`cert_link::find_best_cert_for`), and the node
+    /// would ask for its next permit under a different identifier.
     ///
     /// The state is written **only** when the node holds no valid
     /// certificate for the identifier: a node that holds one and is
@@ -490,6 +498,7 @@ impl ConsoleCertProvider {
     /// the handshake reads the blob from disk.
     async fn write_refusal(
         &self,
+        domain: &str,
         identifier: &str,
         reason: &str,
         delay_secs: u64,
@@ -500,15 +509,18 @@ impl ConsoleCertProvider {
         }
         // The row has to exist before it can carry the state.
         let cert_dir = self.app.cert_manager.cert_dir.clone();
-        let name = identifier.to_string();
-        let _ = self
+        let name = domain.to_string();
+        if let Err(e) = self
             .app
             .with_db_res(move |conn| {
                 pangolin_core::db::ensure_pending_cert_row(conn, &name, &cert_dir)
             })
-            .await;
+            .await
+        {
+            log::warn!("cert: the certificate row of {domain} could not be created: {e}");
+        }
 
-        let attempts = stored_cert(&self.app, identifier)
+        let attempts = stored_cert(&self.app, domain)
             .await
             .map(|row| row.attempt_count)
             .unwrap_or(0)
@@ -523,15 +535,28 @@ impl ConsoleCertProvider {
                  (the node comes back in {delay_secs}s)"
             ),
         };
+        // The status of a certificate the node holds belongs to the
+        // ACME engine: it is the engine that declares a certificate
+        // failed when a renewal attempt fails. A refusal only says
+        // that no permit was granted — it does not say that the
+        // certificate is broken. And flipping an `issued` row would
+        // drop it from the candidates the identifier is resolved from
+        // (`cert_link::find_best_cert_for`): the node would ask for
+        // its next permit under a different identifier and could sign
+        // a second certificate for a name the fleet coordinates.
+        let status = match stored_cert(&self.app, domain).await {
+            Some(row) if row.status == CertStatus::Issued => CertStatus::Issued,
+            _ => CertStatus::Failed,
+        };
         let next_retry_at = chrono::Utc::now() + chrono::Duration::seconds(delay_secs as i64);
-        let name = identifier.to_string();
-        let _ = self
+        let name = domain.to_string();
+        let written = self
             .app
             .with_db_res(move |conn| {
                 pangolin_core::db::set_cert_failure(
                     conn,
                     &name,
-                    CertStatus::Failed,
+                    status,
                     &message,
                     &CertErrorClass::Transient,
                     next_retry_at,
@@ -539,6 +564,13 @@ impl ConsoleCertProvider {
                 )
             })
             .await;
+        // The refusal is the one thing the operator has to see, so a
+        // write that does not happen is a warning, not a shrug.
+        match written {
+            Ok(true) => {}
+            Ok(false) => log::warn!("cert: the refusal of {domain} was not written — the row is gone"),
+            Err(e) => log::warn!("cert: the refusal of {domain} could not be written: {e}"),
+        }
     }
 }
 
@@ -561,6 +593,7 @@ impl CertProvider for ConsoleCertProvider {
             // signed: the row carries the reason and the moment the
             // node tries again.
             self.write_refusal(
+                domain,
                 &identifier,
                 &reason,
                 NOT_ISSUER_DELAY_SECS,
@@ -574,7 +607,10 @@ impl CertProvider for ConsoleCertProvider {
         //     issue: the KynoCDN Console does (issue #371, R5). The
         //     request carries the material the node holds, so the
         //     console can tell a renewal from a first issuance.
-        let held = self.held_material(&identifier).await;
+        let held = self.held_material(&identifier).await.map(|(sha256, not_after)| HeldMaterial {
+            sha256,
+            expires_at: not_after.to_rfc3339(),
+        });
         let permit = self.dash.request_permit(&identifier, held.as_ref()).await?;
         if !permit.granted {
             let reason = permit.refusal();
@@ -587,7 +623,7 @@ impl CertProvider for ConsoleCertProvider {
             // A refusal is a decision, not an error — but it has to
             // be visible, and it has to come back on the console's
             // own schedule.
-            self.write_refusal(&identifier, &reason, delay, RefusalSource::Console)
+            self.write_refusal(domain, &identifier, &reason, delay, RefusalSource::Console)
                 .await;
             return Ok(EnsureOutcome::Skipped(reason));
         }

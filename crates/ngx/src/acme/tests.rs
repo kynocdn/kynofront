@@ -995,3 +995,50 @@ async fn a_client_built_after_the_publisher_publishes_the_challenge() {
     assert_eq!(seen[0].1, "the-token");
     assert_eq!(seen[0].2, "the-key-authorization");
 }
+
+/// The renewal loop's due check: the row's own schedule says when
+/// the node comes back.
+///
+/// A refused permit puts the console's delay on a row that keeps its
+/// `issued` status (the ACME engine owns that status, issue #433), so
+/// the schedule has to speak whatever the status is — otherwise the
+/// console's delay is inert and the node asks again on the next tick.
+#[test]
+fn a_row_with_a_schedule_is_due_only_after_it() {
+    let now = DateTime::from_timestamp(1_700_000_000, 0).expect("the moment");
+    let mut row = pangolin_core::types::Cert {
+        domain: "example.com".into(),
+        cert_file: "/etc/ssl/example.com.crt".into(),
+        key_file: "/etc/ssl/example.com.key".into(),
+        expires_at: None,
+        created_at: now,
+        sans: vec!["example.com".into()],
+        source: "acme".into(),
+        acme_dns_provider: None,
+        acme_account_id: None,
+        issued_at: 0,
+        status: pangolin_core::types::CertStatus::Issued,
+        started_at: None,
+        last_error: None,
+        next_retry_at: None,
+        error_class: None,
+        attempt_count: 0,
+        order_url: None,
+    };
+
+    // No schedule: the renewal check owns the row.
+    assert!(is_due(&row, now));
+
+    // A schedule in the future: the node waits for it.
+    row.next_retry_at = Some(now + chrono::Duration::seconds(60));
+    assert!(!is_due(&row, now));
+
+    // A schedule in the past: the node comes back.
+    assert!(is_due(&row, now + chrono::Duration::seconds(61)));
+
+    // A row in a failure state without a schedule is not due either:
+    // the operator owns it.
+    row.status = pangolin_core::types::CertStatus::Failed;
+    row.next_retry_at = None;
+    assert!(!is_due(&row, now));
+}

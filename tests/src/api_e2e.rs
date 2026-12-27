@@ -1013,7 +1013,7 @@ async fn wait_for<F: Fn() -> bool>(condition: F, within: Duration) -> bool {
 /// The node parses the blob with openssl, so the test generates a real
 /// certificate rather than a PEM-looking string: a stub would not fail
 /// when the parsing contract changes.
-fn self_signed(domain: &str) -> String {
+fn self_signed(domain: &str, expired: bool) -> String {
     use openssl::asn1::Asn1Time;
     use openssl::bn::{BigNum, MsbOption};
     use openssl::hash::MessageDigest;
@@ -1037,9 +1037,17 @@ fn self_signed(domain: &str) -> String {
     builder
         .set_not_before(&Asn1Time::days_from_now(0).expect("not before"))
         .expect("set not before");
-    builder
-        .set_not_after(&Asn1Time::days_from_now(365).expect("not after"))
-        .expect("set not after");
+    if expired {
+        // A certificate that has expired already: the node can serve
+        // it no more and has to renew it.
+        builder
+            .set_not_after(&Asn1Time::days_from_now(0).expect("not after"))
+            .expect("set not after");
+    } else {
+        builder
+            .set_not_after(&Asn1Time::days_from_now(365).expect("not after"))
+            .expect("set not after");
+    }
     let mut serial = BigNum::new().expect("bn");
     serial
         .rand(64, MsbOption::MAYBE_ZERO, false)
@@ -1139,7 +1147,7 @@ async fn cluster_node_with_a_certificate(
     // it.
     let cert_dir = app.cert_manager.cert_dir.clone();
     std::fs::create_dir_all(&cert_dir).expect("the cert dir");
-    let blob = self_signed(domain);
+    let blob = self_signed(domain, false);
     let path = cert_dir.join(domain);
     std::fs::write(&path, blob.as_bytes()).expect("the blob");
     // The row's expiry is the leaf's own expiry: the node records
@@ -1325,7 +1333,7 @@ async fn cluster_node_without_the_identifiers_domain(
         // points at it.
         let cert_dir = app.cert_manager.cert_dir.clone();
         std::fs::create_dir_all(&cert_dir).expect("the cert dir");
-        let blob = self_signed("*.example.com");
+        let blob = self_signed("*.example.com", false);
         let path = cert_dir.join("example.com");
         std::fs::write(&path, blob.as_bytes()).expect("the blob");
         pangolin_core::db::upsert_cert(
@@ -1653,7 +1661,7 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
     };
 
     // The dashboard hands the certificate down.
-    let blob = self_signed("example.com");
+    let blob = self_signed("example.com", false);
     dashboard
         .send_command(serde_json::json!({
             "id": "c-cert",
@@ -1853,4 +1861,222 @@ async fn no_permit_is_asked_for_an_identifier_the_node_cannot_sign() {
         dashboard.permits().await.is_empty(),
         "the node must not ask for a permit it cannot use"
     );
+}
+
+/// A cluster node that serves a name with a **covering**
+/// certificate whose leaf has expired.
+///
+/// The certificate is filed under `example.com` and covers
+/// `*.example.com`, and its leaf has expired already: the node has
+/// to renew it. The node holds a domain row for the identifier
+/// (`example.com`) as well as for the name it serves
+/// (`www.example.com`), so it may sign the identifier — the permit
+/// is the only thing in the way (issue #433).
+async fn cluster_node_with_an_expired_covering_certificate(
+    dashboard: &MockDashboard,
+) -> (Arc<App>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut config = pangolin_core::Config::default();
+    config.log.bot.dir = dir.path().join("logs/bots");
+    config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
+    config.log.referer.dir = dir.path().join("logs/referers");
+    config.acme.cert_dir = dir.path().join("certs").to_string_lossy().into_owned();
+    config.acme.acme_directory = "http://127.0.0.1:1/directory".to_string();
+    let cert_manager = CertManager::new(
+        dir.path().join("certs"),
+        None,
+        "http://127.0.0.1:1/directory".to_string(),
+        14,
+        6,
+        "ecdsa".to_string(),
+    );
+    let app = Arc::new(
+        App::new(
+            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            config,
+            cert_manager,
+        )
+        .expect("App::new"),
+    );
+    {
+        let db = app.db.lock().await;
+        pangolin_core::db::upsert_api_config(
+            &db,
+            &pangolin_core::db::ApiConfigRow {
+                id: 1,
+                node_key: KNOWN_NODE_KEY.into(),
+                access_token: ACCESS_TOKEN.into(),
+                console_api: dashboard.base_url().into(),
+                console_enabled: true,
+                updated_at: chrono::Utc::now().to_rfc3339(),
+            },
+        )
+        .expect("the row is seeded");
+        let now = chrono::Utc::now();
+        for domain in ["www.example.com", "example.com"] {
+            pangolin_core::db::upsert_domain(
+                &db,
+                &pangolin_core::types::Domain {
+                    domain: domain.to_string(),
+                    site_name: "the-site".into(),
+                    enabled: true,
+                    auto_issue: true,
+                    dns_provider: None,
+                    challenge_kind: None,
+                    created_at: now,
+                },
+            )
+            .expect("the domain row");
+        }
+
+        // The certificate: an expired wildcard blob on disk and the
+        // row that points at it.
+        let cert_dir = app.cert_manager.cert_dir.clone();
+        std::fs::create_dir_all(&cert_dir).expect("the cert dir");
+        let blob = self_signed("*.example.com", true);
+        let path = cert_dir.join("example.com");
+        std::fs::write(&path, blob.as_bytes()).expect("the blob");
+        pangolin_core::db::upsert_cert(
+            &db,
+            &pangolin_core::types::Cert {
+                domain: "example.com".to_string(),
+                cert_file: path.to_string_lossy().into_owned(),
+                key_file: path.to_string_lossy().into_owned(),
+                expires_at: Some(leaf_expiry(&blob)),
+                created_at: now,
+                sans: vec!["*.example.com".to_string()],
+                source: "acme".into(),
+                acme_dns_provider: None,
+                acme_account_id: None,
+                issued_at: now.timestamp(),
+                status: pangolin_core::types::CertStatus::Issued,
+                started_at: None,
+                last_error: None,
+                next_retry_at: None,
+                error_class: None,
+                attempt_count: 0,
+                order_url: None,
+            },
+        )
+        .expect("the certificate row");
+    }
+    (app, dir)
+}
+
+/// A refused permit writes the state onto the row the renewal loop
+/// reads.
+///
+/// The node serves `www.example.com` with a certificate that is filed
+/// under `example.com` — and that certificate's leaf has expired, so
+/// the node has to renew it. The console refuses the permit, and the
+/// state has to land on the row of the name the node was asked about
+/// (`www.example.com`): the renewal loop decides from that row
+/// whether it may try the name again. The identifier's own row stays
+/// untouched — the covering certificate still resolves the
+/// identifier, and a status flip would drop it (issue #433).
+#[tokio::test]
+async fn a_refused_permit_writes_the_state_onto_the_row_the_loop_reads() {
+    let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
+    dashboard.enroll(KNOWN_NODE_KEY).await;
+    dashboard.set_permit(Permit::HeldByOther).await;
+
+    let (app, _dir) = cluster_node_with_an_expired_covering_certificate(&dashboard).await;
+    let provider = cluster_provider(app.clone());
+
+    provider
+        .ensure_cert("www.example.com")
+        .await
+        .expect("the attempt finishes");
+
+    // The permit was asked for the identifier — the certificate that
+    // covers the name, not the name itself.
+    let bodies = dashboard.permit_bodies().await;
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["domain"], "example.com");
+
+    // The state is on the name's own row: the loop reads that one.
+    let row = app
+        .with_db_or(|db| pangolin_core::db::get_cert(db, "www.example.com").unwrap_or(None))
+        .await
+        .expect("the row is there");
+    assert_eq!(row.status, pangolin_core::types::CertStatus::Failed);
+    assert_eq!(
+        row.error_class,
+        Some(pangolin_core::types::CertErrorClass::Transient)
+    );
+    assert_eq!(row.attempt_count, 1);
+    let next_retry_at = row.next_retry_at.expect("the next attempt");
+    let in_secs = (next_retry_at - chrono::Utc::now()).num_seconds();
+    assert!(
+        (50..=60).contains(&in_secs),
+        "the console asked to come back in 60s, not {in_secs}s"
+    );
+
+    // The identifier's own row is untouched: the certificate still
+    // resolves the identifier, and the node still serves it.
+    let covering = app
+        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .await
+        .expect("the row is there");
+    assert_eq!(covering.status, pangolin_core::types::CertStatus::Issued);
+    assert!(covering.next_retry_at.is_none(), "{covering:?}");
+    assert_eq!(covering.attempt_count, 0);
+}
+
+/// A refused permit keeps the status of the certificate the node
+/// holds.
+///
+/// The status of a certificate belongs to the ACME engine: a refusal
+/// says that no permit was granted, not that the certificate is
+/// broken. Flipping the row would drop the certificate from the
+/// candidates the identifier is resolved from — the node would ask for
+/// its next permit under a different identifier and could sign a second
+/// certificate for a name the fleet coordinates (issue #433).
+///
+/// The console's schedule still lands on the row: the renewal loop
+/// reads `next_retry_at` whatever the row's status is.
+#[tokio::test]
+async fn a_refused_permit_keeps_the_status_of_the_certificate_it_holds() {
+    let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
+    dashboard.enroll(KNOWN_NODE_KEY).await;
+    dashboard.set_permit(Permit::HeldByOther).await;
+
+    let (app, _dir) = cluster_node_with_an_expired_covering_certificate(&dashboard).await;
+    let provider = cluster_provider(app.clone());
+
+    provider
+        .ensure_cert("example.com")
+        .await
+        .expect("the attempt finishes");
+
+    let row = app
+        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .await
+        .expect("the row is there");
+    // The status is the ACME engine's: a refusal does not break the
+    // certificate.
+    assert_eq!(row.status, pangolin_core::types::CertStatus::Issued);
+    // The refusal is still visible, and the console's schedule is on
+    // the row.
+    assert_eq!(
+        row.error_class,
+        Some(pangolin_core::types::CertErrorClass::Transient)
+    );
+    assert_eq!(row.attempt_count, 1);
+    let next_retry_at = row.next_retry_at.expect("the next attempt");
+    let in_secs = (next_retry_at - chrono::Utc::now()).num_seconds();
+    assert!(
+        (50..=60).contains(&in_secs),
+        "the console asked to come back in 60s, not {in_secs}s"
+    );
+
+    // The identifier is stable: the next attempt asks for the same
+    // one, not for the name the node serves.
+    provider
+        .ensure_cert("www.example.com")
+        .await
+        .expect("the attempt finishes");
+    let bodies = dashboard.permit_bodies().await;
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    assert_eq!(bodies[1]["domain"], "example.com");
 }

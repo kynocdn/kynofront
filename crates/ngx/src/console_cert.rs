@@ -39,13 +39,24 @@ pub const CHALLENGES_PATH: &str = "certs/challenges";
 /// after at least this many seconds.
 pub const MIN_RETRY_AFTER_SECS: u64 = 60;
 
+/// The delay a node waits before it asks again after it found out
+/// that it cannot sign an identifier at all.
+///
+/// It is the delay the console's own `not_issuer` refusal carries:
+/// the operator has to add the domain row, and a node that asked
+/// every minute would only fill the log.
+pub const NOT_ISSUER_DELAY_SECS: u64 = 900;
+
 /// The material the node already holds for an identifier.
 ///
 /// The KynoCDN Console compares it with its own copy to decide
 /// whether a renewal is allowed: a node whose copy is not older than
-/// the central one may re-issue. Both fields are **optional** in the
-/// permit request — a node that holds nothing for the identifier (a
-/// first issuance) sends neither, and no digest is ever invented.
+/// the central one may re-issue.
+///
+/// Both fields are **optional in the permit request** — a node that
+/// holds nothing for the identifier (a first issuance) sends neither,
+/// and no digest is ever invented. The struct itself carries the
+/// values the node has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HeldMaterial {
     /// The SHA-256 hex digest of the blob, lowercase.
@@ -143,7 +154,7 @@ impl PermitAnswer {
         match self.reason.as_deref() {
             Some("held_by_other") => 60,
             Some("covered") => 300,
-            Some("not_issuer") => 900,
+            Some("not_issuer") => NOT_ISSUER_DELAY_SECS,
             Some("not_eligible") => 900,
             // A reason the node does not know: come back in five
             // minutes and see whether the console still says no.

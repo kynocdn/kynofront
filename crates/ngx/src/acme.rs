@@ -1747,7 +1747,9 @@ fn parse_blob_expiry(blob: &str) -> Result<DateTime<Utc>> {
 /// `example.com + www.example.com` imported from disk previously
 /// recorded only the filename's domain — operators couldn't tell the
 /// row covered `www.` too.
-fn parse_blob_metadata(blob: &str) -> Result<(DateTime<Utc>, DateTime<Utc>, Vec<String>)> {
+pub(crate) fn parse_blob_metadata(
+    blob: &str,
+) -> Result<(DateTime<Utc>, DateTime<Utc>, Vec<String>)> {
     let der = decode_leaf_cert_from_blob(blob)?;
     let (_, cert) = x509_parser::parse_x509_certificate(&der)
         .map_err(|e| anyhow::anyhow!("X509 parse: {}", e))?;
@@ -2206,6 +2208,32 @@ async fn run_hook(cmd: Option<&str>, domain: &str, cert_file: Option<&str>) -> a
     Ok(())
 }
 
+/// Whether a certificate row is due for another attempt.
+///
+/// The row's own schedule decides when the node comes back: the V5
+/// backoff for the failure states, and the KynoCDN Console's own
+/// delay for a row a refused permit left behind (issue #433). The
+/// schedule speaks whatever the row's status is — a row that keeps
+/// its `issued` status still has to wait for the console.
+///
+/// A row in a retryable failure state **without** a schedule is not
+/// due either: the operator owns that row until it is retried.
+fn is_due(row: &pangolin_core::types::Cert, now: DateTime<Utc>) -> bool {
+    match row.status {
+        pangolin_core::CertStatus::Failed
+        | pangolin_core::CertStatus::RateLimited
+        | pangolin_core::CertStatus::Skipped => row
+            .next_retry_at
+            .map(|t| t <= now)
+            .unwrap_or(false),
+        pangolin_core::CertStatus::Issued => row
+            .next_retry_at
+            .map(|t| t <= now)
+            .unwrap_or(true),
+        _ => true,
+    }
+}
+
 /// Runtime state for ACME: holds the `Arc<dyn DnsProvider>` registry (loaded
 /// from the `dns_providers` table) and exposes the startup scan + renew loop.
 ///
@@ -2265,9 +2293,9 @@ impl AcmeState {
     /// validator may hit a peer, and the peer pulls the answer from
     /// there.
     ///
-    /// The locks are taken in the order **publisher → client**:
-    /// `client()` reads the publisher before it takes the client
-    /// lock, and taking the two in opposite orders is a deadlock.
+    /// The locks are taken in the order **publisher → client**, and
+    /// neither lock is held while the other one is asked for: the two
+    /// functions cannot deadlock.
     pub async fn set_challenge_publisher(&self, publisher: Arc<dyn ChallengePublisher>) {
         *self.challenge_publisher.write().await = Some(publisher.clone());
         // A client that was already built has to learn about it too.
@@ -2320,10 +2348,10 @@ impl AcmeState {
 
     /// Build the AcmeClient (if not already built) and return an Arc clone.
     ///
-    /// The publisher is read **before** the client lock is taken: the
-    /// publisher lock and the client lock are taken in the opposite
-    /// order by `set_challenge_publisher`, and taking them in two
-    /// orders is a deadlock.
+    /// The publisher is read **before** the client lock is taken
+    /// (issue #433, R2): both functions take the publisher lock before
+    /// the client lock, and neither of them holds two locks at once,
+    /// so there is no deadlock to avoid.
     pub async fn client(&self, app: &App) -> anyhow::Result<Arc<AcmeClient>> {
         let publisher = self.challenge_publisher.read().await.clone();
         if let Some(c) = self.client.read().await.as_ref() {
@@ -2365,6 +2393,16 @@ impl AcmeState {
             arc.set_challenge_publisher(p);
         }
         *guard = Some(arc.clone());
+        drop(guard);
+        // The copy taken above may be stale: a publisher installed
+        // while the client was built is not in it, and
+        // `set_challenge_publisher` stores the publisher first and
+        // looks for a client afterwards — it found none. The publisher
+        // is read again here, now that the client is stored, so the
+        // two sides cannot miss each other.
+        if let Some(p) = self.challenge_publisher.read().await.clone() {
+            arc.set_challenge_publisher(p);
+        }
         Ok(arc)
     }
 
@@ -2393,11 +2431,13 @@ impl AcmeState {
         {
             // Skip certs the loop must not touch. Three cases:
             //
-            //  1. `Failed` / `RateLimited` / `Skipped` rows whose
-            //     `next_retry_at` is in the future. The V5 backoff
-            //     schedule (rate-limit hint for `RateLimited`,
-            //     exponential cap for `Transient → Failed`, far-future
-            //     for `Skipped`) drives when to wake up.
+            //  1. Rows whose `next_retry_at` is in the future. The
+            //     V5 backoff schedule (rate-limit hint for
+            //     `RateLimited`, exponential cap for `Transient →
+            //     Failed`, far-future for `Skipped`) drives when to
+            //     wake up — and so does the KynoCDN Console's own
+            //     delay on a row a refused permit left behind
+            //     (issue #433), whatever the row's status is.
             //
             //  2. `Permanent` rows. The classifier said "no retry
             //     helps" (rejectedIdentifier, caa, unauthorized,
@@ -2427,24 +2467,16 @@ impl AcmeState {
                     );
                     continue;
                 }
-                // Failure in a retryable state but not yet due.
-                if matches!(
-                    c.status,
-                    pangolin_core::CertStatus::Failed
-                        | pangolin_core::CertStatus::RateLimited
-                        | pangolin_core::CertStatus::Skipped
-                ) {
-                    let now = chrono::Utc::now();
-                    let due = c.next_retry_at.map(|t| t <= now).unwrap_or(false);
-                    if !due {
-                        log::debug!(
-                            "ensure_certs({}): skipping — status={:?}, next_retry_at={:?}",
-                            d.domain,
-                            c.status,
-                            c.next_retry_at
-                        );
-                        continue;
-                    }
+                // Not due yet: the row's own schedule says when the
+                // node comes back — whatever the row's status is.
+                if !is_due(c, chrono::Utc::now()) {
+                    log::debug!(
+                        "ensure_certs({}): skipping — status={:?}, next_retry_at={:?}",
+                        d.domain,
+                        c.status,
+                        c.next_retry_at
+                    );
+                    continue;
                 }
             }
 
