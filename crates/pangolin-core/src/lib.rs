@@ -42,6 +42,7 @@ pub mod normalize;
 pub mod parse;
 pub mod pgl;
 pub mod pidfile;
+pub mod process_log;
 pub mod provider;
 pub mod proxy;
 pub mod ratelimit;

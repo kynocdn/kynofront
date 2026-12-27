@@ -24,7 +24,8 @@ use crate::index::TunnelClassification;
 use crate::log_broadcast::LogBroadcast;
 use crate::log_retention::{
     DEFAULT_LOG_ACCESS_RETENTION_DAYS, DEFAULT_LOG_BOT_RETENTION_DAYS,
-    DEFAULT_LOG_CLEANUP_INTERVAL_SECS, DEFAULT_LOG_REFERER_RETENTION_DAYS,
+    DEFAULT_LOG_CLEANUP_INTERVAL_SECS, DEFAULT_LOG_PROCESS_RETENTION_DAYS,
+    DEFAULT_LOG_REFERER_RETENTION_DAYS,
 };
 use crate::provider::{GlobalProviderConfig, GuardRejectionCounter, ProviderKey, ProviderRanges};
 use crate::ratelimit::RateLimiter;
@@ -325,6 +326,10 @@ fn default_system_config() -> SystemConfig {
         log_access_retention_days: DEFAULT_LOG_ACCESS_RETENTION_DAYS,
         log_bot_retention_days: DEFAULT_LOG_BOT_RETENTION_DAYS,
         log_referer_retention_days: DEFAULT_LOG_REFERER_RETENTION_DAYS,
+        // The process log's retention (issue #424): a month of the
+        // gateway's own diagnostics, like the bot and the referer
+        // stream.
+        log_process_retention_days: DEFAULT_LOG_PROCESS_RETENTION_DAYS,
         log_cleanup_interval_secs: DEFAULT_LOG_CLEANUP_INTERVAL_SECS,
         // The fallback is not a row the dashboard ever pushed, so it
         // is never "synchronised" (issue #273).
@@ -2329,11 +2334,16 @@ impl App {
     ///
     /// The directories live in the YAML configuration, so they are
     /// read once: only the retentions change at runtime (issue #406).
+    /// The process log's own file is the fourth target — it is
+    /// `None` when `log.file` is empty, because "stderr only" means
+    /// there is no file to roll and nothing to delete (issue #424).
     pub fn log_streams(&self) -> crate::log_retention::Streams {
         crate::log_retention::Streams {
             access_dir: self.config.log.access_log_dir.clone(),
             bot_dir: self.config.log.bot.dir.clone(),
             referer_dir: self.config.log.referer.dir.clone(),
+            process_log: (!self.config.log.file.is_empty())
+                .then(|| std::path::PathBuf::from(&self.config.log.file)),
         }
     }
 

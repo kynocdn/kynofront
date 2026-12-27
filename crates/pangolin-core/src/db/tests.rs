@@ -513,15 +513,16 @@ fn schema_version_table_tracks_applied_migrations() {
     // for issue #371; V22 extends the provider values to the whole
     // registry for issue #378; V23 adds the log-retention columns
     // for issue #406; V24 renames the api_config console columns and
-    // writes the default console address for issue #423.)
+    // writes the default console address for issue #423; V25 adds the
+    // process log's retention column for issue #424.)
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM refinery_schema_history", [], |r| {
             r.get(0)
         })
         .expect("refinery_schema_history must exist after migrate()");
     assert_eq!(
-        count, 24,
-        "expected V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22 + V23 + V24 to be applied"
+        count, 25,
+        "expected V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22 + V23 + V24 + V25 to be applied"
     );
 
     // Verify V2 is recorded.
@@ -1746,8 +1747,8 @@ fn the_v17_migration_upgrades_an_existing_row() {
 
     // The read reads the whole row, so the database has to be on
     // the latest schema — the later migrations do not touch the two
-    // counters (issue #406, R1).
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 23).unwrap();
+    // counters (issue #406, R1, issue #424, R1).
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 25).unwrap();
 
     let cfg = get_system_config(&conn).expect("the row survived");
     assert_eq!(cfg.provider, ProviderKey::Cloudflare);
@@ -1859,6 +1860,7 @@ fn a_corrupt_row_fails_the_write_instead_of_resetting_the_counters() {
         log_access_retention_days: 7,
         log_bot_retention_days: 30,
         log_referer_retention_days: 30,
+        log_process_retention_days: 30,
         log_cleanup_interval_secs: 3600,
         revision: 0,
         synced_revision: 0,
@@ -1902,6 +1904,7 @@ fn a_deleted_row_is_written_back() {
         log_access_retention_days: 7,
         log_bot_retention_days: 30,
         log_referer_retention_days: 30,
+        log_process_retention_days: 30,
         log_cleanup_interval_secs: 3600,
         revision: 0,
         synced_revision: 0,
@@ -2053,6 +2056,7 @@ fn system_config_update_round_trip() {
             log_access_retention_days: 7,
             log_bot_retention_days: 30,
             log_referer_retention_days: 30,
+            log_process_retention_days: 30,
             log_cleanup_interval_secs: 3600,
             revision: 0,
             synced_revision: 0,
@@ -2227,6 +2231,11 @@ fn the_migration_defaults_are_the_ones_the_code_carries() {
     assert_eq!(
         cfg.log_referer_retention_days,
         crate::log_retention::DEFAULT_LOG_REFERER_RETENTION_DAYS
+    );
+    assert_eq!(
+        cfg.log_process_retention_days,
+        crate::log_retention::DEFAULT_LOG_PROCESS_RETENTION_DAYS,
+        "a fresh database seeds the process log's retention (issue #424)"
     );
     assert_eq!(
         cfg.log_cleanup_interval_secs,

@@ -948,11 +948,15 @@ impl Default for BotLogConfig {
 /// Install the process-wide logger from a `LogConfig`.
 ///
 /// Honors `log.level` as the default filter and, if `log.file` is
-/// non-empty, tees stderr to that file (appending; the file handle
-/// is owned by `env_logger` for the process lifetime — external
-/// logrotate / journald handles retention). Shared by `ngx` and
-/// `tun` so the two binaries emit the same line format regardless
-/// of which one you're tailing.
+/// non-empty, tees stderr to that file. Shared by `ngx` and `tun`
+/// so the two binaries emit the same line format regardless of which
+/// one you're tailing.
+///
+/// The gateway owns the file handle, not `env_logger` (issue #424):
+/// the writer rolls the file at UTC midnight, and the cleanup worker
+/// deletes the rolled files. A file that cannot be opened is not an
+/// error — the logger falls back to stderr and the process keeps
+/// serving.
 pub fn init_logger(log_cfg: &LogConfig) {
     use std::io::Write;
 
@@ -961,13 +965,9 @@ pub fn init_logger(log_cfg: &LogConfig) {
     );
 
     if !log_cfg.file.is_empty() {
-        match std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_cfg.file)
-        {
-            Ok(file) => {
-                builder.target(env_logger::Target::Pipe(Box::new(file)));
+        match crate::process_log::ProcessLogWriter::open(Path::new(&log_cfg.file)) {
+            Ok(writer) => {
+                builder.target(env_logger::Target::Pipe(Box::new(writer)));
             }
             Err(e) => {
                 eprintln!(

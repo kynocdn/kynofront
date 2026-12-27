@@ -24,8 +24,27 @@ fn write_file(dir: &Path, name: &str) -> std::path::PathBuf {
 }
 
 /// The names of the files `expired_files` picked.
-fn expired_names(dir: &Path, prefix: &str, retain_days: u32) -> Vec<String> {
-    let mut names: Vec<String> = expired_files(dir, prefix, today(), retain_days)
+fn expired_names(dir: &Path, prefix: &'static str, retain_days: u32) -> Vec<String> {
+    let kind = TargetKind::Jsonl { prefix };
+    let mut names: Vec<String> = expired_files(dir, &kind, today(), retain_days)
+        .into_iter()
+        .map(|path| {
+            path.file_name()
+                .expect("a file name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// The names of the rolled files `expired_files` picked.
+fn expired_rolled_names(dir: &Path, base: &str, retain_days: u32) -> Vec<String> {
+    let kind = TargetKind::Rolled {
+        base: base.to_string(),
+    };
+    let mut names: Vec<String> = expired_files(dir, &kind, today(), retain_days)
         .into_iter()
         .map(|path| {
             path.file_name()
@@ -115,7 +134,15 @@ fn a_missing_directory_is_an_empty_list() {
     let missing = dir.path().join("never-written");
 
     assert!(
-        expired_files(&missing, ACCESS_PREFIX, today(), 7).is_empty(),
+        expired_files(
+            &missing,
+            &TargetKind::Jsonl {
+                prefix: ACCESS_PREFIX
+            },
+            today(),
+            7
+        )
+        .is_empty(),
         "a directory that does not exist is not an error"
     );
 }
@@ -131,7 +158,9 @@ async fn the_cleanup_pass_deletes_the_expired_files_only() {
     let stats = cleanup_pass(
         &[RetentionTarget {
             dir: dir.path().to_path_buf(),
-            prefix: ACCESS_PREFIX,
+            kind: TargetKind::Jsonl {
+                prefix: ACCESS_PREFIX,
+            },
             days: 7,
         }],
         today(),
@@ -161,17 +190,21 @@ async fn a_retention_of_zero_does_not_stop_the_other_streams() {
         &[
             RetentionTarget {
                 dir: access_dir.clone(),
-                prefix: ACCESS_PREFIX,
+                kind: TargetKind::Jsonl {
+                    prefix: ACCESS_PREFIX,
+                },
                 days: 0,
             },
             RetentionTarget {
                 dir: bot_dir.clone(),
-                prefix: BOT_PREFIX,
+                kind: TargetKind::Jsonl { prefix: BOT_PREFIX },
                 days: 7,
             },
             RetentionTarget {
                 dir: referer_dir.clone(),
-                prefix: REFERER_PREFIX,
+                kind: TargetKind::Jsonl {
+                    prefix: REFERER_PREFIX,
+                },
                 days: 7,
             },
         ],
@@ -216,6 +249,7 @@ fn the_targets_pair_every_stream_with_its_own_retention() {
         access_dir: "/var/log/access".into(),
         bot_dir: "/var/log/bots".into(),
         referer_dir: "/var/log/referers".into(),
+        process_log: None,
     };
     let cfg = SystemConfig {
         provider: crate::provider::ProviderKey::Direct,
@@ -227,6 +261,7 @@ fn the_targets_pair_every_stream_with_its_own_retention() {
         log_access_retention_days: 7,
         log_bot_retention_days: 30,
         log_referer_retention_days: 14,
+        log_process_retention_days: 30,
         log_cleanup_interval_secs: 3600,
         revision: 1,
         synced_revision: 0,
@@ -236,12 +271,22 @@ fn the_targets_pair_every_stream_with_its_own_retention() {
     let targets = streams.targets(&cfg);
 
     assert_eq!(targets.len(), 3, "one target per stream");
-    assert_eq!(targets[0].prefix, ACCESS_PREFIX);
+    assert_eq!(
+        targets[0].kind,
+        TargetKind::Jsonl {
+            prefix: ACCESS_PREFIX
+        }
+    );
     assert_eq!(targets[0].dir, Path::new("/var/log/access"));
     assert_eq!(targets[0].days, 7);
-    assert_eq!(targets[1].prefix, BOT_PREFIX);
+    assert_eq!(targets[1].kind, TargetKind::Jsonl { prefix: BOT_PREFIX });
     assert_eq!(targets[1].days, 30);
-    assert_eq!(targets[2].prefix, REFERER_PREFIX);
+    assert_eq!(
+        targets[2].kind,
+        TargetKind::Jsonl {
+            prefix: REFERER_PREFIX
+        }
+    );
     assert_eq!(targets[2].days, 14);
 }
 
@@ -287,6 +332,131 @@ fn touch(path: &Path) {
         .expect("open the file");
     file.set_modified(std::time::SystemTime::now())
         .expect("set the mtime");
+}
+
+/// The process log's rolled files are the fourth target: the file
+/// that crossed UTC midnight sits beside the active file and is
+/// deleted once it is older than the retention (issue #424, R7).
+#[tokio::test]
+async fn the_cleanup_pass_deletes_the_rolled_process_log_files() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let active = dir.path().join("pangolin.log");
+    let rolled = write_file(dir.path(), "pangolin.log.2026-12-18");
+    let kept = write_file(dir.path(), "pangolin.log.2026-12-24");
+
+    let stats = cleanup_pass(
+        &[RetentionTarget {
+            dir: dir.path().to_path_buf(),
+            kind: TargetKind::Rolled {
+                base: "pangolin.log".to_string(),
+            },
+            days: 7,
+        }],
+        today(),
+    )
+    .await;
+
+    assert_eq!(stats.deleted, 1, "the rolled file that fell out is deleted");
+    assert_eq!(stats.failed, 0, "nothing failed");
+    assert!(!rolled.exists(), "the expired rolled file is gone");
+    assert!(kept.exists(), "the rolled file inside the window is kept");
+    assert!(
+        !active.exists(),
+        "the active file is not a candidate — it carries no date"
+    );
+}
+
+/// A retention of zero keeps the rolled files forever: the process
+/// log's retention of 0 has the same contract as the streams' one
+/// (issue #424, R7).
+#[tokio::test]
+async fn a_retention_of_zero_keeps_the_rolled_process_log_files() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let rolled = write_file(dir.path(), "pangolin.log.2026-01-01");
+
+    let stats = cleanup_pass(
+        &[RetentionTarget {
+            dir: dir.path().to_path_buf(),
+            kind: TargetKind::Rolled {
+                base: "pangolin.log".to_string(),
+            },
+            days: 0,
+        }],
+        today(),
+    )
+    .await;
+
+    assert_eq!(stats.deleted, 0, "nothing is deleted");
+    assert!(rolled.exists(), "the rolled file is kept forever");
+}
+
+/// Only the rolled files are candidates: the active file and a file
+/// that merely starts with the same name are not (issue #424, R7).
+#[test]
+fn only_the_rolled_process_log_files_are_candidates() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    write_file(dir.path(), "pangolin.log");
+    write_file(dir.path(), "pangolin.log.2026-12-18");
+    write_file(dir.path(), "pangolin.log.2026-12-18.jsonl");
+    write_file(dir.path(), "pangolin.log.bak");
+    write_file(dir.path(), "other.log.2026-12-18");
+
+    assert_eq!(
+        expired_rolled_names(dir.path(), "pangolin.log", 7),
+        vec!["pangolin.log.2026-12-18".to_string()],
+        "only the rolled file of the process log is a candidate"
+    );
+}
+
+/// The process log is only a target when the operator named a log
+/// file: "stderr only" means there is nothing to roll and nothing to
+/// delete (issue #424, R7).
+#[test]
+fn the_process_log_is_a_target_only_when_a_file_is_configured() {
+    let cfg = SystemConfig {
+        provider: crate::provider::ProviderKey::Direct,
+        pgl_headers_enabled: true,
+        client_ip_header: None,
+        client_country_header: None,
+        client_region_header: None,
+        origin_guard_enabled: false,
+        log_access_retention_days: 7,
+        log_bot_retention_days: 30,
+        log_referer_retention_days: 30,
+        log_process_retention_days: 30,
+        log_cleanup_interval_secs: 3600,
+        revision: 1,
+        synced_revision: 0,
+        updated_at: chrono::Utc::now(),
+    };
+
+    let without_a_file = Streams {
+        access_dir: "/var/log/access".into(),
+        bot_dir: "/var/log/bots".into(),
+        referer_dir: "/var/log/referers".into(),
+        process_log: None,
+    };
+    assert_eq!(
+        without_a_file.targets(&cfg).len(),
+        3,
+        "a gateway that logs to stderr has three targets"
+    );
+
+    let with_a_file = Streams {
+        process_log: Some("/var/log/pangolin.log".into()),
+        ..without_a_file
+    };
+    let targets = with_a_file.targets(&cfg);
+    assert_eq!(targets.len(), 4, "the process log is the fourth target");
+    assert_eq!(
+        targets[3].kind,
+        TargetKind::Rolled {
+            base: "pangolin.log".to_string()
+        },
+        "the rolled files carry the active file's name"
+    );
+    assert_eq!(targets[3].dir, Path::new("/var/log"));
+    assert_eq!(targets[3].days, 30, "the process log's own retention");
 }
 
 /// The documented defaults are the ones the row carries after the
