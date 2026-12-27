@@ -980,15 +980,52 @@ pub fn upsert_dns_provider(conn: &Connection, p: &DnsProvider) -> rusqlite::Resu
     Ok(())
 }
 
-/// Delete a DNS provider. Returns the number of rows affected (always 0 or 1).
+/// Create a DNS provider — but only when its name is free.
 ///
-/// Callers are responsible for transactionally clearing `domains.dns_provider`
-/// references *before* this is called — we do not use SQL-level ON DELETE
-/// SET NULL (the schema has no SQL FK on purpose). The admin route handler
-/// does this in a transaction.
-pub fn delete_dns_provider(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
-    let n = conn.execute("DELETE FROM dns_providers WHERE name = ?1", params![name])?;
+/// The name is the credential's key, so a name that is taken is not
+/// overwritten: the database itself refuses the insert
+/// (`ON CONFLICT DO NOTHING`). Deciding it here rather than in a
+/// prior read closes the window in which two creates of the same name
+/// both believe the name is free (issue #432).
+///
+/// Returns `false` when the name was taken and nothing was written.
+pub fn create_dns_provider(conn: &Connection, p: &DnsProvider) -> rusqlite::Result<bool> {
+    let n = conn.execute(
+        "INSERT INTO dns_providers (name, kind, enabled, config, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(name) DO NOTHING",
+        params![
+            p.name,
+            p.kind.to_string(),
+            p.enabled as i32,
+            p.config,
+            p.created_at.to_rfc3339(),
+            p.updated_at.to_rfc3339(),
+        ],
+    )?;
     Ok(n > 0)
+}
+
+/// Delete a DNS provider **and** the domains that referenced it.
+///
+/// The two statements run in one transaction: a domain that pointed at
+/// the provider must not keep its name after the provider row is gone.
+/// The name is the provider's key, and a provider created under that
+/// name later would silently inherit those domains (issue #432).
+///
+/// The schema has no SQL foreign key on purpose, so the references are
+/// cleared by hand — there is no ON DELETE SET NULL to fall back on.
+///
+/// Returns the number of domains that were unlinked.
+pub fn delete_dns_provider_txn(conn: &Connection, name: &str) -> rusqlite::Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    let unlinked = tx.execute(
+        "UPDATE domains SET dns_provider = NULL WHERE dns_provider = ?1",
+        params![name],
+    )?;
+    tx.execute("DELETE FROM dns_providers WHERE name = ?1", params![name])?;
+    tx.commit()?;
+    Ok(unlinked)
 }
 
 // ---- System config (singleton; V7) ----

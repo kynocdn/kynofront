@@ -343,6 +343,7 @@
   "dns.error.label_secret_key": "Secret Key",
   "dns.error.name_format": "名称只能是小写字母、数字、下划线或连字符（1-64 个字符）",
   "dns.error.name_required": "请填写名称",
+  "dns.error.name_taken": "已存在名为 {name} 的 DNS 服务商，请到 /dns/{name}/edit 修改它。",
   "dns.error.secret_id_required": "请填写 Secret ID",
   "dns.form.access_key_id": "Access Key ID",
   "dns.form.access_key_secret": "Access Key Secret",

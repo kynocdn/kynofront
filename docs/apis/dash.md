@@ -390,9 +390,9 @@ it.
 | `POST` | `/api/v1/domains` | full replace |
 | `PUT` | `/api/v1/domains/{domain}` | full replace |
 | `DELETE` | `/api/v1/domains/{domain}` | idempotent |
-| `POST` | `/api/v1/dns_providers` | full replace |
-| `PUT` | `/api/v1/dns_providers/{name}` | full replace |
-| `DELETE` | `/api/v1/dns_providers/{name}` | idempotent |
+| `POST` | `/api/v1/dns_providers` | **create or replace**, keyed by the name |
+| `PUT` | `/api/v1/dns_providers/{name}` | **create or replace**, keyed by the name |
+| `DELETE` | `/api/v1/dns_providers/{name}` | idempotent (unlinks the domains) |
 | `POST` | `/api/v1/tun` | full replace |
 | `PUT` | `/api/v1/tun/{name}` | full replace |
 | `DELETE` | `/api/v1/tun/{name}` | idempotent |
@@ -513,8 +513,47 @@ is never part of any answer.
 
 The credential fields depend on the kind: `api_token` (Cloudflare),
 `access_key_id` / `access_key_secret` / `region` (Aliyun),
-`secret_id` / `secret_key` (Tencent). A credential the body omits
-keeps the stored one.
+`secret_id` / `secret_key` (Tencent).
+
+**The name is the key.** A write matches the stored credential by the
+name it carries — `POST` by the name in the body, `PUT` by the name in
+the path (the body's `name` is ignored). There is no second identity
+and no separate "is this a create or an update" question: the write
+creates the credential when the name is not taken and replaces it when
+it is.
+
+| answer | when |
+| --- | --- |
+| `201` | the write created the credential |
+| `200` | the write replaced the credential |
+
+A create needs the `kind` and that kind's credentials; a replacement
+keeps every field the body omits:
+
+| field | the body omits it, on a create | on a replacement |
+| --- | --- | --- |
+| `kind` | **refused** — `422 dns_provider_invalid` | the stored kind |
+| `enabled` | `true` | the stored value |
+| `api_token` (Cloudflare) | **refused** — `422 dns_provider_invalid` | the stored secret |
+| `access_key_id`, `access_key_secret` (Aliyun) | **refused** — `422 dns_provider_invalid` | the stored values |
+| `region` (Aliyun) | `cn-hangzhou` | the stored region |
+| `secret_id`, `secret_key` (Tencent) | **refused** — `422 dns_provider_invalid` | the stored values |
+
+An empty string counts as an omitted field: it keeps the stored value.
+A write that changes the `kind` needs the credentials of the **new**
+kind — the stored blob belongs to the stored one.
+
+The two writes never answer `409 dns_provider_exists` and never
+`404 dns_provider_not_found`: a credential is written by its name, and
+the name decides whether the write creates it or replaces it. The read
+`GET /api/v1/dns_providers/{name}` still answers `404
+dns_provider_not_found` for a credential the node does not hold.
+
+A `DELETE` takes the credential **and** the domains that referenced it
+with it, in one transaction: the name is the key, and a domain that
+kept the name of a deleted credential would be picked up by the next
+credential created under that name. The delete is idempotent — a
+credential the node does not hold is still a `200`.
 
 ### `TunView`
 
@@ -1048,7 +1087,7 @@ a hit costs no round trip and has no race.
 
 ## The write semantics
 
-Two rules, and the resource decides which one applies:
+Three rules, and the resource decides which one applies:
 
 - **replace** — the body is the final set. An entry the body omits is
   **removed**. `site_rate_limit_bots` and `site_origin_allow`.
@@ -1056,10 +1095,17 @@ Two rules, and the resource decides which one applies:
   optional field the body omits is cleared or falls back to its
   default. Everything else, including the two global singletons
   `system_config` and `badbots_config` (issue #273).
+- **create or replace, keyed by the name** — the DNS provider
+  credentials. The name is the key, so the write matches the stored
+  row by the name it carries: the row was not there and the write
+  creates it (`201`), the row was there and the write replaces it
+  (`200`). A field the body omits keeps the stored value on a
+  replacement; a create needs the `kind` and that kind's credentials
+  (issue #432).
 
-There is **no merge** any more. Until v3 the two global singletons were
-merged — a field the body omitted kept the stored value — and the two
-writers of those rows each changed half of them. The KynoCDN Console is now
+There is **no merge** in the two global singletons any more. Until v3
+they were merged — a field the body omitted kept the stored value — and
+the two writers of those rows each changed half of them. The KynoCDN Console is now
 the single source of truth: what it pushes is what the node gets.
 
 The API validates through the **admin UI's own parsers**, so a body
@@ -1068,7 +1114,7 @@ message. What differs is only what an omitted field means.
 
 ### The exceptions
 
-Three places keep the stored value instead of clearing it, because
+Four places keep the stored value instead of clearing it, because
 clearing it would be a trap:
 
 - **`enabled`** (a site and a domain) — an omitted `enabled` keeps the
@@ -1085,6 +1131,10 @@ clearing it would be a trap:
   `abuseipdb_api_key` or `crowdsec_api_key` keeps the stored key. A
   credential is write-only: the KynoCDN Console only ever sees *whether* a
   key is configured, so it could never restore a key it has not read.
+- **The DNS provider credentials** — the same reason (issue #432). A
+  write that leaves a credential field out keeps the stored one, and a
+  replacement never clears a secret the KynoCDN Console cannot read
+  back.
 
 A `PUT` of a per-site sub-resource for a site that does not exist is
 a `404 site_not_found`: the sub-resource tables carry no foreign key,
@@ -1499,6 +1549,25 @@ built-in console address into every row that carries none, so the
 column never holds an empty value. There is no downgrade path: the
 previous release selects the old columns, so a rollback has to restore
 the database from a backup.
+
+#### The DNS provider credentials are keyed by their name (issue #432)
+
+`POST /api/v1/dns_providers` and `PUT /api/v1/dns_providers/{name}`
+answer `201` or `200` now — never `409 dns_provider_exists` and never
+`404 dns_provider_not_found`. A write matches the stored credential by
+the name it carries and creates it (`201`) or replaces it (`200`); a
+replacement keeps every field the body omits.
+
+**The protocol version does not move.** The change is a **widening**:
+the two answers that used to be errors are successes now, and a KynoCDN
+Console reads the status code, not the error code. A console that read
+the `409` as "the write already landed" keeps working, and one that
+read the `404` as a failure stops failing. The request shape, the
+canonical string and the signature are untouched.
+
+The `DELETE` answers `200` as it always did, and it now unlinks the
+domains that referenced the credential in the same transaction — the
+same rule the admin UI's own delete applies.
 
 #### Additive changes that did not move the version
 

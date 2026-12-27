@@ -124,7 +124,7 @@ be one of several SANs of the same certificate.
 | `created_at` | TEXT NOT NULL | RFC-3339 UTC creation timestamp. |
 | `sans` | TEXT NOT NULL DEFAULT `'[]'` | JSON array of the certificate's subject alternative names. |
 | `source` | TEXT NOT NULL DEFAULT `'manual'` | Where the blob came from: `acme` when the gateway issued it, `manual` when the operator uploaded it, `central` when the KynoCDN Console handed it down to a cluster node (issue #371). The column is an unconstrained TEXT — the third value needed no migration. |
-| `acme_dns_provider` | TEXT | The DNS provider the order used, when it used one. |
+| `acme_dns_provider` | TEXT | The DNS provider the order used, when it used one — the **name** of the credential in [`dns_providers`](#dns_providers), not the kind. |
 | `acme_account_id` | TEXT | The ACME account URL or id the order belongs to. |
 | `issued_at` | INTEGER NOT NULL DEFAULT 0 | Unix timestamp (seconds) of the issuance. |
 | `status` | TEXT NOT NULL DEFAULT `'issued'` | The issuance lifecycle: `pending`, `issuing`, `issued`, `failed` or `skipped`. |
@@ -153,6 +153,11 @@ The registry of DNS accounts the gateway may use for DNS-01 challenges.
 
 The credentials are stored in plaintext. Treat the database file as a
 secret.
+
+The `name` is the credential's key: one name holds one credential, and
+`domains.dns_provider` points at it by that name. A write matches the
+row by the name it carries, and deleting a credential unlinks the
+domains that pointed at it (issue #432).
 
 ## `system_config`
 

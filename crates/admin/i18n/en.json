@@ -343,6 +343,7 @@
   "dns.error.label_secret_key": "Secret Key",
   "dns.error.name_format": "Use 1–64 lowercase letters, digits, underscores, or hyphens.",
   "dns.error.name_required": "Name is required",
+  "dns.error.name_taken": "A DNS provider named '{name}' already exists. Edit it at /dns/{name}/edit instead of creating a second one.",
   "dns.error.secret_id_required": "Secret ID is required",
   "dns.form.access_key_id": "Access Key ID",
   "dns.form.access_key_secret": "Access Key Secret",

@@ -352,11 +352,24 @@ managed in the admin UI under **DNS Providers** and stored in the
 
 | Column      | Type    | Notes |
 | ----------- | ------- | ----- |
-| `name`      | `string` (PK) | Display name. |
+| `name`      | `string` (PK) | The credential's key — one name, one credential. `domains.dns_provider` points at it. |
 | `kind`      | `string` | `cloudflare` / `aliyun` / `tencent`. |
 | `enabled`   | `bool`   | Default `true`. Disabled rows are kept but never consulted by ACME. |
 | `config`    | `string` (JSON) | Kind-specific credential blob. Stored in plaintext in SQLite; restrict DB file permissions and disk access. |
 | `created_at` / `updated_at` | `string` | ISO-8601 timestamps. |
+
+**The name is the key.** One name holds exactly one credential, and
+every path that writes it matches the row by that name: the admin UI
+refuses to create a second credential under a name that is taken (the
+one that is there is edited instead), and the management API creates
+the credential when the name is free and replaces it when it is taken.
+Deleting a credential unlinks the domains that pointed at it in the
+same transaction, so a name never outlives the credential it named.
+
+A credential field a write does not carry keeps the stored value: the
+edit form renders a stored secret as a mask, and a mask — like a
+cleared field — is not a credential. A save therefore cannot silently
+strip a credential; it takes the stored one with it.
 
 Shape of the `config` JSON per kind:
 

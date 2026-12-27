@@ -8,6 +8,7 @@
 //! | resource | semantics |
 //! | --- | --- |
 //! | `site_rate_limit_bots`, `site_origin_allow` | **replace** |
+//! | `dns_providers` | **create or replace**, keyed by the name |
 //! | everything else | **full replace** |
 //!
 //! The two global singletons (`system_config`, `badbots_config`) are a
@@ -447,18 +448,82 @@ pub async fn delete_domain(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
 
 // ── DNS providers ───────────────────────────────────────────────────────
 
-/// `POST /api/v1/dns_providers`
+/// `POST /api/v1/dns_providers` — create or replace, keyed by the name.
+///
+/// The name is the credential's key: the write matches the stored row
+/// by the name the body carries, creates the row when there is none
+/// and replaces it when there is one (issue #432).
 pub async fn create_dns_provider(ctx: &Ctx<'_>) -> ApiResponse {
     let dto: DnsProviderDto = match ctx.json_body() {
         Ok(d) => d,
         Err(e) => return ApiResponse::error(&e),
     };
     let name = dto.name.clone().unwrap_or_default();
-    let params = dto.to_params();
+    write_dns_provider(ctx, &name, dto).await
+}
+
+/// `PUT /api/v1/dns_providers/{name}` — create or replace, keyed by the path.
+///
+/// The body's `name` is ignored: the path names the credential the
+/// write is about (issue #432).
+pub async fn update_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
+    let dto: DnsProviderDto = match ctx.json_body() {
+        Ok(d) => d,
+        Err(e) => return ApiResponse::error(&e),
+    };
+    write_dns_provider(ctx, name, dto).await
+}
+
+/// Write a DNS provider credential under `name`.
+///
+/// The name is the credential's key, so the write matches the stored
+/// row by it: there is no second identity and no separate "is this a
+/// create or an update" question. The row was not there → the write
+/// creates it (`201`) and the body has to carry the kind and that
+/// kind's credentials. The row was there → the write replaces it
+/// (`200`) and every field the body omits keeps the stored value.
+///
+/// The `kind` and the `enabled` flag are resolved **before** the
+/// parse, because the parameter map cannot tell "absent" from
+/// "explicitly false" (see `put_presence_flag`): an omitted flag and
+/// an explicit `false` have to end up differently.
+///
+/// The name the write is about is the path's on an update and the
+/// body's on a create — the body never moves a credential.
+async fn write_dns_provider(ctx: &Ctx<'_>, name: &str, dto: DnsProviderDto) -> ApiResponse {
+    // The read decides whether the write creates the credential or
+    // replaces it, so a failed read is an error and not "the row is
+    // not there": a write that took the create branch on a failed
+    // read would answer `201` for a credential that was replaced.
+    let existing = {
+        let key = name.to_string();
+        match ctx
+            .state
+            .app
+            .with_db_res(move |db| pangolin_core::db::get_dns_provider(db, &key))
+            .await
+        {
+            Ok(row) => row,
+            Err(e) => return ApiResponse::error(&read::database_read_error(e)),
+        }
+    };
+    let mut params = dto.to_params();
+    let enabled = match &existing {
+        Some(row) => {
+            // A replacement that does not mention the kind keeps the
+            // stored one: the stored credentials belong to it.
+            if dto.kind.is_none() {
+                params.insert("kind".into(), row.kind.to_string());
+            }
+            dto.enabled.unwrap_or(row.enabled)
+        }
+        // A create without the flag means "enabled".
+        None => dto.enabled.unwrap_or(true),
+    };
     let parsed = match admin::routes::dns::mutate::parse_dns_provider_form(
         &params,
-        &name,
-        None,
+        name,
+        existing.as_ref(),
         // The API is a machine-facing surface: its JSON error bodies
         // stay in English.
         admin::i18n::Lang::En,
@@ -468,28 +533,16 @@ pub async fn create_dns_provider(ctx: &Ctx<'_>) -> ApiResponse {
             return ApiResponse::error(&ApiError::unprocessable("dns_provider_invalid", msg, None));
         }
     };
-    {
-        let name = parsed.name.clone();
-        let exists = ctx
-            .state
-            .app
-            .with_db_or(move |db| {
-                pangolin_core::db::get_dns_provider(db, &name)
-                    .unwrap_or(None)
-                    .is_some()
-            })
-            .await;
-        if exists {
-            return ApiResponse::error(&read::dns_provider_exists(&parsed.name));
-        }
-    }
     let now = chrono::Utc::now();
     let provider = pangolin_core::types::DnsProvider {
         name: parsed.name,
         kind: parsed.kind,
-        enabled: dto.enabled.unwrap_or(parsed.enabled),
+        // The parser reads the flag by presence — the admin form's
+        // checkbox — so the effective value is the one resolved
+        // above, not `parsed.enabled`.
+        enabled,
         config: parsed.config,
-        created_at: now,
+        created_at: existing.as_ref().map(|p| p.created_at).unwrap_or(now),
         updated_at: now,
     };
     {
@@ -504,74 +557,36 @@ pub async fn create_dns_provider(ctx: &Ctx<'_>) -> ApiResponse {
         }
     }
     ctx.state.app.reload_indexes().await;
-    ApiResponse::json_of(201, &crate::dto::views::DnsProviderView::of(&provider))
+    // The write created the credential or replaced it — the status
+    // says which. A replacement overwrites the credentials the
+    // operator may have set locally, so it leaves a trace in the
+    // log.
+    let status = if existing.is_some() {
+        log::info!("api: the DNS provider '{name}' was replaced");
+        200
+    } else {
+        201
+    };
+    ApiResponse::json_of(status, &crate::dto::views::DnsProviderView::of(&provider))
 }
 
-/// `PUT /api/v1/dns_providers/{name}`
-pub async fn update_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
-    let dto: DnsProviderDto = match ctx.json_body() {
-        Ok(d) => d,
-        Err(e) => return ApiResponse::error(&e),
-    };
-    let existing = {
-        let key = name.to_string();
-        ctx.state
-            .app
-            .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
-            .await
-    };
-    let Some(existing) = existing else {
-        return ApiResponse::error(&ApiError::not_found(
-            "dns_provider_not_found",
-            format!("no DNS provider named '{name}'"),
-        ));
-    };
-    let params = dto.to_params();
-    let parsed = match admin::routes::dns::mutate::parse_dns_provider_form(
-        &params,
-        name,
-        Some(&existing),
-        // The API is a machine-facing surface: its JSON error
-        // bodies stay in English.
-        admin::i18n::Lang::En,
-    ) {
-        Ok(p) => p,
-        Err(msg) => {
-            return ApiResponse::error(&ApiError::unprocessable("dns_provider_invalid", msg, None));
-        }
-    };
-    let provider = pangolin_core::types::DnsProvider {
-        name: parsed.name,
-        kind: parsed.kind,
-        enabled: dto.enabled.unwrap_or(parsed.enabled),
-        config: parsed.config,
-        created_at: existing.created_at,
-        updated_at: chrono::Utc::now(),
-    };
+/// `DELETE /api/v1/dns_providers/{name}` — idempotent.
+///
+/// The credential and the domains that referenced it go together, in
+/// one transaction: the name is the credential's key, and a domain
+/// that kept the name of a deleted credential would be picked up by
+/// the next credential created under that name (issue #432).
+pub async fn delete_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
     {
-        let provider_for_db = provider.clone();
+        let key = name.to_string();
         let written = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::upsert_dns_provider(db, &provider_for_db))
+            .with_db_res(move |db| pangolin_core::db::delete_dns_provider_txn(db, &key))
             .await;
         if let Err(e) = written {
             return ApiResponse::error(&read::database_error(e));
         }
-    }
-    ctx.state.app.reload_indexes().await;
-    ApiResponse::json_of(200, &crate::dto::views::DnsProviderView::of(&provider))
-}
-
-/// `DELETE /api/v1/dns_providers/{name}` — idempotent.
-pub async fn delete_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
-    {
-        let key = name.to_string();
-        let _ = ctx
-            .state
-            .app
-            .with_db_res(move |db| pangolin_core::db::delete_dns_provider(db, &key))
-            .await;
     }
     ctx.state.app.reload_indexes().await;
     ApiResponse::json_of(200, &serde_json::json!({ "name": name, "deleted": true }))

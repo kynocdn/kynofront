@@ -1629,8 +1629,37 @@ fn dns_provider_upsert_and_list() {
     assert_eq!(back.created_at, dt("2026-01-01T00:00:00+00:00"));
 }
 
+/// A create does not overwrite a credential that is already there.
+///
+/// The name is the credential's key, and the **database** — not a read
+/// that happened before the write — decides whether the name is free
+/// (issue #432).
 #[test]
-fn dns_provider_delete() {
+fn dns_provider_create_refuses_a_name_that_is_taken() {
+    let conn = make_conn();
+    let p = DnsProvider {
+        name: "main-cf".into(),
+        kind: DnsProviderKind::Cloudflare,
+        enabled: true,
+        config: r#"{"api_token":"first"}"#.into(),
+        created_at: dt("2026-01-01T00:00:00+00:00"),
+        updated_at: dt("2026-01-01T00:00:00+00:00"),
+    };
+    assert!(create_dns_provider(&conn, &p).unwrap());
+    let mut second = p.clone();
+    second.config = r#"{"api_token":"second"}"#.into();
+    assert!(!create_dns_provider(&conn, &second).unwrap());
+    let back = get_dns_provider(&conn, "main-cf").unwrap().unwrap();
+    assert_eq!(back.config, r#"{"api_token":"first"}"#);
+}
+
+/// Deleting a provider unlinks the domains that pointed at it.
+///
+/// The name is the provider's key: a domain that keeps the name of a
+/// deleted provider would be picked up by the next provider created
+/// under that name (issue #432).
+#[test]
+fn dns_provider_delete_unlinks_the_domains_that_referenced_it() {
     let conn = make_conn();
     let p = DnsProvider {
         name: "main-cf".into(),
@@ -1641,8 +1670,28 @@ fn dns_provider_delete() {
         updated_at: dt("2026-01-01T00:00:00+00:00"),
     };
     upsert_dns_provider(&conn, &p).unwrap();
-    assert!(delete_dns_provider(&conn, "main-cf").unwrap());
-    assert!(!delete_dns_provider(&conn, "main-cf").unwrap());
+    let d = Domain {
+        domain: "example.com".into(),
+        site_name: "site".into(),
+        enabled: true,
+        auto_issue: true,
+        dns_provider: Some("main-cf".into()),
+        challenge_kind: None,
+        created_at: dt("2026-01-01T00:00:00+00:00"),
+    };
+    upsert_domain(&conn, &d).unwrap();
+
+    assert_eq!(delete_dns_provider_txn(&conn, "main-cf").unwrap(), 1);
+    assert!(get_dns_provider(&conn, "main-cf").unwrap().is_none());
+    assert!(
+        get_domain(&conn, "example.com")
+            .unwrap()
+            .unwrap()
+            .dns_provider
+            .is_none()
+    );
+    // The delete is idempotent: the second one unlinks nothing.
+    assert_eq!(delete_dns_provider_txn(&conn, "main-cf").unwrap(), 0);
 }
 
 #[test]
