@@ -329,11 +329,12 @@
     var btn = e.target.closest('[data-test-connection]');
     if (!btn) return;
     e.preventDefault();
-    // The Test button lives OUTSIDE the create form (so the page only has
-    // a single submit-capable form and Chrome stops warning about
-    // "multiple forms"). Scope the lookup to the same <main> as the button
-    // so it cannot accidentally pick up a future form on the page that
-    // isn't the create form for this DNS provider.
+    // The Test button lives in the page's title row (issue #422), outside
+    // the form. It reads the form's inputs by name, so the lookups are
+    // scoped to the button's own <main>: the button has to stay in the
+    // same <main> as the DNS provider's form, and the verdict it writes
+    // has to be in that <main> too. The fallback to `document` covers a
+    // page that has no <main> at all.
     var scope = btn.closest('main') || document;
     var form = scope.querySelector('form[data-dns-form]');
     if (!form) return;

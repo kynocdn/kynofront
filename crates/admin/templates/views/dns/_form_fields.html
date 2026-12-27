@@ -11,38 +11,23 @@
    make the operator click once more to reach the credentials. The kind
    radio group still switches the credential panel (assets/app.js).
 
-   The page sits on the **form header** skeleton: a page-level bar whose
+   The page sits on the **title row** skeleton: a page-level row whose
    right slot carries the form's buttons. See docs/admin/ui-ux.md.
 #}
 
-{# ── The form header ──────────────────────────────────────────────────────── #}
-<div data-form-header
-  class="mb-4 flex flex-wrap items-center justify-between gap-4">
-  <div data-form-header-nav class="min-w-0 flex-1"></div>
-  <div data-form-header-actions class="flex flex-wrap items-center justify-end gap-2">
-    {# The "test connection" button reads the form's inputs by name (see
-       app.js: the data-test-connection handler). It is a `type="button"`
-       without a `name`, so it never rides along with the submission. #}
-    <button type="button" data-test-connection class="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-      {{ lang.t("dns.test_connection") }}
-    </button>
-    <a href="/dns" class="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 transition-colors">{{ lang.t("common.cancel") }}</a>
-    <button type="submit" class="inline-flex items-center justify-center gap-2 rounded-lg bg-accent-500 hover:bg-accent-600 active:bg-accent-700 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:shadow-md hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 transition disabled:opacity-50 disabled:cursor-not-allowed">{% if is_edit %}{{ lang.t("common.update") }}{% else %}{{ lang.t("common.create") }}{% endif %}</button>
-  </div>
-</div>
-
-{# ── The error summary: right below the header ────────────────────────────── #}
-{# The markup lives in components/_error_summary.html — one component for
-   every form page (issue #396). #}
+{# ── The error summary: right below the title row ────────────────────────── #}
+{# The DNS form has no page-level navigation, so it carries no sticky bar:
+   the title row above carries the buttons (issue #422). The markup lives
+   in components/_error_summary.html — one component for every form page
+   (issue #396). #}
 {% include "components/_error_summary.html" %}
 
 {# The verdict of the "test connection" button sits directly under the
-   header, which carries the button: the answer lands where the
+   title row, which carries the button: the answer lands where the
    operator is looking, not below the fold at the bottom of the form.
 
    The container generates no box of its own (`display: contents`), so
-   the header's margin and the body's meet — the page reads the same
+   the title row's margin and the body's meet — the page reads the same
    whether the verdict is there or not, and the verdict itself is
    separated from both when it appears. #}
 <div id="test-result" data-test-target class="contents"></div>

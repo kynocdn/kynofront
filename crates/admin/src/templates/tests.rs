@@ -1,13 +1,27 @@
 use super::CertsNewTemplate;
+use super::DnsProvidersEditTemplate;
+use super::DnsProvidersNewTemplate;
+use super::DomainsEditTemplate;
+use super::DomainsNewTemplate;
 use super::LoginTemplate;
+use super::SettingsTemplate;
+use super::SitesEditTemplate;
 use super::SitesNewTemplate;
 use super::SitesTableView;
+use super::TunnelsEditTemplate;
+use super::TunnelsNewTemplate;
 use super::dashboard::ActivityRow;
 use super::dashboard::DashboardTemplate;
 use super::relative_time;
+use super::settings::BadbotsSettingsView;
+use super::settings::DashboardApiView;
+use super::settings::DashboardStatusView;
+use super::settings::LogDirsView;
+use super::settings::LogRetentionView;
 use crate::i18n::Lang;
 use askama::Template;
 use chrono::{Duration, Utc};
+use pangolin_core::ChannelState;
 use pangolin_core::ratelimit::RateLimitPolicy;
 use pangolin_core::types::HostMode;
 use pangolin_core::types::Site;
@@ -899,23 +913,30 @@ fn the_sites_list_truncates_a_long_backend_on_a_narrow_card() {
     );
 }
 
-/// The form header uses the list-page buttons, one row above the tabs.
-///
-/// A compact control on the tab row shared a baseline with the tabs.
-/// The page action is the same primary button the list pages use, and
-/// it sits above the underline row so the two stay distinct.
-#[test]
-fn the_form_header_buttons_match_the_list_page_and_sit_above_the_tabs() {
-    let certs = CertsNewTemplate {
-        error: None,
-        active_nav: "certs",
-        lang: Lang::En,
-    }
-    .render()
-    .expect("the certificate form renders");
-    assert_header_actions_match_the_list_page(&certs, "certificate");
+// ─── The title row (issue #422) ─────────────────────────────────────────────
 
-    let sites = SitesNewTemplate {
+/// The rendered HTML of every form page, with the page's path and the id
+/// of the form its buttons submit.
+///
+/// The pages carry the data they need to render and nothing else: the
+/// assertions below are about the page's shape, not about its content.
+fn every_form_page() -> Vec<(&'static str, &'static str, String)> {
+    vec![
+        ("/sites/new", "sites-form", sites_new()),
+        ("/sites/edit", "sites-form", sites_edit()),
+        ("/domains/new", "domains-form", domains_new()),
+        ("/domains/edit", "domains-form", domains_edit()),
+        ("/dns/new", "dns-form", dns_new()),
+        ("/dns/edit", "dns-form", dns_edit()),
+        ("/tun/new", "tun-form", tun_new()),
+        ("/tun/edit", "tun-form", tun_edit()),
+        ("/certs/new", "certs-form", certs_new()),
+        ("/settings", "settings-gateway-form", settings()),
+    ]
+}
+
+fn sites_new() -> String {
+    SitesNewTemplate {
         site: None,
         action: "create",
         error: None,
@@ -931,55 +952,319 @@ fn the_form_header_buttons_match_the_list_page_and_sit_above_the_tabs() {
         lang: Lang::En,
     }
     .render()
-    .expect("the site form renders");
-    assert_header_actions_match_the_list_page(&sites, "site");
-    // The `<noscript>` fallback names the tab hooks in its CSS rules, so a
-    // search in the raw HTML finds the rule, not the element.
-    let page = without_noscript(&sites);
-    let actions_at = page
-        .find("data-form-header-actions")
-        .expect("the site form carries its header actions");
-    let tabs_at = page
-        .find("data-tab-strip")
-        .expect("the site form carries its tab strip");
-    assert!(
-        actions_at < tabs_at,
-        "the site form buttons are not above the tabs: {page}"
-    );
-    let nav_tag = tag_of(&page, "data-form-header-nav");
-    assert!(
-        nav_tag.contains("border-b"),
-        "the site form lost the rule under the tabs: {nav_tag}"
-    );
-    let strip_tag = tag_of(&page, "data-tab-strip");
-    assert!(
-        !strip_tag.contains("border-b"),
-        "the tab strip still draws a second rule inside the header: {strip_tag}"
-    );
+    .expect("the site form renders")
 }
 
-/// The header actions are the list-page buttons, not a shorter chip.
-fn assert_header_actions_match_the_list_page(html: &str, page: &str) {
-    let actions_at = html
-        .find("data-form-header-actions")
-        .unwrap_or_else(|| panic!("the {page} form has no header actions"));
-    let actions = &html[actions_at..];
-    let actions = actions
-        .split("</div>")
+fn sites_edit() -> String {
+    SitesEditTemplate {
+        site: None,
+        action: "update",
+        error: None,
+        field_error: None,
+        active_nav: "sites",
+        tunnels: Vec::new(),
+        rate_limit: RateLimitPolicy::default(),
+        known_bots: Vec::new(),
+        rate_limit_bots: Default::default(),
+        provider_view: Default::default(),
+        providers: Vec::new(),
+        active_tab: "basic",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the site form renders")
+}
+
+fn domains_new() -> String {
+    DomainsNewTemplate {
+        sites: Vec::new(),
+        dns_providers: Vec::new(),
+        error: None,
+        active_nav: "domains",
+        preselected_site: None,
+        preselected_site_name: None,
+        dns_provider_value: String::new(),
+        auto_issue_checked: true,
+        edit_domain: None,
+        current_auto_issue: false,
+        enabled_checked: true,
+        challenge_kind_value: String::new(),
+        action: "create",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the domain form renders")
+}
+
+fn domains_edit() -> String {
+    DomainsEditTemplate {
+        sites: Vec::new(),
+        dns_providers: Vec::new(),
+        error: None,
+        active_nav: "domains",
+        preselected_site: None,
+        preselected_site_name: None,
+        dns_provider_value: String::new(),
+        auto_issue_checked: true,
+        edit_domain: Some("example.com".to_string()),
+        current_auto_issue: false,
+        enabled_checked: true,
+        challenge_kind_value: String::new(),
+        action: "update",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the domain form renders")
+}
+
+fn dns_new() -> String {
+    DnsProvidersNewTemplate {
+        provider: None,
+        is_edit: false,
+        error: None,
+        active_nav: "dns",
+        cf_token: None,
+        cf_token_set: false,
+        aliyun_ak_id: None,
+        aliyun_ak_secret: None,
+        aliyun_ak_secret_set: false,
+        aliyun_region: None,
+        tencent_secret_id: None,
+        tencent_secret_key: None,
+        tencent_secret_key_set: false,
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the DNS form renders")
+}
+
+fn dns_edit() -> String {
+    DnsProvidersEditTemplate {
+        provider: None,
+        is_edit: true,
+        error: None,
+        active_nav: "dns",
+        cf_token: None,
+        cf_token_set: false,
+        aliyun_ak_id: None,
+        aliyun_ak_secret: None,
+        aliyun_ak_secret_set: false,
+        aliyun_region: None,
+        tencent_secret_id: None,
+        tencent_secret_key: None,
+        tencent_secret_key_set: false,
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the DNS form renders")
+}
+
+fn tun_new() -> String {
+    TunnelsNewTemplate {
+        tun: None,
+        action: "create",
+        error: None,
+        active_nav: "tun",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the tunnel form renders")
+}
+
+fn tun_edit() -> String {
+    TunnelsEditTemplate {
+        tun: None,
+        action: "update",
+        error: None,
+        active_nav: "tun",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the tunnel form renders")
+}
+
+fn certs_new() -> String {
+    CertsNewTemplate {
+        error: None,
+        active_nav: "certs",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the certificate form renders")
+}
+
+fn settings() -> String {
+    SettingsTemplate {
+        provider: "",
+        providers: Vec::new(),
+        pgl_headers_enabled: true,
+        client_ip_header: "",
+        client_country_header: "",
+        client_region_header: "",
+        origin_guard_enabled: false,
+        provider_ranges: Vec::new(),
+        guard_rejections: 0,
+        updated_at: String::new(),
+        revision: 0,
+        synced_revision: 0,
+        log_retention: LogRetentionView {
+            access_retention_days: 0,
+            bot_retention_days: 0,
+            referer_retention_days: 0,
+            cleanup_interval_secs: 0,
+            max_retention_days: 0,
+            dirs: LogDirsView {
+                access: String::new(),
+                bot: String::new(),
+                referer: String::new(),
+            },
+        },
+        badbots: BadbotsSettingsView {
+            enabled: false,
+            evidence_policy: "strict",
+            abuseipdb_key_configured: false,
+            crowdsec_key_configured: false,
+            updated_at: String::new(),
+            revision: 0,
+            synced_revision: 0,
+        },
+        dashboard: DashboardApiView {
+            node_id: String::new(),
+            dash_api: String::new(),
+            effective_dash_api: String::new(),
+            node_key: String::new(),
+            has_node_key: false,
+            access_token: String::new(),
+            can_rotate: false,
+            is_cluster: false,
+            plaintext_remote: false,
+            notice: None,
+        },
+        dashboard_status: DashboardStatusView {
+            state: ChannelState::Offline,
+            last_handshake_at: String::new(),
+            last_error: String::new(),
+            configured: false,
+        },
+        active_tab: "gateway",
+        error: None,
+        badbots_error: None,
+        dashboard_error: None,
+        active_nav: "settings",
+        lang: Lang::En,
+    }
+    .render()
+    .expect("the settings page renders")
+}
+
+/// Is the attribute name that ends at `end` followed by a boundary?
+///
+/// The attribute name ends at the whitespace (or the quote) that follows
+/// it, so `data-form-toolbar` does not match `data-form-toolbar-actions`.
+fn hook_boundary(html: &str, end: usize) -> bool {
+    html[end..]
+        .chars()
         .next()
-        .expect("the actions slot is closed");
+        .map(|c| c.is_whitespace() || c == '"' || c == '\'' || c == '>')
+        .unwrap_or(true)
+}
+
+/// Where the attribute `name` starts on the page, if the page carries it.
+///
+/// The search is boundary-aware, so `data-form-header` never matches
+/// `data-form-header-nav`.
+fn find_hook(html: &str, name: &str) -> Option<usize> {
+    let mut at = 0usize;
+    while let Some(found) = html[at..].find(name) {
+        let start = at + found;
+        let end = start + name.len();
+        if hook_boundary(html, end) {
+            return Some(start);
+        }
+        at = end;
+    }
+    None
+}
+
+/// How many elements carry the attribute `name`.
+fn count_hooks(html: &str, name: &str) -> usize {
+    let mut count = 0usize;
+    let mut at = 0usize;
+    while let Some(found) = html[at..].find(name) {
+        let start = at + found;
+        let end = start + name.len();
+        if hook_boundary(html, end) {
+            count += 1;
+        }
+        at = end;
+    }
+    count
+}
+
+/// Does the markup carry the class `name`?
+///
+/// The class has to be a whole token: `border-b` is not the same class
+/// as `border-b-2`, and a plain substring search would not tell them
+/// apart.
+fn has_class(html: &str, name: &str) -> bool {
+    let mut at = 0usize;
+    while let Some(found) = html[at..].find(name) {
+        let start = at + found;
+        let end = start + name.len();
+        let before = html[..start]
+            .chars()
+            .next_back()
+            .map(|c| c.is_whitespace() || c == '"' || c == '\'')
+            .unwrap_or(true);
+        let after = html[end..]
+            .chars()
+            .next()
+            .map(|c| c.is_whitespace() || c == '"' || c == '\'')
+            .unwrap_or(true);
+        if before && after {
+            return true;
+        }
+        at = end;
+    }
+    false
+}
+
+/// The element that carries `marker`, with everything inside it, and
+/// where that element starts on the page.
+///
+/// The marker is found with the same boundary rule as `count_hooks`,
+/// so a prefix never matches a longer attribute name. The element is
+/// a `<div>`, so its closing tag is found by counting the nested
+/// `<div>` openings.
+fn region_of(html: &str, marker: &str) -> (usize, String) {
+    let at = find_hook(html, marker).unwrap_or_else(|| panic!("the page carries {marker}"));
+    let open = html[..at].rfind('<').unwrap_or(0);
+    let rest = &html[open..];
     assert!(
-        actions.contains("py-2.5") && actions.contains("shadow-sm"),
-        "the {page} form header buttons are not the list-page primary: {actions}"
+        rest.starts_with("<div"),
+        "the element that carries {marker} is not a <div>: {rest}"
     );
-    assert!(
-        !actions.contains("h-8"),
-        "the {page} form header still uses the compact button: {actions}"
-    );
-    assert!(
-        actions.contains("rounded-lg border"),
-        "the {page} form header cancel is not the secondary button: {actions}"
-    );
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while let Some(next) = rest[index..].find('<') {
+        let tag_at = index + next;
+        let tag_end = rest[tag_at..]
+            .find('>')
+            .unwrap_or_else(|| panic!("the tag is closed"))
+            + tag_at
+            + 1;
+        let tag = &rest[tag_at..tag_end];
+        if tag.starts_with("<div") {
+            depth += 1;
+        } else if tag.starts_with("</div") {
+            depth -= 1;
+            if depth == 0 {
+                return (open, rest[..tag_end].to_string());
+            }
+        }
+        index = tag_end;
+    }
+    panic!("the element that carries {marker} is closed")
 }
 
 /// The page's HTML without its `<noscript>` fallback block.
@@ -1000,19 +1285,258 @@ fn without_noscript(html: &str) -> String {
     out
 }
 
-/// The opening tag that carries the marker.
+/// Every form page opens with one **title row**: the heading and the
+/// form's buttons on one line.
 ///
-/// A marker at the end of the tag (`<div data-tab-strip>`) and one in the
-/// middle of it (`<div data-form-header-nav class="…">`) both yield the
-/// whole tag, so the classes on it can be read.
-fn tag_of(html: &str, marker: &str) -> String {
-    let at = html
-        .find(marker)
-        .unwrap_or_else(|| panic!("the page carries {marker}"));
-    let open = html[..at].rfind('<').unwrap_or(0);
-    let close = html[at..]
-        .find('>')
-        .map(|i| at + i + 1)
-        .unwrap_or(html.len());
-    html[open..close].to_string()
+/// The row replaced a title block above a row of buttons, and the two
+/// could not share a line: the operator's eye had to cross the whole
+/// page to find the save button.
+#[test]
+fn the_form_pages_put_their_title_and_their_buttons_on_one_row() {
+    for (path, form_id, html) in every_form_page() {
+        let page = without_noscript(&html);
+        assert_eq!(
+            count_hooks(&page, "data-form-toolbar"),
+            1,
+            "{path} must render exactly one title row: {page}"
+        );
+        let (toolbar_at, toolbar) = region_of(&page, "data-form-toolbar");
+        // The row is the list pages' toolbar recipe: one column on a
+        // narrow viewport, two on a wide one.
+        for class in [
+            "mt-2",
+            "mb-6",
+            "flex",
+            "flex-col",
+            "sm:flex-row",
+            "sm:items-center",
+            "sm:justify-between",
+            "gap-4",
+        ] {
+            assert!(
+                toolbar.contains(class),
+                "the title row of {path} lost the {class} class: {toolbar}"
+            );
+        }
+        // The heading and the buttons are both inside the row, and the
+        // heading comes first.
+        let heading_at = toolbar
+            .find("<h1")
+            .expect("the title row carries a heading");
+        let actions_at = toolbar
+            .find("data-form-toolbar-actions")
+            .expect("the title row carries the buttons");
+        assert!(
+            heading_at < actions_at,
+            "the heading of {path} must come before its buttons: {toolbar}"
+        );
+        // The heading is the list pages' heading.
+        assert!(
+            toolbar.contains("text-2xl md:text-3xl font-bold text-slate-900 dark:text-white"),
+            "the heading of {path} lost the list-page recipe: {toolbar}"
+        );
+        assert!(
+            toolbar.contains("text-slate-600 dark:text-slate-300 text-sm md:text-base mt-1"),
+            "the subtitle of {path} lost the list-page recipe: {toolbar}"
+        );
+        // The row sits **outside** the form: the heading is a page
+        // heading and the buttons are not inside the form. The page's
+        // own form has to start after the row ends — a row nested
+        // inside a form would put the form's own tag before it.
+        // (The layout carries a logout form of its own, so the page's
+        // form is found by its id, not by the first `<form`.)
+        let id_at = page
+            .find(&format!("id=\"{form_id}\""))
+            .expect("the page names its form");
+        let first_form_at = page[..id_at]
+            .rfind("<form")
+            .expect("the id sits on the form's own tag");
+        assert!(
+            toolbar_at + toolbar.len() <= first_form_at,
+            "the title row of {path} must sit outside its form: {page}"
+        );
+    }
+}
+
+/// The title row's buttons are the list pages' buttons.
+///
+/// The form's action reads as a page control: the same primary button
+/// the list pages use, with the cancel link beside it.
+#[test]
+fn the_form_toolbar_buttons_match_the_list_page() {
+    for (path, _, html) in every_form_page() {
+        let page = without_noscript(&html);
+        let (_, actions) = region_of(&page, "data-form-toolbar-actions");
+        assert!(
+            actions.contains("py-2.5") && actions.contains("shadow-sm"),
+            "the {path} buttons are not the list-page primary: {actions}"
+        );
+        assert!(
+            !actions.contains("h-8"),
+            "the {path} buttons still use the compact button: {actions}"
+        );
+    }
+}
+
+/// The pages that carry a cancel link use the secondary button, and the
+/// primary button is the rightmost control.
+///
+/// The settings page has no cancel link: its save key submits the open
+/// panel, and the panel is left with the page.
+#[test]
+fn the_form_toolbar_cancel_is_the_secondary_button() {
+    for (path, _, html) in every_form_page() {
+        if path == "/settings" {
+            continue;
+        }
+        let page = without_noscript(&html);
+        let (_, actions) = region_of(&page, "data-form-toolbar-actions");
+        assert!(
+            actions.contains("rounded-lg border"),
+            "the {path} cancel link is not the secondary button: {actions}"
+        );
+        // The primary button is the rightmost control: the cancel link
+        // sits to its left.
+        let cancel_at = actions
+            .find("<a ")
+            .expect("the buttons carry a cancel link");
+        let submit_at = actions
+            .find("type=\"submit\"")
+            .expect("the buttons carry a submit button");
+        assert!(
+            cancel_at < submit_at,
+            "the {path} cancel link must sit left of the submit button: {actions}"
+        );
+    }
+}
+
+/// The submit button is tied to its form with the HTML5 `form` attribute.
+///
+/// The title row lives outside the `<form>`, so the button cannot be a
+/// descendant of the form any more: the attribute is what makes the
+/// button submit that form — and it is what keeps the implicit
+/// submission (the Enter key in a field) working.
+#[test]
+fn the_form_pages_tie_their_submit_button_to_their_form() {
+    for (path, form_id, html) in every_form_page() {
+        let page = without_noscript(&html);
+        assert!(
+            page.contains(&format!("id=\"{form_id}\"")),
+            "{path} must name its form {form_id}: {page}"
+        );
+        assert!(
+            page.contains(&format!("form=\"{form_id}\"")),
+            "{path} must tie its submit button to {form_id}: {page}"
+        );
+        // The button sits outside the form it submits.
+        let button_at = page
+            .find(&format!("form=\"{form_id}\""))
+            .expect("the page ties a button to its form");
+        let form_at = page
+            .find(&format!("id=\"{form_id}\""))
+            .expect("the page names its form");
+        assert!(
+            button_at < form_at,
+            "the submit button of {path} must sit outside its form: {page}"
+        );
+    }
+}
+
+/// The pages without a page-level navigation carry no sticky bar.
+///
+/// A bar with nothing in it but a rule is a second divider above the
+/// form card; the four short forms carry their buttons in the title row
+/// and need no navigation at all.
+#[test]
+fn the_pages_without_navigation_carry_no_form_header() {
+    for (path, _, html) in every_form_page() {
+        let page = without_noscript(&html);
+        let has_navigation = matches!(path, "/sites/new" | "/sites/edit" | "/settings");
+        if has_navigation {
+            assert_eq!(
+                count_hooks(&page, "data-form-header"),
+                1,
+                "{path} must carry its sticky navigation bar: {page}"
+            );
+            assert_eq!(
+                count_hooks(&page, "data-form-header-nav"),
+                1,
+                "{path} must carry its navigation slot: {page}"
+            );
+            // The bar carries the navigation only — the buttons moved to
+            // the title row.
+            let (_, bar) = region_of(&page, "data-form-header");
+            assert!(
+                !bar.contains("data-form-header-actions"),
+                "the sticky bar of {path} still carries the buttons: {bar}"
+            );
+            assert!(
+                !bar.contains("type=\"submit\""),
+                "the sticky bar of {path} still carries a submit button: {bar}"
+            );
+            // The navigation slot's bottom border is the rule under the
+            // tabs. A second border on the strip itself would draw a
+            // line inside the bar.
+            let (_, nav) = region_of(&page, "data-form-header-nav");
+            assert!(
+                has_class(&nav, "border-b"),
+                "the navigation slot of {path} lost the rule under the tabs: {nav}"
+            );
+            if find_hook(&page, "data-tab-strip").is_some() {
+                let (_, strip) = region_of(&page, "data-tab-strip");
+                assert!(
+                    !has_class(&strip, "border-b"),
+                    "the tab strip of {path} draws a second rule inside the bar: {strip}"
+                );
+                // The buttons sit above the tabs: the title row is
+                // outside the form and the tab strip is inside it.
+                let buttons_at = find_hook(&page, "data-form-toolbar-actions")
+                    .expect("the page carries the title row's buttons");
+                let tabs_at =
+                    find_hook(&page, "data-tab-strip").expect("the page carries the tab strip");
+                assert!(
+                    buttons_at < tabs_at,
+                    "the buttons of {path} must sit above the tabs: {page}"
+                );
+            }
+        } else {
+            assert_eq!(
+                count_hooks(&page, "data-form-header"),
+                0,
+                "{path} must not draw a sticky bar: {page}"
+            );
+            assert_eq!(
+                count_hooks(&page, "data-form-header-nav"),
+                0,
+                "{path} must not draw an empty navigation slot: {page}"
+            );
+        }
+    }
+}
+
+/// The form pages keep the ids their navigation names.
+#[test]
+fn the_form_pages_keep_their_heading_ids() {
+    for (path, _, html) in every_form_page() {
+        let page = without_noscript(&html);
+        let expected = match path {
+            "/sites/new" | "/sites/edit" => Some("site-form-title"),
+            "/domains/new" | "/domains/edit" => Some("domain-form-title"),
+            "/dns/new" | "/dns/edit" => Some("dns-form-title"),
+            _ => None,
+        };
+        let Some(expected) = expected else {
+            continue;
+        };
+        assert!(
+            page.contains(&format!("id=\"{expected}\"")),
+            "the heading of {path} lost the id {expected}: {page}"
+        );
+    }
+    // The site form's tab strip names the heading of the title row.
+    let site = sites_new();
+    assert!(
+        site.contains("aria-labelledby=\"site-form-title\""),
+        "the tab strip lost the heading it names: {site}"
+    );
 }

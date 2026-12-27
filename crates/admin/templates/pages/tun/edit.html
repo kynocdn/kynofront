@@ -4,19 +4,22 @@
 
 {% block content %}
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
-  <div class="mb-6">
-    <a href="/tun" class="text-sm text-slate-600 dark:text-slate-300 hover:text-accent-500 inline-flex items-center gap-1">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-      {{ lang.t("common.back_to_tunnels") }}
-    </a>
-    <h1 class="mt-2 text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">{{ lang.t("tunnels.edit.title") }}</h1>
-    <p class="text-slate-600 dark:text-slate-300 text-sm mt-1">{{ lang.t("tunnels.edit.subtitle") }}</p>
-  </div>
+  <a href="/tun" class="text-sm text-slate-600 dark:text-slate-300 hover:text-accent-500 inline-flex items-center gap-1">
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+    {{ lang.t("common.back_to_tunnels") }}
+  </a>
+
+  {# The title row: the heading and the form's buttons on one line. The
+     row sits outside the form, so the submit button is tied to it with
+     the HTML5 `form` attribute — see views/tun/_page_header.html. #}
+  {% include "views/tun/_page_header.html" %}
 
   {% if let Some(t) = tun %}
   {% if let Some(err) = t.last_error %}
   {# The reason the gateway last refused this tun — the same block the #}
-  {# list page shows, so the operator finds it on either page.          #}
+  {# list page shows, so the operator finds it on either page. It sits #}
+  {# between the title row and the form, where the operator reads it    #}
+  {# before the fields.                                                   #}
   <div class="mb-4 rounded-lg border border-red-100 dark:border-red-900/30 bg-red-50/50 dark:bg-red-900/10 p-3 text-xs text-red-700 dark:text-red-300" title="{{ err }}">
     <span class="font-medium">{{ self.error_kind_label(t) }}</span>
     <span class="break-all">{{ self.error_text(t) }}</span>
@@ -27,9 +30,9 @@
   {% endif %}
   {% endif %}
 
-  {# The form body carries the form header and the panel — see
+  {# The form body carries the error summary and the panel — see
      views/tun/_form_fields.html. #}
-  <form method="POST" action="/tun/edit?name={% if let Some(t) = tun %}{{ t.name }}{% endif %}">
+  <form id="tun-form" method="POST" action="/tun/edit?name={% if let Some(t) = tun %}{{ t.name }}{% endif %}">
     {% include "components/_csrf.html" %}
     {% include "views/tun/_form_fields.html" %}
   </form>

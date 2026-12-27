@@ -63,12 +63,36 @@ Every full page is:
 
 ```html
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
-  <div class="mb-6">
-    <a href="/<list>">…back…</a>
-    <h1 id="<page>-title">…title…</h1>
-    <p>…subtitle…</p>
+  <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">…title…</h1>
+      <p class="text-slate-600 dark:text-slate-300 text-sm md:text-base mt-1">…subtitle…</p>
+    </div>
+    …the page's own actions…
   </div>
   …the page's own body…
+</main>
+```
+
+A **form page** opens the same way, with a back link above the row
+and the row carrying the form's buttons (§4). The two hooks below
+are **form pages' only**: a list page has no form and no buttons of
+its own to submit, so it carries no `data-form-toolbar`.
+
+```html
+<main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
+  <a href="/<list>">…back…</a>
+  <div data-form-toolbar
+       class="mt-2 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div class="min-w-0">
+      <h1 id="<page>-title">…title…</h1>
+      <p>…subtitle…</p>
+    </div>
+    <div data-form-toolbar-actions class="flex flex-wrap items-center justify-end gap-2">
+      …the form's own buttons…
+    </div>
+  </div>
+  …the form's own body…
 </main>
 ```
 
@@ -79,16 +103,17 @@ Every full page is:
   row from stretching the page past a phone viewport: the `<main>` is
   a flex item of the content column, and without those two classes
   the item sizes to its content instead of to the column.
-- The back link, the title and the subtitle live in a block of their
-  own above the body, so every page opens the same way. A form
-  page's action buttons sit below that block and above the tabs,
-  on their own row.
+- The back link, the title and the subtitle live above the body, so
+  every page opens the same way. A form page's action buttons sit in
+  **that same row**, on its right: the title and the buttons share one
+  line, and the operator's eye does not have to cross the page to find
+  the save button (issue #422).
 - Below 1024 pixels a **60-pixel top bar** (`h-[60px]`) holds the
   menu button. Two sticky offsets depend on that number on a narrow
-  viewport: the form header's `top-[60px]` and the bot filter row's
-  `top-[151px]`. At `lg` and wider there is no top bar, so the same
-  headers stick at `lg:top-0` and `lg:top-[91px]`, and the settings
-  side panels at `lg:top-[107px]`.
+  viewport: the navigation bar's `top-[60px]` and the bot filter
+  row's `top-[98px]`. At `lg` and wider there is no top bar, so the
+  same bars stick at `lg:top-0` and `lg:top-[38px]`, and the settings
+  side panels at `lg:top-[54px]`.
 - The page canvas is `bg-slate-50 dark:bg-slate-950`. Cards, tables
   and form panels sit on that canvas as white (or `dark:bg-slate-800`)
   surfaces, so a list and a dashboard read as one product. The
@@ -243,7 +268,7 @@ the menu sits at the bottom of the sidebar.
 | Type | Examples | Shape |
 | --- | --- | --- |
 | **List** | `/sites`, `/domains`, `/dns`, `/tun`, `/certs` | a table (desktop) and a card list (mobile), a header with the "add" action |
-| **Form** | `/sites/new`, `/domains/new`, `/dns/new`, `/tun/new`, `/certs/new` | the form header, the error summary, the form body (§4) |
+| **Form** | `/sites/new`, `/domains/new`, `/dns/new`, `/tun/new`, `/certs/new` | the title row, the error summary, the form body (§4) |
 | **Summary** | `/` (Overview), `/traffic` (Traffic), `/ratelimit` (Rate limiting) | a grid of widgets, each polled or static |
 | **Log** | `/logs`, `/logs/access/history`, `/logs/access/stats`, `/logs/bots`, `/logs/referers`, `/logs/tun` | live counters plus a table or a stream |
 | **Catalog** | `/cache` (Edge cache) | a filter row, a table of the cached objects, the pagination and the per-row delete actions |
@@ -341,26 +366,73 @@ all.
 
 ## 4. Form pages
 
-### The form header
+### The title row
 
-Every form page opens with one **page-level form header**. The
-buttons use the same primary and secondary recipes as the list
-pages, and they sit one row above the tabs so the two controls
-do not share a baseline:
+Every form page opens with one **title row**: the title and its
+subtitle on the left, the form's buttons on the right, on one line.
+It is the list pages' toolbar recipe, so a form page and a list page
+open the same way (issue #422):
 
 ```html
-{# The page-level form header: the form's action buttons on the
-   first row, the page's own navigation on the second. The buttons
-   are the list-page recipes; the tabs keep the underline row. #}
+{# The title row: the heading and the form's buttons on one line. It
+   lives outside the <form>, so the submit button is tied to the form
+   with the HTML5 `form` attribute. #}
+<div data-form-toolbar
+     class="mt-2 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  <div class="min-w-0">
+    <h1 id="…-form-title"
+        class="text-2xl md:text-3xl font-bold text-slate-900 dark:text-white">…title…</h1>
+    <p class="text-slate-600 dark:text-slate-300 text-sm md:text-base mt-1">…subtitle…</p>
+  </div>
+  <div data-form-toolbar-actions class="flex flex-wrap items-center justify-end gap-2">
+    <a href="…" class="…the secondary button…">…cancel…</a>
+    <button type="submit" form="…-form" class="…the primary button…">…</button>
+  </div>
+</div>
+```
+
+- The row is **outside the `<form>`**. The submit button is tied to
+  the form with the HTML5 `form` attribute, and the form carries the
+  matching `id`: `sites-form`, `domains-form`, `dns-form`, `tun-form`
+  and `certs-form`. The settings page has three forms and its save key
+  names the open one, `form="settings-{{ active_tab }}-form"`. A
+  button whose `form` attribute names a form that is not on the page
+  submits nothing at all.
+- The button stays the form's **default button**, so the Enter key in
+  a field still submits the form. The browser resolves the outside
+  button to its form through the `form` attribute — `button.form` is
+  that form element — and the implicit submission goes to it, so the
+  request carries the form's own fields, `_csrf` among them.
+- The buttons use the same primary and secondary recipes as the list
+  pages, and the primary action is the rightmost control, as it is on
+  a list page.
+- Below 640 pixels the row **stacks**: the title on top, the buttons
+  below it. A phone cannot fit the title and two buttons on one line.
+- The back link stays above the row, on a line of its own, and the
+  subtitle stays below the title.
+- The heading is the page's only `h1`, and it stays out of the form: a
+  form page's own panels may carry `h2` headings below it (the
+  settings page does), but the title row owns the `h1`.
+- The row is **not** sticky. Only the navigation bar below it sticks,
+  and that bar carries no buttons — so on the two long pages (the site
+  form and the settings page) the save key scrolls away with the
+  title, and the operator scrolls back up to save. The trade-off is
+  deliberate: a sticky title row would make the bar's height float
+  with the number of subtitle lines, and the sticky offsets below it
+  are hardcoded constants that can only be exact for a fixed-height
+  bar. The four short forms lose nothing by it — they fit on one
+  screen.
+
+### The sticky navigation bar
+
+Two pages carry a page-level navigation: the site form's tab strip and
+the settings subnav. That navigation is a **sticky bar of its own**,
+and the bar carries nothing else:
+
+```html
 <div data-form-header
      class="sticky top-[60px] lg:top-0 z-40 mb-4
             bg-slate-50 dark:bg-slate-950">
-  <div class="flex flex-wrap items-center justify-end gap-2 pb-3">
-    <div data-form-header-actions class="flex flex-wrap items-center justify-end gap-2">
-      <a class="…the secondary button…">…cancel…</a>
-      <button type="submit" class="…the primary button…">…</button>
-    </div>
-  </div>
   <div data-form-header-nav
        class="min-w-0 border-b border-slate-200 dark:border-slate-700">
     …the tab strip (sites) / the subnav (settings)…
@@ -368,54 +440,34 @@ do not share a baseline:
 </div>
 ```
 
-A short form drops the sticky classes, the canvas fill, the
-action-row padding and the bottom rule: with no tabs, a rule
-under two buttons is a second divider above the form card. The
-tab strip carries no rule of its own — the navigation slot's
-bottom border is the rule the active tab sits on.
+- The bar lives **inside the `<form>`** on the site form: the script
+  finds the panels with `strip.closest('form')`, so a strip outside the
+  form would break the switch.
+- The bar **sticks below the mobile top bar** (`top-[60px]`) and at the
+  top of the canvas on a wide viewport (`lg:top-0`).
+- The bar is a **toolbar on the canvas**, not a card, so it carries an
+  **opaque canvas background** (`bg-slate-50 dark:bg-slate-950`): the
+  content that scrolls behind it must not show through.
+- The tab strip carries no rule of its own — the navigation slot's
+  bottom border is the rule the active tab sits on.
+- The four forms without a page-level navigation draw **no bar at
+  all**: a bar with nothing in it but a rule is a second divider above
+  the form card.
 
-The three hooks are the contract:
+### The hooks
+
+The four hooks are the contract:
 
 | Hook | What it holds |
 | --- | --- |
-| `data-form-header` | the bar itself |
-| `data-form-header-nav` | the page's own navigation: the tab strip (site form), the panel subnav (settings), empty otherwise |
-| `data-form-header-actions` | the form's buttons: submit, cancel, and whatever else the form offers |
-
-- The header lives **inside the `<form>`**. The submit button has to
-  belong to the form, and the site form's tab strip has to stay inside
-  it too: `assets/app.js` finds the panels with
-  `strip.closest('form')`, so a strip outside the form would break the
-  switch.
-- The header **sticks below the mobile top bar** (`top-[60px]`) and
-  at the top of the canvas on a wide viewport (`lg:top-0`) on the
-  site form and on the settings page: those two pages are long
-  enough for the operator to lose the button. The other four forms
-  are short, so their header is a static row at the top of the form
-  — a sticky bar over three fields is decoration.
-- The header is a **toolbar on the canvas**, not a card. The
-  buttons are the page-level primary and secondary buttons — the
-  same recipes the list pages use for New site — so the action
-  reads as the page's own control. The tabs stay an underline
-  row on the next line. A button that sat on the tab rule, even
-  a compact one, shared a baseline with the tabs and lost that
-  distinction.
-- The primary action is the rightmost control, as it is on a list
-  page. Cancel and the other secondary actions sit to its left.
-- A sticky header has an **opaque canvas background**
-  (`bg-slate-50 dark:bg-slate-950`), because the content that
-  scrolls behind it must not show through. A static header leaves
-  the canvas showing and needs no fill of its own.
-- The stacked header is taller than the old single row. The bot
-  filter row and the settings side panels stick below that
-  measured height; the offset is named in those sections and
-  moves when the header's height moves.
-- On a narrow viewport the tab strip wraps and the header grows
-  with it.
+| `data-form-toolbar` | the title row: the title and its subtitle (left) and the buttons (right) |
+| `data-form-toolbar-actions` | the title row's right column: the form's buttons — submit, cancel, and whatever else the form offers |
+| `data-form-header` | the sticky navigation bar |
+| `data-form-header-nav` | the navigation slot: the tab strip (site form), the panel subnav (settings) |
 
 ### The error summary
 
-The form-level error summary sits **right below the header**, outside
+The form-level error summary sits **right below the title row**, outside
 every panel and inside the `<form>`:
 
 ```html
@@ -426,6 +478,14 @@ every panel and inside the `<form>`:
   <div class="flex-1 min-w-0"><p class="text-sm font-medium text-red-800 dark:text-red-200">…</p></div>
 </div>
 ```
+
+The **server-rendered** summary sits below the navigation bar, where
+there is one: it is rendered after the bar, inside the form. The
+**client-side** summary is inserted at the top of the form
+(`assets/app.js`: `form.insertBefore(summary, form.firstChild)`), so
+it lands **above** the navigation bar — still below the title row,
+because the row is outside the form. Both orders put the summary
+between the page's title and the fields the operator has to fix.
 
 A field-level error is rendered next to its field as well; the summary
 stays for context. The summary is outside every panel so it is
@@ -451,7 +511,7 @@ The body holds the fields, grouped into **panels**:
 
 | Page | Header navigation | Body |
 | --- | --- | --- |
-| `/sites/new`, `/sites/edit` | the five tabs (`basic` / `limiter` / `cdn` / `bots` / `pages`) | five panels; the bot panel's table spans the page; the filter row sticks below the header |
+| `/sites/new`, `/sites/edit` | the five tabs (`basic` / `limiter` / `cdn` / `bots` / `pages`) | five panels; the bot panel's table spans the page; the filter row sticks below the navigation bar |
 | `/domains/new`, `/domains/{domain}/edit` | none | the identity (5 columns) beside the certificate (7 columns) |
 | `/dns/new`, `/dns/{name}/edit` | none | the provider's identity, then its credentials |
 | `/tun/new`, `/tun/edit` | none | one panel: the identity (5 columns) beside the credentials (7 columns) |
@@ -492,7 +552,7 @@ once more to reach the second group of fields.
 
 ```html
 <div data-bot-list>
-  <div class="sticky top-[151px] lg:top-[91px] z-30 -mx-6 px-6 mb-3 flex flex-wrap items-center gap-3
+  <div class="sticky top-[98px] lg:top-[38px] z-30 -mx-6 px-6 mb-3 flex flex-wrap items-center gap-3
               bg-white dark:bg-slate-800 py-2">
     …the filter box, the counter, the two bulk buttons…
   </div>
@@ -502,25 +562,27 @@ once more to reach the second group of fields.
 </div>
 ```
 
-The filter row sticks at **151 pixels** below 1024 pixels — the
-60-pixel top bar plus the 91-pixel stacked form header — and at
-**91 pixels** (`lg:top-[91px]`) on a wide viewport, where there is
-no top bar. The 91-pixel header is the 40-pixel action row, the
-12-pixel gap under it, the 38-pixel tab row and the rule the tabs
-sit on.
+The filter row sticks at **98 pixels** below 1024 pixels — the
+60-pixel top bar plus the 38-pixel navigation bar — and at
+**38 pixels** (`lg:top-[38px]`) on a wide viewport, where there is
+no top bar. The 38-pixel bar is the tab row and the rule the tabs
+sit on: the buttons left the bar when they moved into the title row
+(issue #422). The height is measured, not derived — the tab strip's
+own `-mb-px` overlaps the rule, so the bar is one pixel shorter
+than the row of the tabs alone.
 The offset is a hardcoded constant, and it assumes that height:
-on a narrow viewport the tab strip wraps, the header grows with
-it, and the header (opaque, `z-40`) paints over the **top** of
-the filter row (`z-30`). The row's controls are then half covered
-until the operator scrolls the page past the header.
+on a narrow viewport the tab strip wraps, the bar grows with
+it (to 100 pixels at 375 pixels wide), and the bar (opaque,
+`z-40`) paints over the **top** of the filter row (`z-30`). The
+row's controls are then half covered until the operator scrolls the
+page past the bar.
 
 That is the trade-off the layout makes: the strip wraps (the tabs stay
-reachable) and the header grows (the buttons stay reachable), and the
-filter row is what pays. Deriving the offset from the header's
+reachable) and the bar grows, and the filter row is what pays. Deriving the offset from the bar's
 measured height instead of a second constant would remove it — the
-header's height is known to the browser, and a small script could
+bar's height is known to the browser, and a small script could
 publish it as a custom property. Until then the offset has to move
-with the header.
+with the bar.
 
 ### The site form's rate-limit groups
 
@@ -570,7 +632,7 @@ Every state the operator can be in has a shape of its own.
 
 | State | Shape |
 | --- | --- |
-| **Error** (form-level) | the summary below the header (§4) |
+| **Error** (form-level) | the summary below the title row (§4) |
 | **Error** (field-level) | a red line under the field, with a warning icon |
 | **Warning** (a secret in cleartext, a stale list) | an amber note with a `border-l-4 border-amber-500` |
 | **Success** (a save, a rotation) | an emerald note with a `border-l-4 border-emerald-500` |
@@ -613,7 +675,7 @@ GET, so the panels share one page but each one is a fresh render.
 | A subnav link | the page reloads with the other panel open |
 | The menu button | the overlay drawer opens; `Escape`, a click of the backdrop, and widening the window past 1024 pixels close it |
 | The collapse button | the button on the divider expands the desktop icon rail, or collapses it again; the choice survives a reload |
-| The save key in the form header | the form of the **open** panel is submitted |
+| The save key in the title row | the form of the **open** panel is submitted |
 | A bulk button in the bot list | the rows the filter shows are ticked or unticked |
 | A delete button | an HTMX `DELETE`; the row disappears without a reload |
 
@@ -714,9 +776,9 @@ the tokens and nothing else.
               disabled:bg-slate-50 disabled:text-slate-500">
 ```
 
-### Form header action
+### Title row action
 
-The buttons in `data-form-header-actions` are the primary and
+The buttons in `data-form-toolbar-actions` are the primary and
 secondary buttons above. A list page's New key and a form's
 Create key are the same control; the form adds Cancel as the
 secondary button beside it.
@@ -1020,9 +1082,10 @@ Before a change to the admin UI lands:
       values.
 - [ ] A destination is added to `components/_nav_items.html` — once,
       in the sidebar that the desktop and the drawer share.
-- [ ] A form page carries the form header (§4), the submit button is
-      in `data-form-header-actions`, and the header is inside the
-      `<form>`.
+- [ ] A form page carries the title row (§4), the submit button is in
+      `data-form-toolbar-actions` and tied to its form with the
+      `form` attribute, and the sticky bar — where the page has a
+      navigation of its own — carries the navigation only.
 - [ ] No scroll container inside a form.
 - [ ] A hidden panel's fields still submit; a panel is hidden with
       `hidden`, not by disabling its inputs.

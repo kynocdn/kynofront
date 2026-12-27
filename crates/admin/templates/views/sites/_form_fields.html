@@ -6,16 +6,15 @@
 {# The `action` field discriminates: "create" for new, "update" for edit. #}
 {#
    The site form is a **tabbed** form (issue #386) that sits on the
-   **form header** skeleton (issue #396): a page-level header whose
-   first row carries the form's buttons and whose second row carries
+   **form header** skeleton (issue #396): a page-level bar that carries
    the tab strip, then one panel per group of fields, then the error
-   summary right below the header.
+   summary right below the bar.  The form's buttons live in the title
+   row above the form (issue #422).
 
    Every panel stays in the DOM and only its `hidden` attribute changes,
    so switching tabs never loses what the operator typed.  The skeleton
    is described in docs/admin/ui-ux.md.
 #}
-
 {# The tab travels with the submission in a hidden field: the script
    keeps it in sync with the open panel, so a failed submission comes
    back to the panel the operator was on.  The field rides in the body,
@@ -23,26 +22,16 @@
    tab the form's action was rendered with. #}
 <input type="hidden" name="tab" value="{{ active_tab }}">
 
-{# ── The form header ──────────────────────────────────────────────────────── #}
-{# The header is the page's own bar: the form's buttons on the first
-   row, the tab strip on the second.  It sticks below the mobile top
-   bar (60px tall) and at the top of the canvas on a wide viewport,
-   so the operator always sees where the save button is and which
-   panel is open. #}
+{# ── The sticky navigation bar ────────────────────────────────────────────── #}
+{# The bar carries the page's own navigation only — the tab strip. The
+   form's buttons live in the title row above the form (issue #422), so
+   the bar is one navigation row tall.  It sticks below the mobile top
+   bar (60px tall) and at the top of the canvas on a wide viewport, so
+   the operator always sees which panel is open. #}
 <div data-form-header
   class="sticky top-[60px] lg:top-0 z-40 mb-4 bg-slate-50 dark:bg-slate-950">
-  {# The form's own buttons sit above the tabs, using the list-page
-     recipes, so the action reads as a page control rather than a
-     chip on the tab rule. #}
-  <div class="flex flex-wrap items-center justify-end gap-2 pb-3">
-    <div data-form-header-actions class="flex flex-wrap items-center justify-end gap-2">
-      <a href="/sites" class="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 transition-colors">{{ lang.t("common.cancel") }}</a>
-      <button type="submit" class="inline-flex items-center justify-center gap-2 rounded-lg bg-accent-500 hover:bg-accent-600 active:bg-accent-700 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:shadow-md hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 transition">{% if action == "update" %}{{ lang.t("common.update") }}{% else %}{{ lang.t("common.create") }}{% endif %}</button>
-    </div>
-  </div>
-
   {# The navigation slot's bottom border is the rule under the tabs.
-     A second border on the strip would draw a line inside the toolbar. #}
+     A second border on the strip would draw a line inside the bar. #}
   <div data-form-header-nav class="min-w-0 border-b border-slate-200 dark:border-slate-700">
     {# ── The tab strip ────────────────────────────────────────────────────── #}
     {# Every tab is a real link to the same page with a different `?tab=`, so
@@ -107,7 +96,7 @@
   </div>
 </div>
 
-{# ── The error summary: right below the header, outside every panel ──────── #}
+{# ── The error summary: right below the bar, outside every panel ────────── #}
 {# A field-level error is rendered next to the field too; the summary
    stays for context, and it has to be readable no matter which panel
    the operator is on — the error may belong to a field of another one.
@@ -535,14 +524,13 @@
        mistaken for "the submission said nothing". #}
     <input type="hidden" name="rate_limit_bots_applied" value="1">
     <div data-bot-list>
-      {# The filter row sticks right below the form header (60px + 91px
-         on a narrow viewport, 91px at lg), so it stays reachable while
-         the operator scrolls the table. The stacked header is the
-         40-pixel action row, 12 pixels of padding, the 38-pixel tab
-         row and the rule under it.
+      {# The filter row sticks right below the navigation bar (60px +
+         38px on a narrow viewport, 38px at lg), so it stays reachable
+         while the operator scrolls the table. The bar carries the tab
+         strip only: the 38-pixel tab row and the rule under it.
          The table itself is not a scroll container: the page scrolls,
          and a table inside a box would need a second scroll of its own. #}
-      <div class="sticky top-[151px] lg:top-[91px] z-30 -mx-6 px-6 mb-3 flex flex-wrap items-center gap-3 bg-white dark:bg-slate-800 py-2">
+      <div class="sticky top-[98px] lg:top-[38px] z-30 -mx-6 px-6 mb-3 flex flex-wrap items-center gap-3 bg-white dark:bg-slate-800 py-2">
         <input type="search" data-bot-filter
           placeholder="{{ lang.t("sites.form.rate_limit_bots_filter") }}"
           aria-label="{{ lang.t("sites.form.rate_limit_bots_filter") }}"

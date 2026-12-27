@@ -105,6 +105,56 @@ async fn dns_new_page_renders_all_panels() {
     assert!(checked, "cloudflare should be the default kind");
 }
 
+// ── The "test connection" button sits in the title row ───────────────────────
+
+/// The "test connection" button moved into the title row (issue #422).
+///
+/// The button reads the form's inputs by name, so the script scopes the
+/// lookup to the button's own `<main>` and finds the form there. The
+/// button therefore has to stay inside the same `<main>` as the form —
+/// and the verdict it writes into must still be on the page.
+#[tokio::test]
+async fn dns_test_connection_sits_in_the_title_row() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+
+    let body = client.get("/dns/new").await.unwrap().text().await.unwrap();
+    let doc = Html::parse_document(&body);
+
+    // The button is in the title row, next to the form's own buttons.
+    assert_eq!(
+        doc.select(&Selector::parse("[data-form-toolbar-actions] [data-test-connection]").unwrap())
+            .count(),
+        1,
+        "the DNS page must carry the test button in its title row: {body}"
+    );
+    // It is inside the page's `<main>`, so the script's
+    // `btn.closest('main')` finds the form beside it.
+    assert_eq!(
+        doc.select(&Selector::parse("main [data-test-connection]").unwrap())
+            .count(),
+        1,
+        "the DNS page must keep the test button inside the page's main: {body}"
+    );
+    // The form it reads is on the page, and so is the container the
+    // verdict is written into. Both are looked up **inside the page's
+    // main**, because that is the scope the handler uses — a form or a
+    // verdict outside the main would leave the button doing nothing.
+    assert_eq!(
+        doc.select(&Selector::parse("main form[data-dns-form]").unwrap())
+            .count(),
+        1,
+        "the DNS page must carry the DNS form in its main: {body}"
+    );
+    assert_eq!(
+        doc.select(&Selector::parse("main [data-test-target]").unwrap())
+            .count(),
+        1,
+        "the DNS page must carry the container the verdict is written into in its main: {body}"
+    );
+}
+
 // ── §4 — New DNS page does NOT contain the broken SVG path string ────────────
 
 #[tokio::test]
