@@ -21,8 +21,6 @@ fragments, not JSON.
 
 | Method | Path | Response | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/site/{name}/domains` | `text/html` fragment | the domain table of one site, for the site's sub-page |
-| `GET` | `/api/site/{name}/domains/new` | `text/html` fragment | the new-domain form, with the site preselected |
 | `GET` | `/api/traffic/kpis` | `text/html` fragment | the KPI strip of the traffic panel |
 | `GET` | `/api/traffic/tables` | `text/html` fragment | the per-site traffic tables |
 | `GET` | `/api/ratelimit/kpis` | `text/html` fragment | the KPI strip of the rate-limit panel |
@@ -50,7 +48,7 @@ responses depend on the endpoint, as listed below.
 | `DELETE` | `/api/tun/{name}` | `200`, `text/html`, empty body | delete the tunnel node |
 | `DELETE` | `/api/dns/{name}` | `200`, `text/html`, empty body | delete the DNS provider and clear the domains that referenced it |
 | `DELETE` | `/api/ratelimit/rules` | `200`, `text/html`, empty body | delete one IP rule; `scope`, `kind` and `cidr` are in the query string |
-| `POST` | `/api/domains/{domain}/edit` | `302` to `/domains` | update a domain — the edit form posts here |
+| `POST` | `/api/domains/{domain}/edit` | `303` to `/site/{name}/domains`, or to `/domains` | update a domain — the edit form posts here. The optional `next_site` field names the site the form was opened from; the target is derived from the sites table, so the field cannot be turned into an open redirect (issue #426) |
 | `POST` | `/api/tun/{name}/sessions/{id}/activate` | `200`, `text/html` fragment | make the session the tunnel node's **Active** session; the answer is the refreshed sessions fragment |
 | `POST` | `/api/tun/{name}/sessions/{id}/disconnect` | `200`, `text/html` fragment | close the session; the answer is the refreshed sessions fragment |
 | `POST` | `/cache/purge` | `200`, `text/html` fragment | delete the cached objects the scope names; the answer is the refreshed catalog table (issue #418). The scope and its target ride in the query string — `scope=entry` and `digest`, `scope=path` and `host` + `path`, or `scope=site` and `site` — and the `_csrf` token in the body |

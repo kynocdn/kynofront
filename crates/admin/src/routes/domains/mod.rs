@@ -3,8 +3,6 @@
 //! Split per xun-style resource layout:
 //! - `pages.rs`  — GET full pages (`/domains`, `/domains/new`,
 //!   `/domains/{domain}/edit`, `/site/{name}/domains`)
-//! - `views.rs`  — GET HTMX partials (`/api/site/{name}/domains`,
-//!   `/api/site/{name}/domains/new`)
 //! - `mutate.rs` — POST / DELETE handlers (incl. `handle_update` for
 //!   `POST /api/domains/{domain}/edit` — issue #57)
 //!
@@ -13,14 +11,15 @@
 //! dns_provider via the existing `upsert_domain` ON CONFLICT UPDATE
 //! path, then fires `reload_indexes().await` so `AcmeState` reacts
 //! immediately. The PK (`domain` itself) is preserved.
+//!
+//! Issue #426 removes the two HTMX endpoints of the site's domain page
+//! (`GET /api/site/{name}/domains` and `GET /api/site/{name}/domains/new`):
+//! the page carries its own table and the new-domain form is a page of
+//! its own.
 
 pub mod mutate;
 pub mod pages;
-pub mod views;
 
 // Re-exports for the dispatch table in `lib.rs::handle()`.
 pub use mutate::{api_handle_delete, handle_create, handle_delete, handle_update};
-pub use pages::{
-    api_render_form_new, render, render_create_page, render_edit_page, render_for_site,
-};
-pub use views::render_table_for_site;
+pub use pages::{render, render_create_page, render_edit_page, render_for_site};

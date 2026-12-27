@@ -33,12 +33,14 @@ mod tests;
 
 use std::sync::Arc;
 
+use askama::Template;
 use bytes::Bytes;
 use http::{Response, StatusCode, header};
 use http_body_util::Full;
 
 pub use app::App;
 use i18n::Lang;
+use templates::NotFoundTemplate;
 
 /// Unified entry point for all admin HTTP requests.
 /// Called from ngx `serve.rs`.
@@ -75,7 +77,10 @@ pub async fn handle(
     if trimmed_path.starts_with("assets/") {
         return Ok(match serve_static_asset(trimmed_path) {
             Some(resp) => resp,
-            None => not_found(lang),
+            // No session is resolved this early, so the 404 page carries
+            // no CSRF token — a missing asset is not a page an
+            // operator signs out from (issue #426).
+            None => not_found(lang, ""),
         });
     }
 
@@ -84,15 +89,25 @@ pub async fn handle(
     if trimmed_path == "favicon.ico" {
         return Ok(match serve_static_asset("assets/favicon.ico") {
             Some(resp) => resp,
-            None => not_found(lang),
+            None => not_found(lang, ""),
         });
     }
 
     // ── Auth check ──────────────────────────────────────────────────
+    // The session of this request. It is resolved here, before the
+    // routes: the 404 page carries the account menu, and the sign-out
+    // form in it needs the session's CSRF token (issue #426).
     let parsed_cookie = cookie_header.and_then(state::parse_session_cookie);
     let session_token = match parsed_cookie {
         Some(t) if sessions.validate(&t).await => Some(t),
         _ => None,
+    };
+    // The CSRF token of the current session (if any). For
+    // unauthenticated requests (login page), this is empty.
+    let csrf_token: String = if let Some(ref st) = session_token {
+        sessions.csrf_for(st).await.unwrap_or_default()
+    } else {
+        String::new()
     };
 
     // Only the login page is publicly accessible. Everything else (UI,
@@ -162,24 +177,20 @@ pub async fn handle(
     // writes a cookie, so it is not one of the anonymous paths.
     if let Some(code) = path.strip_prefix("lang/") {
         if method != "GET" {
-            return Ok(not_found(lang));
+            return Ok(not_found(lang, &csrf_token));
         }
-        return Ok(lang_switch_response(code, &merged_params, lang));
+        return Ok(lang_switch_response(
+            code,
+            &merged_params,
+            lang,
+            &csrf_token,
+        ));
     }
-
-    // Look up the CSRF token for the current session (if any). For unauthenticated
-    // requests (login page), this is empty.
-    let csrf_token: String = if let Some(ref st) = session_token {
-        sessions.csrf_for(st).await.unwrap_or_default()
-    } else {
-        String::new()
-    };
 
     let res: Response<Full<Bytes>> = match (path.as_str(), method) {
         // ── /api/... : HTMX HTML fragments ─────────────────────────
-        // The brief splits /api/site/{name}/domains (GET) and
-        // /api/domains/{domain} (DELETE). Both are HTMX endpoints that
-        // return HTML partials, not JSON. The JSON API is gone.
+        // The /api/* routes are HTMX endpoints that return HTML
+        // partials, not JSON. The JSON API is gone.
         // (All /api/* routes are dispatched via the prefix branch below.)
 
         // ── UI HTML pages at root ──────────────────────────────────
@@ -230,7 +241,16 @@ pub async fn handle(
         }
         ("domains", "GET") => routes::domains::render(&app, &csrf_token, lang).await?,
         ("domains/new", "GET") => {
-            routes::domains::render_create_page(&app, &csrf_token, lang).await?
+            // The optional `site` parameter scopes the form to one
+            // site: the site field is locked and every exit path
+            // returns to that site's domain list (issue #426).
+            routes::domains::render_create_page(
+                &app,
+                &csrf_token,
+                lang,
+                query_param_opt(&merged_params, "site").as_deref(),
+            )
+            .await?
         }
         ("domains/new", "POST") => {
             routes::domains::handle_create(&app, &merged_params, &csrf_token, lang).await?
@@ -457,47 +477,22 @@ pub async fn handle(
                             routes::domains::render_for_site(&app, site_name, &csrf_token, lang)
                                 .await?
                         }
-                        _ => not_found(lang),
+                        _ => not_found(lang, &csrf_token),
                     }
                 } else {
-                    not_found(lang)
+                    not_found(lang, &csrf_token)
                 }
             } else if let Some(rest) = path.strip_prefix("api/") {
-                // /api/site/{name}/domains       GET   (HTML partial: site-specific domain table rows)
-                // /api/site/{name}/domains/new   GET   (HTML partial: new-domain form, preselected)
                 // /api/domains/{domain}          DELETE (HTML fragment — empty body on success)
                 // /api/sites/{name}              DELETE (HTML fragment — empty body on success)
                 // /api/certs/{domain}            DELETE (HTML fragment — empty body on success)
                 // /api/tun/{name}                DELETE (HTML fragment — empty body on success)
                 // /api/dns/{name}                DELETE (HTML fragment — empty body on success)
-                if let Some(rest2) = rest.strip_prefix("site/") {
-                    if let Some((site_name, suffix)) = rest2.split_once('/') {
-                        match (suffix, method) {
-                            ("domains", "GET") => {
-                                routes::domains::render_table_for_site(
-                                    &app,
-                                    site_name,
-                                    &csrf_token,
-                                    lang,
-                                )
-                                .await?
-                            }
-                            ("domains/new", "GET") => {
-                                routes::domains::api_render_form_new(
-                                    &app,
-                                    site_name,
-                                    &merged_params,
-                                    &csrf_token,
-                                    lang,
-                                )
-                                .await?
-                            }
-                            _ => not_found(lang),
-                        }
-                    } else {
-                        not_found(lang)
-                    }
-                } else if rest == "traffic/kpis" && method == "GET" {
+                //
+                // The two /api/site/{name}/domains endpoints are gone
+                // (issue #426): the site's domain page carries its own
+                // table, and the new-domain form is a page of its own.
+                if rest == "traffic/kpis" && method == "GET" {
                     routes::traffic::api_kpis(&app, lang).await?
                 } else if rest == "traffic/tables" && method == "GET" {
                     routes::traffic::api_tables(&app, lang).await?
@@ -541,7 +536,7 @@ pub async fn handle(
                 } else if let Some(domain) = rest.strip_prefix("domains/") {
                     if method == "DELETE" {
                         if domain.is_empty() {
-                            not_found(lang)
+                            not_found(lang, &csrf_token)
                         } else {
                             routes::domains::api_handle_delete(
                                 &app,
@@ -560,7 +555,7 @@ pub async fn handle(
                         // with the dns/tun resource pattern.
                         if let Some((name, suffix)) = domain.split_once('/') {
                             if name.is_empty() || suffix != "edit" {
-                                not_found(lang)
+                                not_found(lang, &csrf_token)
                             } else {
                                 routes::domains::handle_update(
                                     &app,
@@ -572,15 +567,15 @@ pub async fn handle(
                                 .await?
                             }
                         } else {
-                            not_found(lang)
+                            not_found(lang, &csrf_token)
                         }
                     } else {
-                        not_found(lang)
+                        not_found(lang, &csrf_token)
                     }
                 } else if let Some(name) = rest.strip_prefix("sites/") {
                     if method == "DELETE" {
                         if name.is_empty() {
-                            not_found(lang)
+                            not_found(lang, &csrf_token)
                         } else {
                             routes::sites::api_handle_delete(
                                 &app,
@@ -591,12 +586,12 @@ pub async fn handle(
                             .await?
                         }
                     } else {
-                        not_found(lang)
+                        not_found(lang, &csrf_token)
                     }
                 } else if let Some(domain) = rest.strip_prefix("certs/") {
                     if method == "DELETE" {
                         if domain.is_empty() {
-                            not_found(lang)
+                            not_found(lang, &csrf_token)
                         } else {
                             routes::certs::api_handle_delete(
                                 &app,
@@ -607,7 +602,7 @@ pub async fn handle(
                             .await?
                         }
                     } else {
-                        not_found(lang)
+                        not_found(lang, &csrf_token)
                     }
                 } else if rest == "tun/sessions" && method == "GET" {
                     // The live tunnel sessions, grouped by node (issue
@@ -619,7 +614,7 @@ pub async fn handle(
                     // /api/tun/{name}/sessions/{id}/disconnect   POST
                     if method == "DELETE" {
                         if rest.is_empty() {
-                            not_found(lang)
+                            not_found(lang, &csrf_token)
                         } else {
                             routes::tun::api_handle_delete(
                                 &app,
@@ -653,15 +648,15 @@ pub async fn handle(
                                     .await?
                                 }
                             },
-                            None => not_found(lang),
+                            None => not_found(lang, &csrf_token),
                         }
                     } else {
-                        not_found(lang)
+                        not_found(lang, &csrf_token)
                     }
                 } else if let Some(name) = rest.strip_prefix("dns/") {
                     if method == "DELETE" {
                         if name.is_empty() {
-                            not_found(lang)
+                            not_found(lang, &csrf_token)
                         } else {
                             routes::dns::api_handle_delete(
                                 &app,
@@ -672,10 +667,10 @@ pub async fn handle(
                             .await?
                         }
                     } else {
-                        not_found(lang)
+                        not_found(lang, &csrf_token)
                     }
                 } else {
-                    not_found(lang)
+                    not_found(lang, &csrf_token)
                 }
             } else if let Some(rest) = path.strip_prefix("domains/") {
                 // /domains/{domain}/edit   GET   (render edit form — issue #57)
@@ -687,11 +682,17 @@ pub async fn handle(
                 if let Some((name, suffix)) = rest.split_once('/') {
                     match (suffix, method) {
                         ("edit", "GET") => {
+                            // The optional `site` parameter names the
+                            // site the form was opened from: the back
+                            // link, the Cancel button and the redirect
+                            // after a successful save all point back
+                            // there (issue #426).
                             routes::domains::render_edit_page(
                                 &app,
                                 Some(name.to_string()),
                                 &csrf_token,
                                 lang,
+                                query_param_opt(&merged_params, "site").as_deref(),
                             )
                             .await?
                         }
@@ -716,10 +717,10 @@ pub async fn handle(
                             )
                             .await?
                         }
-                        _ => not_found(lang),
+                        _ => not_found(lang, &csrf_token),
                     }
                 } else {
-                    not_found(lang)
+                    not_found(lang, &csrf_token)
                 }
             } else if let Some(rest) = path.strip_prefix("dns/") {
                 // /dns/{name}/edit   GET   (render edit form)
@@ -757,10 +758,10 @@ pub async fn handle(
                             )
                             .await?
                         }
-                        _ => not_found(lang),
+                        _ => not_found(lang, &csrf_token),
                     }
                 } else {
-                    not_found(lang)
+                    not_found(lang, &csrf_token)
                 }
             } else if let Some(rest) = path.strip_prefix("tun/") {
                 // /tun/{name}/edit   GET   (render edit form)
@@ -798,13 +799,13 @@ pub async fn handle(
                             )
                             .await?
                         }
-                        _ => not_found(lang),
+                        _ => not_found(lang, &csrf_token),
                     }
                 } else {
-                    not_found(lang)
+                    not_found(lang, &csrf_token)
                 }
             } else {
-                not_found(lang)
+                not_found(lang, &csrf_token)
             }
         }
     };
@@ -944,16 +945,34 @@ fn percent_decode_path(path: &str) -> String {
 
 /// The 404 page.
 ///
+/// The admin UI's own **page**, not a bare fragment: an operator who
+/// mistypes a URL — or follows a stale link — gets the shell and the
+/// sidebar, so the way back is one click away (issue #426).
+///
 /// The wording comes from the catalog, so a Chinese operator reads a
 /// Chinese "page not found" — the page is the only thing they see
 /// when they mistype a URL.
-fn not_found(lang: Lang) -> Response<Full<Bytes>> {
+fn not_found(lang: Lang, csrf: &str) -> Response<Full<Bytes>> {
+    not_found_with(lang, lang.t("common.page_not_found").into_owned(), csrf)
+}
+
+/// The 404 page with a message that names what was not found.
+///
+/// The site-scoped pages say **which** site is gone; the generic one
+/// says the page is not there (issue #426).
+pub fn not_found_with(lang: Lang, message: String, csrf: &str) -> Response<Full<Bytes>> {
+    let html = NotFoundTemplate {
+        message,
+        active_nav: "",
+        lang,
+    }
+    .render()
+    .unwrap();
     Response::builder()
         .status(StatusCode::NOT_FOUND)
         .header("Content-Type", "text/html; charset=utf-8")
-        .body(Full::new(Bytes::from(format!(
-            r#"<div class="p-6 text-slate-500">{}</div>"#,
-            lang.t("common.page_not_found")
+        .body(Full::new(Bytes::from(render_with_assets_and_csrf(
+            html, csrf,
         ))))
         .unwrap()
 }
@@ -972,9 +991,10 @@ fn lang_switch_response(
     code: &str,
     merged_params: &Bytes,
     request_lang: Lang,
+    csrf: &str,
 ) -> Response<Full<Bytes>> {
     let Some(lang) = Lang::from_code(code) else {
-        return not_found(request_lang);
+        return not_found(request_lang, csrf);
     };
     let next_raw = query_param_opt(merged_params, "next");
     let next = i18n::sanitize_next(next_raw.as_deref());
@@ -993,6 +1013,19 @@ fn lang_switch_response(
 pub fn redirect_response(location: &str) -> Response<Full<Bytes>> {
     Response::builder()
         .status(StatusCode::FOUND)
+        .header(header::LOCATION, location)
+        .body(Full::new(Bytes::new()))
+        .unwrap()
+}
+
+/// Return a 303 See Other redirect to the given path.
+///
+/// A save answers 303: the browser follows the redirect with a GET, so
+/// the operator lands on the page that shows what was saved — the
+/// site's own domain list when the form was opened from it (issue #426).
+pub fn see_other_response(location: &str) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(StatusCode::SEE_OTHER)
         .header(header::LOCATION, location)
         .body(Full::new(Bytes::new()))
         .unwrap()

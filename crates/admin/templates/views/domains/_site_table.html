@@ -1,5 +1,11 @@
-{# Parameterized table partial for site-specific domains view #}
-{# Used by: site_domains.html (embedded) and render_table_for_site (HTMX) #}
+{# views/domains/_site_table.html — the site's domain table. #}
+{#                                                                     #}
+{# The one copy of the markup: pages/domains/site_domains.html        #}
+{# includes it (issue #426). The rows carry the same Edit link and   #}
+{# the same delete button as the global list, so one action behaves   #}
+{# the same on both pages.                                           #}
+{# Requires parent context fields: domains, lang, and the helpers     #}
+{#   self.domain_encoded() and self.site_name_encoded().             #}
 <div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
   <table class="hidden md:table table-auto w-full">
     <thead class="bg-slate-50 dark:bg-slate-700/50 border-b border-slate-200 dark:border-slate-700">
@@ -21,11 +27,23 @@
           {% endif %}
         </td>
         <td class="px-4 py-3">
-          <div class="flex items-center justify-end">
+          <div class="flex items-center justify-end gap-1">
+            {# The Edit link carries the source site, so the form's back
+               link, its Cancel button and the redirect after a successful
+               save all return here (issue #426). #}
+            <a href="/domains/{{ self.domain_encoded(domain.domain) }}/edit?site={{ self.site_name_encoded() }}"
+              class="text-slate-400 dark:text-slate-400 hover:text-accent-500 p-1.5 rounded hover:bg-accent-50 dark:hover:bg-accent-500/10 transition-colors"
+              title="{{ lang.t("common.edit") }}"
+              aria-label="{{ lang.tf("domains.table.edit_aria", [("name", domain.domain.as_str())]) }}">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
+            </a>
+            {# The delete button removes the **row**, not itself: the
+               target is the row that holds it (issue #426). #}
             <button hx-delete="/api/domains/{{ domain.domain }}"
               hx-vals='{"_csrf": "__CSRF__"}'
               hx-confirm="{{ lang.tf("domains.delete.confirm", [("name", domain.domain.as_str())]) }}"
               hx-swap="delete"
+              hx-target="closest tr"
               class="text-slate-400 dark:text-slate-400 hover:text-red-500 dark:hover:text-red-400 p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
               title="{{ lang.t("common.delete") }}">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
@@ -35,7 +53,7 @@
       </tr>
       {% else %}
       <tr>
-        <td colspan="3" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400 text-sm">{{ lang.t("domains.site_table.empty_before") }} <button hx-get="/api/site/{{ site_name }}/domains/new" hx-target="#modal-body" class="text-accent-500 hover:underline">{{ lang.t("domains.table.empty_link") }}</button>{{ lang.t("domains.table.empty_after") }}</td>
+        <td colspan="3" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400 text-sm">{{ lang.t("domains.site_table.empty_before") }} <a href="/domains/new?site={{ self.site_name_encoded() }}" class="text-accent-500 hover:underline">{{ lang.t("domains.table.empty_link") }}</a>{{ lang.t("domains.table.empty_after") }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -52,23 +70,28 @@
         <span class="inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-400 dark:text-slate-500 line-through">{{ lang.t("common.disabled") }}</span>
         {% endif %}
       </div>
-      <button hx-delete="/api/domains/{{ domain.domain }}"
-        hx-vals='{"_csrf": "__CSRF__"}'
-        hx-confirm="{{ lang.tf("domains.delete.confirm", [("name", domain.domain.as_str())]) }}"
-        class="w-full text-center text-sm text-red-500 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300 border border-red-100 dark:border-red-500/30 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg py-1.5 transition-colors">
-        {{ lang.t("common.delete") }}
-      </button>
+      <div class="flex gap-1">
+        {# The Edit link carries the source site, like the row's link
+           above (issue #426). #}
+        <a href="/domains/{{ self.domain_encoded(domain.domain) }}/edit?site={{ self.site_name_encoded() }}"
+          class="flex-1 text-center text-sm text-accent-600 dark:text-accent-400 hover:text-accent-700 dark:hover:text-accent-300 border border-accent-200 dark:border-accent-500/30 hover:bg-accent-50 dark:hover:bg-accent-500/10 rounded-lg py-1.5 transition-colors">{{ lang.t("common.edit") }}</a>
+        {# The card is the target on a narrow viewport (issue #426). #}
+        <button hx-delete="/api/domains/{{ domain.domain }}"
+          hx-vals='{"_csrf": "__CSRF__"}'
+          hx-confirm="{{ lang.tf("domains.delete.confirm", [("name", domain.domain.as_str())]) }}"
+          hx-swap="delete"
+          hx-target="closest .p-4"
+          class="flex-1 w-full text-sm text-red-500 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300 border border-red-100 dark:border-red-500/30 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg py-1.5 transition-colors">{{ lang.t("common.delete") }}</button>
+      </div>
     </div>
     {% else %}
     <div class="p-8 text-center text-slate-500 dark:text-slate-400 text-sm flex flex-col items-center gap-3">
       <span>{{ lang.t("domains.site_table.empty_before") }}</span>
-      <button type="button"
-        hx-get="/api/site/{{ site_name }}/domains/new"
-        hx-target="#modal-body"
+      <a href="/domains/new?site={{ self.site_name_encoded() }}"
         class="inline-flex items-center gap-1 text-accent-600 dark:text-accent-400 hover:underline">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
         {{ lang.t("domains.table.empty_link") }}
-      </button>
+      </a>
     </div>
     {% endfor %}
   </div>

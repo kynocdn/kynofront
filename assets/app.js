@@ -11,7 +11,6 @@
 //   - secret-field show/hide (data-toggle-password=<input id>)
 //   - secret-field mask/replace (data-show-replace, data-show-mask)
 //   - DNS provider Test connection (data-test-connection → /admin/dns/test)
-//   - htmx modal lifecycle (#modal + #modal-body swap)
 //   - htmx toast auto-clear (#toast swap, 4s timeout)
 //   - site form backend mode toggle (data-backend-form)
 //   - site form bot-limited list (data-bot-list → filter / count / bulk)
@@ -109,10 +108,6 @@
 
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' && e.key !== 'Esc') return;
-    // A modal dialog owns the Escape key: the browser closes it, and
-    // the focus has to stay inside it — the menu button is behind the
-    // dialog, so moving the focus there would leave the top layer.
-    if (document.querySelector('dialog[open]')) return;
     closeNav();
   });
 
@@ -434,21 +429,13 @@
       });
   });
 
-  // ── htmx modal + toast helpers (used by site_domains.html) ────────────
+  // ── htmx toast helper ───────────────────────────────────────────────
   document.addEventListener('htmx:afterSwap', function (e) {
-    var modal = document.getElementById('modal');
-    if (modal && e.detail.target.id === 'modal-body') {
-      modal.showModal();
-    }
     if (e.detail.target.id === 'toast' && e.detail.target.innerHTML.trim()) {
       setTimeout(function () {
         e.detail.target.innerHTML = '';
       }, 4000);
     }
-  });
-  document.addEventListener('click', function (e) {
-    var m = e.target;
-    if (m && m.id === 'modal') m.close();
   });
 
   // ── Site form backend mode toggle ─────────────────────────────────────

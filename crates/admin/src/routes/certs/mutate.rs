@@ -161,11 +161,11 @@ pub async fn handle_delete(
 pub async fn api_handle_delete(
     app: &Arc<App>,
     domain: String,
-    _csrf: &str,
+    csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
     if domain.is_empty() {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     }
     let cert_links = app.cert_links.clone();
     let _ = app

@@ -117,7 +117,7 @@ pub async fn handle_update(
     lang: Lang,
 ) -> http::Result<Resp> {
     let Some(name) = name else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     let params = parse_form(body);
 
@@ -128,7 +128,7 @@ pub async fn handle_update(
             .await
     };
     let Some(existing) = existing else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
 
     let parsed = match parse_dns_provider_form(&params, &name, Some(&existing), lang) {
@@ -256,11 +256,11 @@ fn test_json(ok: bool, error: &str) -> Response<Full<Bytes>> {
 pub async fn handle_delete(
     app: &Arc<App>,
     name: Option<String>,
-    _csrf: &str,
+    csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
     let Some(name) = name else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     match delete_provider_txn(app, &name).await {
         Ok(upd) => {
@@ -285,11 +285,11 @@ pub async fn handle_delete(
 pub async fn api_handle_delete(
     app: &Arc<App>,
     name: String,
-    _csrf: &str,
+    csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
     if name.is_empty() {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     }
     match delete_provider_txn(app, &name).await {
         Ok(upd) => {

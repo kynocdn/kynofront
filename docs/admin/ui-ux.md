@@ -364,6 +364,58 @@ nothing renders the **empty** state, and a gateway that runs without
 a cache renders neither: the disabled banner above already says it
 all.
 
+### The site's domain page
+
+`/site/{name}/domains` is a **list page** scoped to one site: the
+breadcrumb (Sites → the site → Domains), the header with the site's
+name and its domain count, and the table of the site's domains. The
+table has three columns — domain, status and the row's actions — and
+no "site" column: the site's name is in the title and in the
+breadcrumb already.
+
+The row actions are the ones of the global list: a delete button that
+removes the whole row (`hx-target="closest tr"`) or the whole card on
+a narrow viewport (`hx-target="closest .p-4"`), and an **Edit** link
+to `/domains/{domain}/edit?site={name}`. The link carries the site,
+so the edit form comes back here — its back link, its Cancel button
+and the redirect after a save all land on `/site/{name}/domains`. The
+same link on the global list carries no site and leaves for
+`/domains`.
+
+The page's **New domain** action is a link to
+`/domains/new?site={name}` — the standard new-domain form page,
+scoped to that site. The form locks the site field (the name as
+read-only text plus a hidden `site_name` field), and **every exit
+path returns to `/site/{name}/domains`**: the page's back link, the
+form's Cancel button, and the redirect after a successful save. The
+source site travels as a **name** in the hidden `next_site` field,
+and the server derives the redirect target from the sites table — the
+field cannot be turned into an open redirect. A `site` parameter
+that names no site answers the 404 page, and the empty state of the
+table links straight to `/domains/new?site={name}`.
+
+### The not-found page
+
+A URL the admin UI does not know answers the **404 page**: the shell,
+the title and the message that says what is not there. It is a whole
+page, not a bare fragment — the operator who mistypes a URL gets the
+sidebar and the way back. The site's own pages say **which** site is
+missing.
+
+### The admin UI renders no dialog
+
+A `<dialog>` that is not open is hidden by the browser's own rule
+(`dialog:not([open]) { display: none }`), and that rule lives in the
+**UA origin**. A Tailwind utility on the element — a `flex`, say — is
+an author-origin declaration and beats it whatever its specificity, so
+the closed dialog was laid out and painted over the page below it.
+
+The admin UI therefore renders **no** `<dialog>`: a form is a page of
+its own, not a modal over a list. A future dialog must not carry
+display utilities on the `<dialog>` element itself, and
+`assets/tailwindcss.css` keeps the closed dialog hidden whatever the
+utilities say.
+
 ## 4. Form pages
 
 ### The title row

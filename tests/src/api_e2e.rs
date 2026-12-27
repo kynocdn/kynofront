@@ -863,7 +863,9 @@ async fn a_retried_create_returns_conflict_and_the_dashboard_treats_it_as_succes
 /// while its dashboard channel is failing (issue #262, R16).
 #[tokio::test]
 async fn a_dashboard_outage_does_not_affect_forwarding() {
-    use crate::harness::{InspectingBackend, NgxProcess, init_pangolin_db, raw_request};
+    use crate::harness::{
+        InspectingBackend, NgxProcess, init_pangolin_db, raw_request, wait_for_log,
+    };
 
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
@@ -905,11 +907,20 @@ async fn a_dashboard_outage_does_not_affect_forwarding() {
     );
 
     // The channel really was failing — the node could not reach the
-    // dashboard it was told to dial.
-    let log = ngx.log_string();
+    // dashboard it was told to dial. The channel writes that failure
+    // to its own log line, and it does so on its own schedule: the
+    // test waits for the line instead of reading the log once, because
+    // the log's capture task can lose to the test task. The prefix is
+    // "console:" since issue #430 renamed the product.
     assert!(
-        log.contains("dashboard:"),
-        "the dashboard channel has to report its failure:\n{log}"
+        wait_for_log(
+            &ngx.log,
+            "console: the channel failed",
+            Duration::from_secs(30)
+        )
+        .await,
+        "the dashboard channel has to report its failure:\n{}",
+        ngx.log_string()
     );
 }
 

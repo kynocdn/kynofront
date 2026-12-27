@@ -138,12 +138,86 @@ pub fn parse_domain_form(
     })
 }
 
+/// The values a failed save shows again (issue #426).
+///
+/// The operator's input is not lost: the typed domain, the chosen
+/// options and the source site all come back with the form.
+///
+/// The checkboxes are stored as *presence*, not as a value: a checked
+/// box is a submitted field, an absent one is not. The parser decides
+/// what an absent box means — the stored row on an update, the create
+/// default on a create — and the re-renders show what the save will
+/// apply, so the form never states a state the save ignores.
+struct FormValues {
+    /// The typed domain.
+    domain: String,
+    /// The site the form was opened from — the page the operator
+    /// returns to after a successful save.
+    return_site: Option<String>,
+    /// The site's dropdown choice on the unscoped form.
+    site_name: String,
+    /// Whether the `enabled` checkbox was submitted.
+    enabled_present: bool,
+    /// Whether the `auto_issue` checkbox was submitted.
+    auto_issue_present: bool,
+    /// The submitted DNS provider — `None` when the field was not
+    /// submitted at all, `Some("")` for "no DNS provider".
+    dns_provider: Option<String>,
+    /// The submitted challenge kind — `None` when the field was not
+    /// submitted at all.
+    challenge_kind: Option<String>,
+}
+
+impl FormValues {
+    /// The values the submitted form carries.
+    fn from_params(params: &HashMap<String, String>) -> Self {
+        FormValues {
+            domain: params.get("domain").cloned().unwrap_or_default(),
+            return_site: params
+                .get("next_site")
+                .cloned()
+                .filter(|name| !name.is_empty()),
+            site_name: params.get("site_name").cloned().unwrap_or_default(),
+            enabled_present: params.contains_key("enabled"),
+            auto_issue_present: params.contains_key("auto_issue"),
+            dns_provider: params.get("dns_provider").cloned(),
+            challenge_kind: params.get("challenge_kind").cloned(),
+        }
+    }
+}
+
 fn ok_html(body: String) -> http::Result<Resp> {
     Ok(Response::builder()
         .status(200)
         .header("Content-Type", "text/html; charset=utf-8")
         .body(Full::new(Bytes::from(body)))
         .expect("response builder for 200 OK should not fail"))
+}
+
+/// Where a saved domain sends the operator.
+///
+/// The source site travels as a **name**, never as a URL: the target
+/// is derived from the sites table, so the field cannot be turned into
+/// an open redirect (issue #426). A name that matches no site falls
+/// back to the global list.
+async fn domain_save_target(app: &Arc<App>, next_site: Option<&str>) -> String {
+    let Some(name) = next_site else {
+        return "/domains".to_string();
+    };
+    // The read runs on the blocking pool (issue #254).
+    let key = name.to_string();
+    let exists = app
+        .with_db_or(move |db| {
+            pangolin_core::db::get_site(db, &key)
+                .unwrap_or(None)
+                .is_some()
+        })
+        .await;
+    if exists {
+        format!("/site/{}/domains", urlencoding::encode(name))
+    } else {
+        "/domains".to_string()
+    }
 }
 
 pub async fn handle_create(
@@ -154,6 +228,7 @@ pub async fn handle_create(
 ) -> http::Result<Resp> {
     let params = parse_form(body);
     let domain = params.get("domain").cloned().unwrap_or_default();
+    let values = FormValues::from_params(&params);
     // The whole form is validated by one shared parser (issue #185):
     // the JSON API validates through the very same function.
     // The parse reads the DNS providers, so it runs on the blocking
@@ -182,7 +257,7 @@ pub async fn handle_create(
                 app,
                 &lang.t("domains.error.form_check_failed"),
                 csrf,
-                None,
+                &values,
                 lang,
             )
             .await;
@@ -191,7 +266,7 @@ pub async fn handle_create(
     let parsed = match parsed {
         Ok(p) => p,
         Err(msg) => {
-            return render_create_page_with_error(app, &msg, csrf, None, lang).await;
+            return render_create_page_with_error(app, &msg, csrf, &values, lang).await;
         }
     };
 
@@ -244,10 +319,13 @@ pub async fn handle_create(
     match result {
         Ok(()) => {
             app.reload_indexes().await;
-            Ok(redirect_response("/domains"))
+            // The operator returns to the list the form was opened from
+            // (issue #426).
+            let target = domain_save_target(app, values.return_site.as_deref()).await;
+            Ok(crate::see_other_response(&target))
         }
         Err(e) => {
-            render_create_page_with_error(app, &format!("Database error: {e}"), csrf, None, lang)
+            render_create_page_with_error(app, &format!("Database error: {e}"), csrf, &values, lang)
                 .await
         }
     }
@@ -274,9 +352,10 @@ pub async fn handle_update(
     lang: Lang,
 ) -> http::Result<Resp> {
     let Some(domain_pk) = domain else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
     let params = parse_form(body);
+    let values = FormValues::from_params(&params);
 
     // Look up the existing row — 404 if absent. The PK is immutable;
     // we read everything else from the DB and overlay the form fields.
@@ -287,7 +366,7 @@ pub async fn handle_update(
             .await
     };
     let Some(existing) = existing else {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     };
 
     // The whole form is validated by one shared parser (issue #185):
@@ -322,6 +401,7 @@ pub async fn handle_update(
                 &lang.t("domains.error.form_check_failed"),
                 csrf,
                 &existing,
+                &values,
                 lang,
             )
             .await;
@@ -330,7 +410,10 @@ pub async fn handle_update(
     let parsed = match parsed {
         Ok(p) => p,
         Err(msg) => {
-            return render_edit_page_with_error(app, &domain_pk, &msg, csrf, &existing, lang).await;
+            return render_edit_page_with_error(
+                app, &domain_pk, &msg, csrf, &existing, &values, lang,
+            )
+            .await;
         }
     };
 
@@ -382,7 +465,10 @@ pub async fn handle_update(
             // follows the field change immediately rather than on the
             // next tick.
             app.reload_indexes().await;
-            Ok(redirect_response("/domains"))
+            // The operator returns to the list the form was opened from
+            // (issue #426).
+            let target = domain_save_target(app, values.return_site.as_deref()).await;
+            Ok(crate::see_other_response(&target))
         }
         Err(e) => {
             render_edit_page_with_error(
@@ -391,6 +477,7 @@ pub async fn handle_update(
                 &format!("Database error: {e}"),
                 csrf,
                 &existing,
+                &values,
                 lang,
             )
             .await
@@ -408,6 +495,7 @@ async fn render_edit_page_with_error(
     error: &str,
     csrf: &str,
     existing: &pangolin_core::types::Domain,
+    values: &FormValues,
     lang: Lang,
 ) -> http::Result<Resp> {
     // The reads run on the blocking pool, under one connection
@@ -427,15 +515,22 @@ async fn render_edit_page_with_error(
         active_nav: "domains",
         preselected_site: Some(existing.site_name.clone()),
         preselected_site_name: Some(existing.site_name.clone()),
-        dns_provider_value: existing.dns_provider.clone().unwrap_or_default(),
-        auto_issue_checked: existing.auto_issue,
+        return_site: values.return_site.clone(),
+        domain_value: values.domain.clone(),
+        dns_provider_value: values
+            .dns_provider
+            .clone()
+            .unwrap_or_else(|| existing.dns_provider.clone().unwrap_or_default()),
+        auto_issue_checked: values.auto_issue_present || existing.auto_issue,
         edit_domain: Some(domain_pk.to_string()),
         current_auto_issue: existing.auto_issue,
-        enabled_checked: existing.enabled,
-        challenge_kind_value: existing
-            .challenge_kind
-            .map(|k| k.as_str().to_string())
-            .unwrap_or_default(),
+        enabled_checked: values.enabled_present || existing.enabled,
+        challenge_kind_value: values.challenge_kind.clone().unwrap_or_else(|| {
+            existing
+                .challenge_kind
+                .map(|k| k.as_str().to_string())
+                .unwrap_or_default()
+        }),
         action: "update",
         lang,
     }
@@ -449,11 +544,15 @@ async fn render_edit_page_with_error(
 /// than the legacy single-struct form). Behaviour matches the
 /// pre-refactor: re-fetches sites and DNS providers so the dropdowns
 /// are populated, and applies the inline error to the form.
+///
+/// The operator's input comes back with the form (issue #426): the
+/// typed domain, the chosen options and the source site — which stays
+/// locked, because the domain belongs to that site.
 async fn render_create_page_with_error(
     app: &Arc<App>,
     error: &str,
     csrf: &str,
-    preselected_site: Option<&str>,
+    values: &FormValues,
     lang: Lang,
 ) -> http::Result<Resp> {
     // The reads run on the blocking pool, under one connection
@@ -466,19 +565,41 @@ async fn render_create_page_with_error(
             )
         })
         .await;
+    // A source site locks the site field; without one the dropdown
+    // stays unlocked and keeps the operator's choice. A source site
+    // that names no site locks nothing: the form would point the
+    // operator at a page that does not exist (issue #426).
+    let source_site = values
+        .return_site
+        .as_ref()
+        .filter(|name| sites.iter().any(|site| &site.name == *name))
+        .cloned();
+    let (locked_site, selected_site) = match &source_site {
+        Some(site) => (Some(site.clone()), Some(site.clone())),
+        None => (
+            None,
+            Some(values.site_name.clone()).filter(|name| !name.is_empty()),
+        ),
+    };
     let html = DomainsNewTemplate {
         sites,
         dns_providers,
         error: Some(error),
         active_nav: "domains",
-        preselected_site: preselected_site.map(String::from),
-        preselected_site_name: preselected_site.map(String::from),
-        dns_provider_value: String::new(),
-        auto_issue_checked: false,
+        preselected_site: selected_site,
+        preselected_site_name: locked_site,
+        return_site: source_site,
+        domain_value: values.domain.clone(),
+        dns_provider_value: values.dns_provider.clone().unwrap_or_default(),
+        auto_issue_checked: values.auto_issue_present,
         edit_domain: None,
-        current_auto_issue: false,
+        current_auto_issue: values.auto_issue_present,
+        // `parse_domain_form` reads an absent `enabled` on create as
+        // the create default — true — so the form shows the state the
+        // save will apply. The parser is shared with the published
+        // `/api/v1/` API and is not changed here (issue #426).
         enabled_checked: true,
-        challenge_kind_value: String::new(),
+        challenge_kind_value: values.challenge_kind.clone().unwrap_or_default(),
         action: "create",
         lang,
     }
@@ -506,7 +627,7 @@ pub async fn handle_delete(
             .await;
         // fix/cert_www: drop this domain's link from the cache. Any
         // cert row that previously covered it is left in place — the
-        // cert may still be serving other domains — but this one
+        // cert may still serve other domains — but this one
         // should no longer claim it.
         app.cert_links.remove_domain(&d);
         app.reload_indexes().await;
@@ -519,11 +640,11 @@ pub async fn handle_delete(
 pub async fn api_handle_delete(
     app: &Arc<App>,
     domain: String,
-    _csrf: &str,
+    csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
     if domain.is_empty() {
-        return Ok(crate::not_found(lang));
+        return Ok(crate::not_found(lang, csrf));
     }
     let key = domain.clone();
     let _ = app

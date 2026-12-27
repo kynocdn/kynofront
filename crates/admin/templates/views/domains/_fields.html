@@ -1,24 +1,28 @@
 {# views/domains/_fields.html — the domain's identity fields. #}
 {# A stateless fragment, included by the wide shell                       #}
-{# (views/domains/_form_fields.html) and by the narrow shell             #}
-{# (views/domains/_form_fields_narrow.html) — the fields exist once, so #}
-{# the page and the modal cannot drift apart (issue #386).               #}
+{# (views/domains/_form_fields.html) — the fields exist once, so the    #}
+{# new page and the edit page cannot drift apart (issue #386).           #}
 {# Requires parent context fields: sites, error, preselected_site,        #}
-{#   preselected_site_name, edit_domain, enabled_checked, lang.          #}
+{#   preselected_site_name, return_site, domain_value, edit_domain,      #}
+{#   enabled_checked, lang.                                              #}
 {#
    The certificate settings live in the sibling fragment
    `views/domains/_cert_fields.html`: the wide shell puts them beside
-   these, the narrow shell stacks them under these.
+   these.
 
    The fragment carries no width of its own: the shell decides how wide
    the column is (issue #396).
 #}
 
     <div class="space-y-4">
-      {# Optional redirect target after a successful submit. Used to land the
-         user back on the site_domains page when the form was opened from
-         there. `handle_create` validates this against /* before use. #}
-      <input type="hidden" name="next" value="{{ self.next_redirect() }}">
+      {# The source site of the form: the page the operator returns to
+         after a successful save (issue #426). It travels as a **name**,
+         never as a URL — the server derives the target from the sites
+         table, so the field cannot be turned into an open redirect. The
+         field is rendered only when the form has a source site. #}
+      {% if self.has_return_site() %}
+      <input type="hidden" name="next_site" value="{{ self.return_site_value() }}">
+      {% endif %}
 
       <div>
         <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="domain-name">{{ lang.t("domains.form.domain_name") }}</label>
@@ -30,7 +34,10 @@
           <input type="hidden" name="domain" value="{{ self.edit_domain_value() }}">
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ lang.t("domains.form.domain_locked") }}</p>
         {% else %}
+          {# The typed domain comes back with the form after a failed
+             save, so the operator does not type it twice (issue #426). #}
           <input type="text" name="domain" id="domain-name" required
+            value="{{ self.domain_value() }}"
             placeholder="example.com"
             class="w-full border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
         {% endif %}

@@ -68,9 +68,8 @@ carry.
 
 The **fields** of a form live in a fragment of their own
 (`views/<resource>/_fields.html`), and the shell includes them. The
-domain form is rendered in two places — the wide page and the modal of
-the site's domain page — so the fields exist once and the page and the
-modal cannot drift apart.
+domain form is rendered by two pages — the new page and the edit page —
+so the fields exist once and the two cannot drift apart (issue #426).
 
 ## Mutations
 
