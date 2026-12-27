@@ -722,6 +722,7 @@ code and the field `origin_allow`.
   "log_access_retention_days": 7,
   "log_bot_retention_days": 30,
   "log_referer_retention_days": 30,
+  "log_process_retention_days": 30,
   "log_cleanup_interval_secs": 3600,
   "updated_at": "2026-01-01T00:00:00Z",
   "revision": 7,
@@ -735,12 +736,13 @@ falls back to its default. `provider` is the one field with no
 default: the enum has no "unset" member, so a body without one is
 refused with `422 system_config_invalid`.
 
-The four `log_*_retention*` fields carry the log retention (issue
-#406): how many days each of the three per-day JSONL streams keeps
-(`0` = forever) and how often the cleanup worker sweeps them, in
-seconds (`0` = the periodic sweep is off). They are ordinary content
-of the row: a changed retention moves `revision` like any other
-change.
+The five `log_*_retention*` fields carry the log retention (issue
+#406, issue #424): how many days each of the three per-day JSONL
+streams keeps (`0` = forever), how many days the gateway's own
+process log (`log.file`) keeps its rolled files (`0` = forever) and
+how often the cleanup worker sweeps them, in seconds (`0` = the
+periodic sweep is off). They are ordinary content of the row: a
+changed retention moves `revision` like any other change.
 
 The node checks the ranges before it writes: a retention is `0` …
 `3650` days and the cleanup interval is `0` or `60` …
@@ -749,12 +751,12 @@ The node checks the ranges before it writes: a retention is `0` …
 also keep the values inside the `INTEGER` the row stores them in, so
 a body can never write a row the node cannot read back.
 
-**A dashboard that does not send the four fields resets them.** The
+**A dashboard that does not send the fields resets them.** The
 replace semantics apply to them like every other field of the row, so
 a dashboard that predates issue #406 — one that never learned the
-fields — puts the node back to `7` / `30` / `30` / `3600` with every
-push. A dashboard that manages the retention sends all four fields on
-every push.
+fields — puts the node back to `7` / `30` / `30` / `30` / `3600` with
+every push. A dashboard that manages the retention sends all five
+fields on every push.
 
 **The dashboard pushes the four fields only to a node that knows them.**
 The `GET` answer is how it finds out: a node whose
@@ -1359,6 +1361,7 @@ falls back to its default.
 | | `log_access_retention_days` | `7` (issue #406) |
 | | `log_bot_retention_days` | `30` (issue #406) |
 | | `log_referer_retention_days` | `30` (issue #406) |
+| | `log_process_retention_days` | `30` (issue #424) |
 | | `log_cleanup_interval_secs` | `3600` (issue #406) |
 | `badbots_config` | `enabled` | `true` |
 | | `evidence_policy` | `lenient` |

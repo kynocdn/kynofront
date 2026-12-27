@@ -225,6 +225,7 @@ const ALLOWED_ENGLISH_TEXT: &[&str] = &[
     "log.bot.capacity",
     "log.bot.dir",
     "log.bot.recent",
+    "log.file",
     "log.referer.capacity",
     "log.referer.dir",
     "log.referer.recent",

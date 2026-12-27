@@ -258,6 +258,7 @@ fn system_config_serde_roundtrip() {
             log_access_retention_days: 7,
             log_bot_retention_days: 30,
             log_referer_retention_days: 30,
+            log_process_retention_days: 30,
             log_cleanup_interval_secs: 3600,
             revision: 1,
             synced_revision: 0,

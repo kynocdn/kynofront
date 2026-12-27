@@ -394,7 +394,7 @@ open the same way (issue #422):
 - The row is **outside the `<form>`**. The submit button is tied to
   the form with the HTML5 `form` attribute, and the form carries the
   matching `id`: `sites-form`, `domains-form`, `dns-form`, `tun-form`
-  and `certs-form`. The settings page has three forms and its save key
+  and `certs-form`. The settings page has four forms and its save key
   names the open one, `form="settings-{{ active_tab }}-form"`. A
   button whose `form` attribute names a form that is not on the page
   submits nothing at all.
@@ -516,7 +516,7 @@ The body holds the fields, grouped into **panels**:
 | `/dns/new`, `/dns/{name}/edit` | none | the provider's identity, then its credentials |
 | `/tun/new`, `/tun/edit` | none | one panel: the identity (5 columns) beside the credentials (7 columns) |
 | `/certs/new` | none | one panel: the domain (5 columns) beside the files (7 columns) |
-| `/settings` | the three panel links (gateway / reputation / dashboard) | three panels, each with its own `<form>` |
+| `/settings` | the four panel links (gateway / logs / reputation / dashboard) | four panels, each with its own `<form>` |
 
 **A form with a single panel draws no tab strip.** The strip would be
 decoration. The domain and the DNS forms have no tabs at all: their
@@ -603,28 +603,42 @@ tell the operator nothing about which numbers belong together:
 A group carries a **title and a rule above it**. A rule is lighter than
 a filled box, and the title says which numbers belong together.
 
-### The settings page's gateway panel
+### The settings page's log panel
 
-The gateway panel holds the `system_config` row: the provider, the
-gateway headers, the origin guard and — since issue #406 — the **log
-retention**. The retention is a group of four numbers in the same
-shape as the rate-limit groups, because it is the same thing: numbers
-that belong together, with a title that says so.
+The log settings have a **panel of their own** (issue #424): the
+settings page had no entry point that said "logs", and the retention
+was buried in the gateway panel. The panel holds the **log retention**
+— a group of five numbers in the same shape as the rate-limit groups,
+because it is the same thing: numbers that belong together, with a
+title that says so.
 
 ```html
 <fieldset class="min-w-0 border-t border-slate-200 dark:border-slate-700 pt-3">
   <legend class="text-sm font-semibold …">{{ lang.t("settings.log_retention.title") }}</legend>
   …log_access_retention_days, log_bot_retention_days,
-  log_referer_retention_days, log_cleanup_interval_secs…
+  log_referer_retention_days, log_process_retention_days,
+  log_cleanup_interval_secs…
 </fieldset>
 ```
 
-The card names the three directories it affects, read-only, and ends
-with the warning of §5 — the dashboard owns the row, so its next sync
-overwrites a value changed here. The bounds the form advertises come
-from the parser: the maximum retention is `MAX_RETENTION_DAYS` and the
-cleanup interval is either `0` or at least
-`MIN_CLEANUP_INTERVAL_SECS` seconds.
+The card names the three directories it affects and the process log's
+own file, read-only, and ends with the warning of §5 — the dashboard
+owns the row, so its next sync overwrites a value changed here. The
+bounds the form advertises come from the parser: the maximum retention
+is `MAX_RETENTION_DAYS` and the cleanup interval is either `0` or at
+least `MIN_CLEANUP_INTERVAL_SECS` seconds.
+
+The panel has a **form of its own** (`POST /settings/logs`), and the
+form **merges**: it writes the five log values and leaves the
+provider, the header switches, the header names and the origin guard
+exactly as they were. The gateway panel's form does the mirror image —
+it no longer carries the log values, so saving it leaves them alone.
+
+### The settings page's gateway panel
+
+The gateway panel holds the `system_config` row: the provider, the
+gateway headers and the origin guard. The log retention moved to the
+log panel of its own (issue #424).
 
 ### The settings page's console panel
 

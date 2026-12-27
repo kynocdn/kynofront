@@ -93,6 +93,9 @@ pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp
         active_subnav: subnav::LIVE,
         lang,
         writer,
+        // The retention of the access log, so the page can state it
+        // and link to the log settings (issue #424).
+        retention_days: app.system_config.load_full().log_access_retention_days,
     };
     let html = match tmpl.render() {
         Ok(s) => s,
@@ -187,6 +190,9 @@ pub async fn render_bots(
         health,
         writer,
         stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        // The retention of the bot log, so the page can state it and
+        // link to the log settings (issue #424).
+        retention_days: app.system_config.load_full().log_bot_retention_days,
         lang,
     };
     let html = match tmpl.render() {
@@ -1198,6 +1204,9 @@ pub async fn render_referers(
         site_scoped: scope.site_scoped,
         writer,
         stats_cap: pangolin_core::referer_stats::MAX_UNIQUE_PAIRS,
+        // The retention of the referer log, so the page can state it
+        // and link to the log settings (issue #424).
+        retention_days: app.system_config.load_full().log_referer_retention_days,
         lang,
     };
     let html = match tmpl.render() {

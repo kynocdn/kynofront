@@ -1,12 +1,13 @@
 use super::*;
 use http_body_util::BodyExt;
 /// The stored retention of the row.
-async fn stored_retention(app: &Arc<App>) -> (u32, u32, u32, u64) {
+async fn stored_retention(app: &Arc<App>) -> (u32, u32, u32, u32, u64) {
     let cfg = app.system_config.load_full();
     (
         cfg.log_access_retention_days,
         cfg.log_bot_retention_days,
         cfg.log_referer_retention_days,
+        cfg.log_process_retention_days,
         cfg.log_cleanup_interval_secs,
     )
 }
@@ -28,10 +29,10 @@ fn input_value(body: &str, name: &str) -> Option<String> {
     Some(tag[value_start..value_end].to_string())
 }
 
-/// The gateway panel carries the four log-retention inputs, and they
-/// show the stored values (issue #406, R8).
+/// The log panel carries the five log-retention inputs, and they
+/// show the stored values (issue #406, R8, issue #424, R6).
 #[tokio::test]
-async fn the_settings_page_shows_the_log_retention_values() {
+async fn the_log_panel_shows_the_five_log_retention_values() {
     let (app, _dir) = start().await;
 
     let body = page(&app).await;
@@ -40,6 +41,7 @@ async fn the_settings_page_shows_the_log_retention_values() {
         ("log_access_retention_days", "7"),
         ("log_bot_retention_days", "30"),
         ("log_referer_retention_days", "30"),
+        ("log_process_retention_days", "30"),
         ("log_cleanup_interval_secs", "3600"),
     ] {
         assert!(
@@ -50,6 +52,46 @@ async fn the_settings_page_shows_the_log_retention_values() {
             input_value(&body, name).as_deref(),
             Some(value),
             "the {name} input must carry the stored value {value}"
+        );
+    }
+}
+
+/// The retention moved to the log panel: the gateway panel carries
+/// none of the five values any more, and the group is not
+/// duplicated (issue #424, R2).
+#[tokio::test]
+async fn the_gateway_panel_no_longer_carries_the_log_retention_values() {
+    let (app, _dir) = start().await;
+
+    let body = page(&app).await;
+    let gateway = panel_of(&body, TAB_GATEWAY);
+
+    for name in [
+        "log_access_retention_days",
+        "log_bot_retention_days",
+        "log_referer_retention_days",
+        "log_process_retention_days",
+        "log_cleanup_interval_secs",
+    ] {
+        assert!(
+            !gateway.contains(&format!(r#"name="{name}""#)),
+            "the gateway panel must not carry the {name} input"
+        );
+    }
+
+    // And the group is not duplicated: the page carries each input
+    // exactly once.
+    for name in [
+        "log_access_retention_days",
+        "log_bot_retention_days",
+        "log_referer_retention_days",
+        "log_process_retention_days",
+        "log_cleanup_interval_secs",
+    ] {
+        assert_eq!(
+            body.matches(&format!(r#"name="{name}""#)).count(),
+            1,
+            "the {name} input must be on the page exactly once"
         );
     }
 }
@@ -67,17 +109,61 @@ async fn the_log_retention_card_names_the_three_directories() {
     }
 }
 
-/// A POST with new values stores them and answers 302 back to the
-/// settings page (issue #406, R8).
+/// The panel names the process log's own file and shows it
+/// read-only: the operator cannot move it from the settings page
+/// (issue #424, R5).
 #[tokio::test]
-async fn saving_the_log_retention_stores_the_new_values() {
+async fn the_log_panel_names_the_process_log_path_read_only() {
     let (app, _dir) = start().await;
 
-    let resp = handle_update_settings(
+    let body = page(&app).await;
+
+    // The default configuration logs to stderr only: the panel says
+    // so instead of naming a path that does not exist.
+    assert!(
+        body.contains(r#"data-testid="process-log-not-configured""#),
+        "the panel must say that no process log file is configured"
+    );
+
+    // The path is not an input: it is shown as text.
+    assert!(
+        !body.contains(r#"name="log_file""#),
+        "the process log path must not be an editable input"
+    );
+}
+
+/// The panel names the process log's own file and shows it
+/// read-only: the operator cannot move it from the settings page
+/// (issue #424, R5).
+#[tokio::test]
+async fn the_log_panel_names_the_configured_process_log_path_read_only() {
+    let (app, _dir) = start_with_process_log("/var/log/pangolin.log").await;
+
+    let body = page(&app).await;
+
+    assert!(
+        body.contains("/var/log/pangolin.log"),
+        "the panel must name the process log file"
+    );
+    // The path is shown as text, not as an editable input.
+    assert!(
+        !body.contains(r#"name="log_file""#),
+        "the process log path must not be an editable input"
+    );
+}
+
+/// A POST with new values stores them and answers 302 back to the
+/// log panel (issue #406, R8, issue #424, R3).
+#[tokio::test]
+async fn saving_the_log_settings_stores_the_new_values() {
+    let (app, _dir) = start().await;
+
+    let resp = handle_update_log_settings(
         &app,
         "csrf",
-        b"provider=direct&log_access_retention_days=14&log_bot_retention_days=21\
-          &log_referer_retention_days=60&log_cleanup_interval_secs=120",
+        b"log_access_retention_days=14&log_bot_retention_days=21\
+          &log_referer_retention_days=60&log_process_retention_days=45\
+          &log_cleanup_interval_secs=120",
         Lang::En,
     )
     .await
@@ -87,38 +173,124 @@ async fn saving_the_log_retention_stores_the_new_values() {
         resp.headers()
             .get(http::header::LOCATION)
             .and_then(|v| v.to_str().ok()),
-        Some("/settings?tab=gateway"),
-        "the operator stays on the gateway tab"
+        Some("/settings?tab=logs"),
+        "the operator stays on the log tab"
     );
 
     assert_eq!(
         stored_retention(&app).await,
-        (14, 21, 60, 120),
-        "the four values are stored"
+        (14, 21, 60, 45, 120),
+        "the five values are stored"
     );
 }
 
-/// A POST with an invalid value re-renders the panel with an inline
-/// error and leaves the stored row alone (issue #406, R15).
+/// The log form merges: it writes the five log values and leaves
+/// every other field of the row exactly as it was (issue #424, R3).
+#[tokio::test]
+async fn saving_the_log_settings_leaves_the_other_settings_alone() {
+    let (app, _dir) = start().await;
+
+    // A row that carries a provider, the header switches, the header
+    // names and the origin guard.
+    let resp = handle_update_settings(
+        &app,
+        "csrf",
+        b"provider=cloudflare&pgl_headers_enabled=false\
+          &client_ip_header=X-Client-IP&client_country_header=X-Client-Country\
+          &client_region_header=X-Client-Region&origin_guard_enabled=false",
+        Lang::En,
+    )
+    .await
+    .expect("the gateway form is handled");
+    assert_eq!(resp.status().as_u16(), 302);
+
+    handle_update_log_settings(
+        &app,
+        "csrf",
+        b"log_access_retention_days=14&log_bot_retention_days=21\
+          &log_referer_retention_days=60&log_process_retention_days=45\
+          &log_cleanup_interval_secs=120",
+        Lang::En,
+    )
+    .await
+    .expect("the log form is handled");
+
+    let cfg = app.system_config.load_full();
+    assert_eq!(
+        cfg.provider.to_string(),
+        "cloudflare",
+        "the provider is unchanged"
+    );
+    assert!(!cfg.pgl_headers_enabled, "the header switch is unchanged");
+    assert_eq!(
+        cfg.client_ip_header.as_deref(),
+        Some("X-Client-IP"),
+        "the header names are unchanged"
+    );
+    assert_eq!(
+        cfg.client_country_header.as_deref(),
+        Some("X-Client-Country"),
+        "the header names are unchanged"
+    );
+    assert_eq!(
+        cfg.client_region_header.as_deref(),
+        Some("X-Client-Region"),
+        "the header names are unchanged"
+    );
+    assert!(!cfg.origin_guard_enabled, "the origin guard is unchanged");
+}
+
+/// Saving the gateway panel leaves the log values alone: the form
+/// does not carry them any more, and the parser falls back to the
+/// stored ones (issue #424, R4).
+#[tokio::test]
+async fn saving_the_gateway_panel_leaves_the_log_values_alone() {
+    let (app, _dir) = start().await;
+
+    // The operator changes the retention on the log tab first.
+    handle_update_log_settings(
+        &app,
+        "csrf",
+        b"log_access_retention_days=14&log_bot_retention_days=21\
+          &log_referer_retention_days=60&log_process_retention_days=45\
+          &log_cleanup_interval_secs=120",
+        Lang::En,
+    )
+    .await
+    .expect("the log form is handled");
+    let before = stored_retention(&app).await;
+
+    // Then the gateway panel — a form that carries none of the five
+    // values.
+    let resp = handle_update_settings(&app, "csrf", b"provider=direct", Lang::En)
+        .await
+        .expect("the gateway form is handled");
+    assert_eq!(resp.status().as_u16(), 302);
+
+    assert_eq!(
+        stored_retention(&app).await,
+        before,
+        "saving the gateway panel must not reset the log values"
+    );
+}
+
+/// A POST with an invalid value re-renders the log panel with an
+/// inline error and leaves the stored row alone (issue #406, R15,
+/// issue #424, R3).
 #[tokio::test]
 async fn an_invalid_log_retention_re_renders_the_panel_and_leaves_the_row_alone() {
     let (app, _dir) = start().await;
     let before = stored_retention(&app).await;
 
-    let resp = handle_update_settings(
-        &app,
-        "csrf",
-        b"provider=direct&log_access_retention_days=abc",
-        Lang::En,
-    )
-    .await
-    .expect("the form is handled");
+    let resp = handle_update_log_settings(&app, "csrf", b"log_access_retention_days=abc", Lang::En)
+        .await
+        .expect("the form is handled");
 
     assert_eq!(resp.status().as_u16(), 200, "the panel is re-rendered");
     let body = body_of(resp).await;
     assert!(
-        body.contains(r#"data-testid="settings-error""#),
-        "the error is shown in the panel"
+        body.contains(r#"data-testid="logs-error""#),
+        "the error is shown in the log panel"
     );
     assert!(
         body.contains("log_access_retention_days"),
@@ -130,6 +302,53 @@ async fn an_invalid_log_retention_re_renders_the_panel_and_leaves_the_row_alone(
         "a rejected form leaves the stored row alone"
     );
 }
+
+/// A cleanup interval below a minute is refused with the bound
+/// message, and the row is left alone (issue #424).
+#[tokio::test]
+async fn a_cleanup_interval_below_a_minute_is_refused() {
+    let (app, _dir) = start().await;
+    let before = stored_retention(&app).await;
+
+    let resp = handle_update_log_settings(&app, "csrf", b"log_cleanup_interval_secs=30", Lang::En)
+        .await
+        .expect("the form is handled");
+
+    assert_eq!(resp.status().as_u16(), 200, "the panel is re-rendered");
+    let body = body_of(resp).await;
+    assert!(
+        body.contains("log_cleanup_interval_secs"),
+        "the error names the field the operator has to fix"
+    );
+    assert_eq!(
+        stored_retention(&app).await,
+        before,
+        "a rejected form leaves the stored row alone"
+    );
+}
+
+/// The log tab is a tab of its own: the page carries the fourth
+/// panel, and the tab decides which one is open (issue #424, R1).
+#[tokio::test]
+async fn the_log_tab_is_a_tab_of_its_own() {
+    let (app, _dir) = start().await;
+
+    let body = page(&app).await;
+    assert!(
+        body.contains(r#"href="/settings?tab=logs""#),
+        "the log tab must be on the page"
+    );
+    assert!(
+        body.contains(r#"action="/settings/logs""#),
+        "the log form must be on the page"
+    );
+
+    let body = page_of(&app, Some(TAB_LOGS)).await;
+    assert!(!panel_is_hidden(&body, TAB_LOGS), "the log panel is open");
+    assert!(panel_is_hidden(&body, TAB_GATEWAY));
+    assert!(panel_is_hidden(&body, TAB_REPUTATION));
+    assert!(panel_is_hidden(&body, TAB_DASHBOARD));
+}
 /// A gateway with an empty database.
 async fn start() -> (Arc<App>, tempfile::TempDir) {
     let dir = tempfile::TempDir::new().expect("tempdir");
@@ -138,6 +357,23 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
         App::new(
             db_path.to_str().expect("utf8"),
             pangolin_core::Config::default(),
+            pangolin_core::CertManager::default(),
+        )
+        .expect("App::new"),
+    );
+    (app, dir)
+}
+
+/// A gateway whose process log file is configured.
+async fn start_with_process_log(path: &str) -> (Arc<App>, tempfile::TempDir) {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("test.db");
+    let mut config = pangolin_core::Config::default();
+    config.log.file = path.to_string();
+    let app = Arc::new(
+        App::new(
+            db_path.to_str().expect("utf8"),
+            config,
             pangolin_core::CertManager::default(),
         )
         .expect("App::new"),
@@ -187,6 +423,22 @@ fn panel_is_hidden(body: &str, panel: &str) -> bool {
         .unwrap_or_else(|| panic!("the {panel} panel is on the page"));
     let end = body[start..].find('>').expect("the tag is closed") + start;
     body[start..end].contains("hidden")
+}
+
+/// The markup of the panel with the given id.
+///
+/// The panels are `<section>` elements, so the panel ends at the
+/// next `</section>` — the panels do not nest.
+fn panel_of(body: &str, panel: &str) -> String {
+    let marker = format!(r#"<section id="settings-panel-{panel}""#);
+    let start = body
+        .find(&marker)
+        .unwrap_or_else(|| panic!("the {panel} panel is on the page"));
+    let end = body[start..]
+        .find("</section>")
+        .unwrap_or_else(|| panic!("the {panel} panel is closed"))
+        + start;
+    body[start..end].to_string()
 }
 
 /// The end of the element that opens at `start`.
@@ -338,7 +590,12 @@ fn tag_is_disabled(body: &str, marker: &str) -> bool {
 async fn the_settings_page_renders_every_panel() {
     let (app, _dir) = start().await;
     let body = page(&app).await;
-    for action in ["/settings", "/settings/badbots", "/settings/dashboard"] {
+    for action in [
+        "/settings",
+        "/settings/logs",
+        "/settings/badbots",
+        "/settings/dashboard",
+    ] {
         assert!(
             body.contains(&format!(r#"action="{action}""#)),
             "the {action} form must be on the page"
@@ -346,6 +603,7 @@ async fn the_settings_page_renders_every_panel() {
     }
     for href in [
         "/settings?tab=gateway",
+        "/settings?tab=logs",
         "/settings?tab=reputation",
         "/settings?tab=dashboard",
     ] {
@@ -401,6 +659,7 @@ async fn an_unknown_tab_falls_back_to_the_gateway_panel() {
 
     let body = page_of(&app, Some("not-a-tab")).await;
     assert!(!panel_is_hidden(&body, "gateway"));
+    assert!(panel_is_hidden(&body, "logs"));
     assert!(panel_is_hidden(&body, "reputation"));
     assert!(panel_is_hidden(&body, "dashboard"));
 

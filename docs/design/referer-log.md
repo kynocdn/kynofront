@@ -302,8 +302,10 @@ The writer buffers the rows and lets the clock decide how big a batch is
 
 The gateway deletes the referer log's per-day files itself:
 `log_referer_retention_days` on the `system_config` row says how many
-days are kept (30 by default, `0` = forever). The rule, the worker and
-the two surfaces that carry the value are described in
+days are kept (30 by default, `0` = forever). The operator sets the
+value on the **log panel** of the settings page (`/settings?tab=logs`,
+issue #424). The rule, the worker and the two surfaces that carry the
+value are described in
 [the access log's retention section](access-log.md#the-retention-issue-406)
 — the three streams share one worker and one set of settings.
 

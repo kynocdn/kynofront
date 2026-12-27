@@ -909,6 +909,15 @@ pub struct SystemConfig {
     /// How many days of referer-log files the gateway keeps
     /// (issue #406). `0` means "keep them forever".
     pub log_referer_retention_days: u32,
+    /// How many days of rolled process-log files the gateway keeps
+    /// (issue #424).
+    ///
+    /// The process log is the gateway's own log file -- the stderr
+    /// tee configured by `log.file` in `ngx.yml`. It is rolled at
+    /// UTC midnight into `<path>.<YYYY-MM-DD>`, and the same cleanup
+    /// worker that sweeps the three JSONL streams deletes the rolled
+    /// files. `0` means "keep them forever".
+    pub log_process_retention_days: u32,
     /// How often the cleanup worker sweeps the three log
     /// directories, in seconds (issue #406).
     ///

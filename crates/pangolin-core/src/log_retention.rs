@@ -55,6 +55,13 @@ pub const DEFAULT_LOG_BOT_RETENTION_DAYS: u32 = 30;
 /// counterpart of the bot rows.
 pub const DEFAULT_LOG_REFERER_RETENTION_DAYS: u32 = 30;
 
+/// The default retention of the process log, in days.
+///
+/// A month, like the bot and the referer stream: the process log
+/// carries the gateway's own diagnostics, and a month of them is
+/// enough to answer "what happened last Tuesday" (issue #424).
+pub const DEFAULT_LOG_PROCESS_RETENTION_DAYS: u32 = 30;
+
 /// The default interval between two cleanup passes, in seconds.
 ///
 /// An hour: an expired file is gone well inside the window an
@@ -70,14 +77,36 @@ pub const BOT_PREFIX: &str = "bot";
 /// The file-name prefix of the referer log's per-day file.
 pub const REFERER_PREFIX: &str = "referer";
 
-/// One stream's directory, its file-name prefix and its retention.
+/// The file-name scheme of a cleanup target.
+///
+/// The three JSONL streams name their per-day files
+/// `<prefix>-YYYY-MM-DD.jsonl`; the process log's rolled files are
+/// `<file name>.<YYYY-MM-DD>`, beside the active file. The two
+/// schemes need two matchers — everything else about a target is the
+/// same (issue #424).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetKind {
+    /// `<prefix>-YYYY-MM-DD.jsonl` — the three JSONL streams.
+    Jsonl {
+        /// The file-name prefix of the stream (`access`, `bot` or
+        /// `referer`).
+        prefix: &'static str,
+    },
+    /// `<base>.<YYYY-MM-DD>` — the process log's rolled files.
+    Rolled {
+        /// The file name of the active log file. The rolled file
+        /// sits beside it and carries this name plus the date.
+        base: String,
+    },
+}
+
+/// One stream's directory, its file-name scheme and its retention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetentionTarget {
     /// The directory the per-day files live in.
     pub dir: PathBuf,
-    /// The file-name prefix of the stream (`access`, `bot` or
-    /// `referer`).
-    pub prefix: &'static str,
+    /// How the target's per-day files are named.
+    pub kind: TargetKind,
     /// How many days of files are kept. `0` means "keep them
     /// forever".
     pub days: u32,
@@ -87,7 +116,9 @@ pub struct RetentionTarget {
 ///
 /// The directories come from the YAML configuration and never change
 /// at runtime; the retentions come from the `system_config` row and
-/// do, so they are read once per pass.
+/// do, so they are read once per pass. The process log's own file is
+/// the fourth target: it is configured in the same YAML, and it is
+/// only swept when the operator named a log file at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Streams {
     /// The access log's directory (`log.access_log_dir`).
@@ -96,6 +127,12 @@ pub struct Streams {
     pub bot_dir: PathBuf,
     /// The referer log's directory (`log.referer.dir`).
     pub referer_dir: PathBuf,
+    /// The process log's own file (`log.file`), when the operator
+    /// configured one.
+    ///
+    /// `None` means "stderr only": there is no file to roll and
+    /// nothing to delete (issue #424).
+    pub process_log: Option<PathBuf>,
 }
 
 impl Streams {
@@ -104,23 +141,57 @@ impl Streams {
     /// The mapping is one line per stream, so a fourth stream would
     /// be one more line here and nowhere else.
     pub fn targets(&self, cfg: &SystemConfig) -> Vec<RetentionTarget> {
-        vec![
+        let mut targets = vec![
             RetentionTarget {
                 dir: self.access_dir.clone(),
-                prefix: ACCESS_PREFIX,
+                kind: TargetKind::Jsonl {
+                    prefix: ACCESS_PREFIX,
+                },
                 days: cfg.log_access_retention_days,
             },
             RetentionTarget {
                 dir: self.bot_dir.clone(),
-                prefix: BOT_PREFIX,
+                kind: TargetKind::Jsonl { prefix: BOT_PREFIX },
                 days: cfg.log_bot_retention_days,
             },
             RetentionTarget {
                 dir: self.referer_dir.clone(),
-                prefix: REFERER_PREFIX,
+                kind: TargetKind::Jsonl {
+                    prefix: REFERER_PREFIX,
+                },
                 days: cfg.log_referer_retention_days,
             },
-        ]
+        ];
+        // The process log's rolled files are the fourth target — but
+        // only when the operator configured a log file at all
+        // (issue #424).
+        if let Some(path) = &self.process_log {
+            targets.push(process_log_target(path, cfg.log_process_retention_days));
+        }
+        targets
+    }
+}
+
+/// The cleanup target of the process log's rolled files.
+///
+/// The rolled file sits **beside** the active file and carries its
+/// name plus the UTC day it covered: `<path>.<YYYY-MM-DD>`.
+///
+/// A path without a file name ("/" or "") has no rolled files to
+/// look for: the target matches nothing.
+fn process_log_target(path: &Path, days: u32) -> RetentionTarget {
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let base = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    RetentionTarget {
+        dir: dir.to_path_buf(),
+        kind: TargetKind::Rolled { base },
+        days,
     }
 }
 
@@ -136,18 +207,25 @@ pub struct CleanupStats {
 
 /// The per-day files in `dir` that are past the retention.
 ///
-/// Only the files named `<prefix>-YYYY-MM-DD.jsonl` are candidates:
-/// every other file and every subdirectory of the log directories is
-/// left alone, the knownbots cache (`log.bot.cache_dir`) included.
-/// A file is expired when `today_utc - file_date >= retain_days`, so
-/// a retention of 7 days keeps today's file and the previous six.
+/// Only the files the target's own scheme names are candidates: the
+/// JSONL streams match `<prefix>-YYYY-MM-DD.jsonl`, the process log
+/// matches `<base>.<YYYY-MM-DD>`. Every other file and every
+/// subdirectory of the log directories is left alone, the knownbots
+/// cache (`log.bot.cache_dir`) included. A file is expired when
+/// `today_utc - file_date >= retain_days`, so a retention of 7 days
+/// keeps today's file and the previous six.
 ///
 /// A retention of `0` means "keep them forever": the list is empty
 /// whatever the age of the files is. A directory that does not exist
 /// (a fresh install that has written no file yet) is an empty list
 /// too; a directory that cannot be read is a warning and an empty
-/// list — the pass continues with the other two streams.
-pub fn expired_files(dir: &Path, prefix: &str, today: NaiveDate, retain_days: u32) -> Vec<PathBuf> {
+/// list — the pass continues with the other streams.
+pub fn expired_files(
+    dir: &Path,
+    kind: &TargetKind,
+    today: NaiveDate,
+    retain_days: u32,
+) -> Vec<PathBuf> {
     if retain_days == 0 {
         // "Keep forever" — this stream is not swept at all.
         return Vec::new();
@@ -176,7 +254,7 @@ pub fn expired_files(dir: &Path, prefix: &str, today: NaiveDate, retain_days: u3
         }
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let Some(date) = date_of(name.as_ref(), prefix) else {
+        let Some(date) = date_of(name.as_ref(), kind) else {
             continue;
         };
         // The age is measured in whole days: the file *is* the UTC
@@ -190,16 +268,29 @@ pub fn expired_files(dir: &Path, prefix: &str, today: NaiveDate, retain_days: u3
 }
 
 /// The UTC date a per-day file name carries, or `None` when the name
-/// is not one of the stream's files.
+/// is not one of the target's files.
 ///
-/// The name is `<prefix>-YYYY-MM-DD.jsonl`: the prefix, the date and
-/// the suffix have to match exactly, so `access-2026-12-18.jsonl.bak`
-/// and `notes.txt` are not candidates.
-fn date_of(name: &str, prefix: &str) -> Option<NaiveDate> {
-    let date_str = name
-        .strip_prefix(prefix)?
-        .strip_prefix('-')?
-        .strip_suffix(".jsonl")?;
+/// The two schemes are matched exactly:
+///
+/// * the JSONL streams: `<prefix>-YYYY-MM-DD.jsonl` — so
+///   `access-2026-12-18.jsonl.bak` and `notes.txt` are not
+///   candidates;
+/// * the process log: `<base>.<YYYY-MM-DD>` — so the active file
+///   itself and `<base>.2026-12-18.jsonl` are not candidates.
+fn date_of(name: &str, kind: &TargetKind) -> Option<NaiveDate> {
+    let date_str = match kind {
+        TargetKind::Jsonl { prefix } => name
+            .strip_prefix(prefix)?
+            .strip_prefix('-')?
+            .strip_suffix(".jsonl")?,
+        TargetKind::Rolled { base } => {
+            if base.is_empty() {
+                // A path without a file name has no rolled files.
+                return None;
+            }
+            name.strip_prefix(base.as_str())?.strip_prefix('.')?
+        }
+    };
     NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()
 }
 
@@ -218,10 +309,10 @@ pub async fn cleanup_pass(targets: &[RetentionTarget], today: NaiveDate) -> Clea
         // park a runtime worker thread — the one the proxy services
         // share — while it is read.
         let dir = target.dir.clone();
-        let prefix = target.prefix;
+        let kind = target.kind.clone();
         let days = target.days;
         let candidates =
-            tokio::task::spawn_blocking(move || expired_files(&dir, prefix, today, days))
+            tokio::task::spawn_blocking(move || expired_files(&dir, &kind, today, days))
                 .await
                 .unwrap_or_default();
         for path in candidates {

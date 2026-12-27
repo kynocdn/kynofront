@@ -92,7 +92,15 @@
   </div>
 
   <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">
-    {{ lang.t("logs.footnote_1") }} <code>log.access_log_recent</code>{{ lang.t("logs.footnote_2") }} <code>log.access_log_capacity</code>{{ lang.t("logs.footnote_3") }} <code>pangolin-ngx</code> {{ lang.t("logs.footnote_4") }}
+    {{ lang.t("logs.footnote_1") }} <code>log.access_log_recent</code>{{ lang.t("logs.footnote_2") }} <code>log.access_log_capacity</code>{{ lang.t("logs.footnote_3") }} <code>pangolin-ngx</code> {{ lang.t("logs.footnote_4") }} {{ lang.t("logs.footnote_5") }}
+  </p>
+  {# ── The retention (issue #424) ─────────────────────────────────── #}
+  {# The page states the retention of its own stream and links to   #}
+  {# the log settings, so the operator does not have to look for the #}
+  {# knob to learn that it exists.                                    #}
+  <p class="mt-1 text-xs text-slate-500 dark:text-slate-400" data-testid="logs-retention">
+    {% if retention_days == 0 %}{{ lang.t("common.log_retention_forever") }}{% else %}{{ lang.tf("common.log_retention_days", [("n", retention_days)]) }}{% endif %}
+    · <a href="/settings?tab=logs" class="underline hover:no-underline">{{ lang.t("common.log_settings_link") }}</a>
   </p>
 </main>
 

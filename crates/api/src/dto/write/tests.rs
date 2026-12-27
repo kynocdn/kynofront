@@ -136,16 +136,17 @@ fn the_system_config_body_does_not_fill_the_gaps_from_the_stored_row() {
     assert!(!p.contains_key("client_region_header"));
     assert!(!p.contains_key("pgl_headers_enabled"));
     assert!(!p.contains_key("origin_guard_enabled"));
-    // The four log-retention fields are left out too (issue #406):
-    // the parser falls back to the documented defaults.
+    // The five log-retention fields are left out too (issue #406,
+    // issue #424): the parser falls back to the documented defaults.
     assert!(!p.contains_key("log_access_retention_days"));
     assert!(!p.contains_key("log_bot_retention_days"));
     assert!(!p.contains_key("log_referer_retention_days"));
+    assert!(!p.contains_key("log_process_retention_days"));
     assert!(!p.contains_key("log_cleanup_interval_secs"));
 }
 
-/// The four log-retention fields reach the parser under the column
-/// names (issue #406, R9).
+/// The five log-retention fields reach the parser under the column
+/// names (issue #406, R9, issue #424, R6).
 #[test]
 fn the_log_retention_fields_reach_the_parser() {
     let dto: SystemConfigDto = serde_json::from_str(
@@ -154,6 +155,7 @@ fn the_log_retention_fields_reach_the_parser() {
             "log_access_retention_days": 14,
             "log_bot_retention_days": 21,
             "log_referer_retention_days": 60,
+            "log_process_retention_days": 45,
             "log_cleanup_interval_secs": 120
         }"#,
     )
@@ -171,6 +173,11 @@ fn the_log_retention_fields_reach_the_parser() {
     assert_eq!(
         p.get("log_referer_retention_days").map(String::as_str),
         Some("60")
+    );
+    assert_eq!(
+        p.get("log_process_retention_days").map(String::as_str),
+        Some("45"),
+        "the process log's retention reaches the parser"
     );
     assert_eq!(
         p.get("log_cleanup_interval_secs").map(String::as_str),

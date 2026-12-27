@@ -1008,7 +1008,8 @@ pub fn get_system_config(conn: &Connection) -> rusqlite::Result<SystemConfig> {
                 client_country_header, client_region_header,
                 origin_guard_enabled,
                 log_access_retention_days, log_bot_retention_days,
-                log_referer_retention_days, log_cleanup_interval_secs,
+                log_referer_retention_days, log_process_retention_days,
+                log_cleanup_interval_secs,
                 revision, synced_revision, updated_at
          FROM system_config WHERE id = 1",
     )?;
@@ -1060,9 +1061,10 @@ pub fn update_system_config(
             (id, provider, pgl_headers_enabled, client_ip_header,
              client_country_header, client_region_header, origin_guard_enabled,
              log_access_retention_days, log_bot_retention_days,
-             log_referer_retention_days, log_cleanup_interval_secs,
+             log_referer_retention_days, log_process_retention_days,
+             log_cleanup_interval_secs,
              revision, synced_revision, updated_at)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             cfg.provider.to_string(),
             cfg.pgl_headers_enabled as i64,
@@ -1073,6 +1075,7 @@ pub fn update_system_config(
             retention_column(cfg.log_access_retention_days),
             retention_column(cfg.log_bot_retention_days),
             retention_column(cfg.log_referer_retention_days),
+            retention_column(cfg.log_process_retention_days),
             interval_column(cfg.log_cleanup_interval_secs, "log_cleanup_interval_secs")?,
             revision,
             synced_revision,
@@ -1101,6 +1104,7 @@ fn system_config_content_eq(a: &SystemConfig, b: &SystemConfig) -> bool {
         && a.log_access_retention_days == b.log_access_retention_days
         && a.log_bot_retention_days == b.log_bot_retention_days
         && a.log_referer_retention_days == b.log_referer_retention_days
+        && a.log_process_retention_days == b.log_process_retention_days
         && a.log_cleanup_interval_secs == b.log_cleanup_interval_secs
 }
 
@@ -2017,10 +2021,11 @@ fn row_to_system_config(row: &rusqlite::Row<'_>) -> rusqlite::Result<SystemConfi
     let log_access_retention_days: i64 = row.get(6)?;
     let log_bot_retention_days: i64 = row.get(7)?;
     let log_referer_retention_days: i64 = row.get(8)?;
-    let log_cleanup_interval_secs: i64 = row.get(9)?;
-    let revision: i64 = row.get(10)?;
-    let synced_revision: i64 = row.get(11)?;
-    let updated_at: String = row.get(12)?;
+    let log_process_retention_days: i64 = row.get(9)?;
+    let log_cleanup_interval_secs: i64 = row.get(10)?;
+    let revision: i64 = row.get(11)?;
+    let synced_revision: i64 = row.get(12)?;
+    let updated_at: String = row.get(13)?;
     let provider: ProviderKey = provider_raw.parse().map_err(|e: String| {
         rusqlite::Error::InvalidParameterName(format!("invalid provider: {e}"))
     })?;
@@ -2039,6 +2044,10 @@ fn row_to_system_config(row: &rusqlite::Row<'_>) -> rusqlite::Result<SystemConfi
         log_referer_retention_days: retention_days(
             log_referer_retention_days,
             "log_referer_retention_days",
+        )?,
+        log_process_retention_days: retention_days(
+            log_process_retention_days,
+            "log_process_retention_days",
         )?,
         log_cleanup_interval_secs: cleanup_interval(
             log_cleanup_interval_secs,

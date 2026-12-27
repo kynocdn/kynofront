@@ -1,9 +1,9 @@
-{# The settings page's three panels: the gateway settings, the IP
-   reputation settings and the dashboard channel's. Each tab is a
-   link to the same page with a different `?tab=` — the switch is a
-   whole-page GET, so a deep link, a refresh and the back button all
-   work without any client-side JavaScript. `active_tab` is set by
-   the page template.
+{# The settings page's four panels: the gateway settings, the
+   log settings, the IP reputation settings and the dashboard
+   channel's. Each tab is a link to the same page with a different
+   `?tab=` — the switch is a whole-page GET, so a deep link, a
+   refresh and the back button all work without any client-side
+   JavaScript. `active_tab` is set by the page template.
 
    The subnav is the navigation slot of the page's form header
    (issue #396); it carries no border of its own — the slot's
@@ -15,6 +15,12 @@
     {% else %}
       border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200
     {% endif %}"{% if active_tab == "gateway" %} aria-current="page"{% endif %}>{{ lang.t("settings.tab.gateway") }}</a>
+  <a href="/settings?tab=logs" class="px-1 py-2 text-sm font-medium border-b-2 transition-colors
+    {% if active_tab == "logs" %}
+      border-accent-500 text-accent-600 dark:text-accent-400
+    {% else %}
+      border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200
+    {% endif %}"{% if active_tab == "logs" %} aria-current="page"{% endif %}>{{ lang.t("settings.tab.logs") }}</a>
   <a href="/settings?tab=reputation" class="px-1 py-2 text-sm font-medium border-b-2 transition-colors
     {% if active_tab == "reputation" %}
       border-accent-500 text-accent-600 dark:text-accent-400

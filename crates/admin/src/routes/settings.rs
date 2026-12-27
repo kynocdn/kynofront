@@ -9,13 +9,13 @@
 //! error on failure (so the operator can fix the input without
 //! losing what they typed).
 //!
-//! The page carries three panels — the gateway settings, the IP
-//! reputation settings and the dashboard channel's — and shows one of
-//! them at a time (issue #364). The tab is a **link**:
-//! `/settings?tab=gateway`, `/settings?tab=reputation`,
-//! `/settings?tab=dashboard`. The three panels are all rendered into
-//! the same HTML; the ones that are not the active tab carry the
-//! `hidden` attribute.
+//! The page carries four panels — the gateway settings, the log
+//! settings, the IP reputation settings and the dashboard channel's —
+//! and shows one of them at a time (issue #364, issue #424). The tab
+//! is a **link**: `/settings?tab=gateway`, `/settings?tab=logs`,
+//! `/settings?tab=reputation`, `/settings?tab=dashboard`. The four
+//! panels are all rendered into the same HTML; the ones that are not
+//! the active tab carry the `hidden` attribute.
 //!
 //! CSRF is enforced globally in `lib.rs` for every POST.
 
@@ -31,7 +31,10 @@ use pangolin_core::{App, SystemConfig};
 
 use super::helpers::ok_html_no_store;
 use super::provider::{provider_options, provider_range_statuses, total_guard_rejections};
-use super::system::{parse_system_config_form_merged, save_system_config};
+use super::system::{
+    LogRetentionFallbacks, parse_log_settings_form, parse_system_config_form_merged,
+    save_system_config,
+};
 use crate::render_with_assets_and_csrf;
 use crate::templates::SettingsTemplate;
 use crate::templates::settings::{
@@ -41,6 +44,8 @@ use crate::templates::settings::{
 
 /// The tab of the gateway settings.
 pub const TAB_GATEWAY: &str = "gateway";
+/// The tab of the log settings (issue #424).
+pub const TAB_LOGS: &str = "logs";
 /// The tab of the IP reputation settings.
 pub const TAB_REPUTATION: &str = "reputation";
 /// The tab of the dashboard channel's settings.
@@ -66,6 +71,7 @@ const DASHBOARD_STATUS_FRAGMENT_MARKER_VALUE: &str = "dashboard-status";
 /// ones an operator opens the page for.
 fn tab_of(raw: Option<&str>) -> &'static str {
     match raw {
+        Some(TAB_LOGS) => TAB_LOGS,
         Some(TAB_REPUTATION) => TAB_REPUTATION,
         Some(TAB_DASHBOARD) => TAB_DASHBOARD,
         _ => TAB_GATEWAY,
@@ -103,14 +109,16 @@ fn notice_of(raw: Option<&str>, lang: Lang) -> Option<String> {
 
 /// The messages the settings page shows.
 ///
-/// A page with three panels needs one slot per panel: a message about
-/// the bearer token belongs next to the token field, not in a panel
-/// the operator did not submit. The notice is the fourth slot — it
-/// belongs to the dashboard panel (issue #368).
+/// A page with four panels needs one slot per panel: a message
+/// about the bearer token belongs next to the token field, not in a
+/// panel the operator did not submit. The notice is the fifth slot —
+/// it belongs to the dashboard panel (issue #368, issue #424).
 #[derive(Debug, Clone, Default)]
 struct PanelMessages<'a> {
     /// The gateway panel's error.
     gateway: Option<&'a str>,
+    /// The log panel's error.
+    logs: Option<&'a str>,
     /// The IP reputation panel's error.
     reputation: Option<&'a str>,
     /// The dashboard panel's error.
@@ -178,13 +186,15 @@ async fn render_page(
         client_country_header: cfg.client_country_header.as_deref().unwrap_or(""),
         client_region_header: cfg.client_region_header.as_deref().unwrap_or(""),
         origin_guard_enabled: cfg.origin_guard_enabled,
-        // The log retention (issue #406). The four values live on the
-        // `system_config` row; the three directories come from the
-        // YAML configuration, and the card names them read-only.
+        // The log retention (issue #406, issue #424). The five
+        // values live on the `system_config` row; the three
+        // directories and the process log's path come from the YAML
+        // configuration, and the panel names them read-only.
         log_retention: LogRetentionView {
             access_retention_days: cfg.log_access_retention_days,
             bot_retention_days: cfg.log_bot_retention_days,
             referer_retention_days: cfg.log_referer_retention_days,
+            process_retention_days: cfg.log_process_retention_days,
             cleanup_interval_secs: cfg.log_cleanup_interval_secs,
             max_retention_days: super::system::MAX_RETENTION_DAYS,
             dirs: LogDirsView {
@@ -192,6 +202,10 @@ async fn render_page(
                 bot: app.config.log.bot.dir.display().to_string(),
                 referer: app.config.log.referer.dir.display().to_string(),
             },
+            // The process log's own file (issue #424). `None` means
+            // "stderr only": there is no file to roll and nothing to
+            // delete.
+            process_path: (!app.config.log.file.is_empty()).then(|| app.config.log.file.clone()),
         },
         provider_ranges: provider_range_statuses(app, lang).await,
         guard_rejections: total_guard_rejections(app),
@@ -203,6 +217,7 @@ async fn render_page(
         console_status: console_status(app.console_status(), console_row.as_ref()),
         active_tab: tab,
         error: messages.gateway,
+        logs_error: messages.logs,
         badbots_error: messages.reputation,
         dashboard_error: messages.dashboard,
         active_nav: "settings",
@@ -812,6 +827,82 @@ pub async fn handle_update_settings(
             .await
         }
     }
+}
+
+/// `POST /settings/logs` — the log settings (issue #424).
+///
+/// The form carries the five log values and nothing else, so the
+/// write **merges**: the stored row comes back with the five values
+/// replaced and every other field — the provider, the header
+/// switches, the header names and the origin guard — exactly as it
+/// was (issue #424, R3).
+///
+/// The gateway panel's form never carries these values any more, and
+/// its parser falls back to the **stored** ones, so saving the
+/// gateway panel leaves the retention alone (issue #424, R4).
+///
+/// A rejected value re-renders the log panel with the message where
+/// the operator was; the stored row is left alone.
+pub async fn handle_update_log_settings(
+    app: &Arc<App>,
+    csrf: &str,
+    body: &[u8],
+    lang: Lang,
+) -> http::Result<Response<Full<Bytes>>> {
+    // The stored row is the base of the merge: the in-memory copy is
+    // the row as it was last written, and every write republishes it.
+    let current = (*app.system_config.load_full()).clone();
+    let values = match parse_log_settings_form(body, &LogRetentionFallbacks::from_config(&current))
+    {
+        Ok(values) => values,
+        Err(msg) => return render_with_log_error(app, csrf, &msg, lang).await,
+    };
+    let cfg = SystemConfig {
+        log_access_retention_days: values.access_retention_days,
+        log_bot_retention_days: values.bot_retention_days,
+        log_referer_retention_days: values.referer_retention_days,
+        log_process_retention_days: values.process_retention_days,
+        log_cleanup_interval_secs: values.cleanup_interval_secs,
+        // The row is written now, so the "last updated" line of the
+        // gateway panel is the truth.
+        updated_at: chrono::Utc::now(),
+        ..current
+    };
+    if let Err(msg) = save_system_config(app, cfg).await {
+        return render_with_log_error(app, csrf, &msg, lang).await;
+    }
+    // Success: PRG (Post-Redirect-Get) so a refresh doesn't
+    // re-submit the form.
+    Ok(Response::builder()
+        .status(StatusCode::FOUND)
+        .header(http::header::LOCATION, tab_url(TAB_LOGS))
+        .body(Full::new(Bytes::new()))
+        .expect("302 redirect response builder should not fail"))
+}
+
+/// Render the settings page with an error message in the **log**
+/// panel.
+///
+/// The log settings have a form of their own, so a message about a
+/// retention belongs next to the retention field — not in a panel the
+/// operator did not submit.
+pub async fn render_with_log_error(
+    app: &Arc<App>,
+    csrf: &str,
+    error: &str,
+    lang: Lang,
+) -> http::Result<Response<Full<Bytes>>> {
+    render_page(
+        app,
+        csrf,
+        TAB_LOGS,
+        PanelMessages {
+            logs: Some(error),
+            ..PanelMessages::default()
+        },
+        lang,
+    )
+    .await
 }
 
 /// Render the settings page with an error message in the **IP

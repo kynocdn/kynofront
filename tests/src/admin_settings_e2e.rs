@@ -21,6 +21,19 @@ async fn start_ngx() -> NgxProcess {
     NgxProcess::start(init_pangolin_db).await
 }
 
+/// The value of the input named `name`.
+///
+/// The input is written over two lines, so the tag is read as a
+/// whole and the value is looked up inside it.
+fn input_value(body: &str, name: &str) -> Option<String> {
+    let doc = Html::parse_document(body);
+    let selector = Selector::parse(&format!("input[name=\"{name}\"]")).expect("the selector");
+    doc.select(&selector)
+        .next()
+        .and_then(|element| element.value().attr("value"))
+        .map(|value| value.to_string())
+}
+
 /// Whether the settings panel with the given id is hidden.
 ///
 /// The panel that is not the active tab carries the `hidden`
@@ -1459,6 +1472,182 @@ async fn a_successful_save_comes_back_to_the_same_tab() {
     assert_eq!(
         resp.headers().get("location").and_then(|v| v.to_str().ok()),
         Some("/settings?tab=gateway")
+    );
+}
+
+/// The log settings have a tab of their own, a form of their own,
+/// and the form writes only the log values (issue #424).
+#[tokio::test]
+async fn the_log_tab_has_its_own_form_and_its_own_values() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+
+    // The tab opens the log panel and hides the other three.
+    let body = client
+        .get("/settings?tab=logs")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        !panel_is_hidden(&body, "logs"),
+        "the log panel must be open on the log tab"
+    );
+    for panel in ["gateway", "reputation", "dashboard"] {
+        assert!(
+            panel_is_hidden(&body, panel),
+            "the {panel} panel must be hidden on the log tab"
+        );
+    }
+    assert!(
+        body.contains(r#"action="/settings/logs""#),
+        "the log form must be on the page"
+    );
+
+    // The five values are on the page, and the gateway panel carries
+    // none of them.
+    for field in [
+        "log_access_retention_days",
+        "log_bot_retention_days",
+        "log_referer_retention_days",
+        "log_process_retention_days",
+        "log_cleanup_interval_secs",
+    ] {
+        assert!(
+            body.contains(&format!(r#"name="{field}""#)),
+            "{field} input missing"
+        );
+        assert_eq!(
+            body.matches(&format!(r#"name="{field}""#)).count(),
+            1,
+            "{field} must be on the page exactly once"
+        );
+    }
+
+    // Saving the log form stores the values and answers 302 back to
+    // the log tab.
+    let csrf = client.csrf_token(&body).expect("csrf on /settings");
+    let resp = client
+        .post_form(
+            "/settings/logs",
+            &[
+                ("log_access_retention_days", "14"),
+                ("log_bot_retention_days", "21"),
+                ("log_referer_retention_days", "60"),
+                ("log_process_retention_days", "45"),
+                ("log_cleanup_interval_secs", "120"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
+    assert_eq!(
+        resp.headers().get("location").and_then(|v| v.to_str().ok()),
+        Some("/settings?tab=logs")
+    );
+
+    // The saved values are on the page again.
+    let body = client
+        .get("/settings?tab=logs")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for (field, value) in [
+        ("log_access_retention_days", "14"),
+        ("log_bot_retention_days", "21"),
+        ("log_referer_retention_days", "60"),
+        ("log_process_retention_days", "45"),
+        ("log_cleanup_interval_secs", "120"),
+    ] {
+        assert_eq!(
+            input_value(&body, field).as_deref(),
+            Some(value),
+            "{field} must carry the saved value {value}"
+        );
+    }
+}
+
+/// The gateway panel no longer carries the log values, and saving it
+/// leaves them alone (issue #424, R2, R4).
+#[tokio::test]
+async fn saving_the_gateway_panel_leaves_the_log_values_alone() {
+    let ngx = start_ngx().await;
+    let client = AdminClient::new(&ngx);
+    client.login("admin", "admin").await.unwrap();
+
+    let csrf = client
+        .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())
+        .expect("csrf on /settings");
+    let resp = client
+        .post_form(
+            "/settings/logs",
+            &[
+                ("log_access_retention_days", "14"),
+                ("log_process_retention_days", "45"),
+                ("_csrf", &csrf),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 302);
+
+    // The gateway form carries none of the five values. Every panel
+    // is rendered into the same page, so the check reads the gateway
+    // panel's own section.
+    let body = client
+        .get("/settings?tab=gateway")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let doc = Html::parse_document(&body);
+    let gateway = doc
+        .select(&Selector::parse("#settings-panel-gateway").unwrap())
+        .next()
+        .expect("the gateway panel is on the page");
+    for field in [
+        "log_access_retention_days",
+        "log_process_retention_days",
+        "log_cleanup_interval_secs",
+    ] {
+        assert_eq!(
+            gateway
+                .select(&Selector::parse(&format!("input[name=\"{field}\"]")).unwrap())
+                .count(),
+            0,
+            "the gateway panel must not carry the {field} input"
+        );
+    }
+
+    // And saving it leaves them alone.
+    let resp = client
+        .post_form("/settings", &[("provider", "direct"), ("_csrf", &csrf)])
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 302);
+
+    let body = client
+        .get("/settings?tab=logs")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(
+        input_value(&body, "log_access_retention_days").as_deref(),
+        Some("14"),
+        "the access retention survives the gateway save"
+    );
+    assert_eq!(
+        input_value(&body, "log_process_retention_days").as_deref(),
+        Some("45"),
+        "the process retention survives the gateway save"
     );
 }
 

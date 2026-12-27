@@ -260,6 +260,7 @@ dashboard already pushes, so one fleet-wide push carries it:
 | `log_access_retention_days` | how many days of access-log files are kept | 7 |
 | `log_bot_retention_days` | how many days of bot-log files are kept | 30 |
 | `log_referer_retention_days` | how many days of referer-log files are kept | 30 |
+| `log_process_retention_days` | how many days of rolled process-log files are kept | 30 |
 | `log_cleanup_interval_secs` | how often the cleanup worker sweeps, in seconds | 3600 |
 
 A retention of `0` means **keep the files forever** — the same contract
@@ -275,11 +276,49 @@ that silently keeps the old value. The bounds also keep the values
 inside the `INTEGER` the row stores them in, so a write can never
 produce a row the gateway cannot read back.
 
-The operator edits the four values on the `/settings` page (the "log
-retention" card of the gateway panel) and the dashboard pushes them
-through `PUT /api/v1/system_config`. Both writes republish the row into
-the in-memory configuration, and both wake the worker — so a saved
+The operator edits the five values on the `/settings` page — the
+**log panel** (`/settings?tab=logs`), which has a form of its own
+(issue #424) — and the dashboard pushes them through
+`PUT /api/v1/system_config`. Both writes republish the row into the
+in-memory configuration, and both wake the worker — so a saved
 retention applies at once instead of after up to one interval.
+
+The log form **merges**: it writes the five log values and leaves the
+provider, the header switches, the header names and the origin guard
+exactly as they were. The gateway panel's form no longer carries the
+log values, so saving it leaves the retention alone.
+
+### The process log (issue #424)
+
+The gateway's own log file — the stderr tee configured by `log.file`
+in `ngx.yml` — used to grow without bound: nothing rolled it and
+nothing deleted it. It is the only log file the product keeps locally
+that the operator could not bound from the admin UI.
+
+The gateway now owns the file handle. The writer
+(`crates/pangolin-core/src/process_log.rs`) compares the current UTC
+date with the date of the open file on every write, and rolls the file
+when they differ: the open file is renamed to `<path>.<YYYY-MM-DD>`
+and a fresh `<path>` takes its place. The roll happens on the **next
+write after midnight** — a process that logs nothing rolls the file
+when it next writes. The active file keeps its name, so anything
+tailing it keeps working.
+
+The rolled files are the **fourth target** of the cleanup worker: the
+name is `<base>.<YYYY-MM-DD>` beside the active file, and
+`log_process_retention_days` says how many days are kept. A gateway
+that logs to stderr only (`log.file` empty) has no target — there is
+no file to roll and nothing to delete.
+
+A failure never stops the logging: a rename that fails leaves the file
+under its own name, a file that cannot be reopened sends the lines to
+stderr, and the gateway keeps serving (AGENTS.md invariant #6).
+
+The writer is installed by `init_logger()`, which both binaries call,
+so the tun's own log file rolls the same way. The tun has no
+retention and no cleanup worker, so its rolled files are the
+operator's business — the packaged deployment writes the tun's log to
+stderr (journald) and never names a file at all.
 
 ### The cleanup worker
 
@@ -663,7 +702,13 @@ misconfigured key must not take the gateway down.
 | Only the per-day files are candidates | `crates/pangolin-core/src/log_retention/tests.rs::only_the_per_day_files_are_candidates` |
 | The age comes from the file name | `crates/pangolin-core/src/log_retention/tests.rs::the_age_comes_from_the_file_name_and_not_from_the_mtime` |
 | The gateway deletes an expired file after the operator saves a retention | `tests/src/log_retention_e2e.rs::the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retention` |
-| The card shows the stored values | `crates/admin/src/routes/settings/tests.rs::the_settings_page_shows_the_log_retention_values` |
+| The card shows the stored values | `crates/admin/src/routes/settings/tests.rs::the_log_panel_shows_the_five_log_retention_values` |
+| The gateway panel no longer carries the retention | `crates/admin/src/routes/settings/tests.rs::the_gateway_panel_no_longer_carries_the_log_retention_values` |
+| Saving the log form leaves the other settings alone | `crates/admin/src/routes/settings/tests.rs::saving_the_log_settings_leaves_the_other_settings_alone` |
+| Saving the gateway form leaves the retention alone | `crates/admin/src/routes/settings/tests.rs::saving_the_gateway_panel_leaves_the_log_values_alone` |
+| The process log is rolled at UTC midnight | `crates/pangolin-core/src/process_log/tests.rs::a_write_after_the_day_changed_rolls_the_file` |
+| The worker deletes the rolled process log files | `crates/pangolin-core/src/log_retention/tests.rs::the_cleanup_pass_deletes_the_rolled_process_log_files` |
+| The log page states the retention | `crates/admin/src/routes/logs/tests.rs::the_access_log_page_states_its_retention_and_links_to_the_log_settings` |
 | A rejected retention leaves the row alone | `crates/admin/src/routes/settings/tests.rs::an_invalid_log_retention_re_renders_the_panel_and_leaves_the_row_alone` |
 | The dashboard pushes the retention | `tests/src/management_api.rs::the_dashboard_push_stores_the_log_retention` |
 | A value that does not fit the row is refused | `crates/pangolin-core/src/db/tests.rs::a_cleanup_interval_that_does_not_fit_the_row_is_refused` |
@@ -679,6 +724,9 @@ misconfigured key must not take the gateway down.
   read-only history / stats readers of the day files (issue #403).
 - `crates/pangolin-core/src/jsonl.rs` — `JsonlWriter<T>`, the writer
   mechanism shared by the bot, referral, and access logs.
+- `crates/pangolin-core/src/process_log.rs` — `ProcessLogWriter`, the
+  writer that rolls the gateway's own log file at UTC midnight (issue
+  #424).
 - `crates/pangolin-core/src/log_broadcast.rs` — `LogBroadcast`, the
   channel wrapper that keeps the request path off the channel's lock
   while nobody is subscribed.
