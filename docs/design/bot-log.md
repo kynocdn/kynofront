@@ -455,6 +455,8 @@ Filename: `bot-YYYY-MM-DD.jsonl`. UTC day boundary. The gateway
 deletes the files itself: `log_bot_retention_days` on the
 `system_config` row says how many days are kept (30 by default, `0` =
 forever) — see [the retention](access-log.md#the-retention-issue-406).
+The operator sets the value on the **log panel** of the settings page
+(`/settings?tab=logs`, issue #424).
 
 A row carries one more **optional** key: `referer`, the `Referer` header
 the crawler sent, verbatim. The key is absent from a row whose request
