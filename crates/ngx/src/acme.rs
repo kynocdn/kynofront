@@ -2222,14 +2222,10 @@ fn is_due(row: &pangolin_core::types::Cert, now: DateTime<Utc>) -> bool {
     match row.status {
         pangolin_core::CertStatus::Failed
         | pangolin_core::CertStatus::RateLimited
-        | pangolin_core::CertStatus::Skipped => row
-            .next_retry_at
-            .map(|t| t <= now)
-            .unwrap_or(false),
-        pangolin_core::CertStatus::Issued => row
-            .next_retry_at
-            .map(|t| t <= now)
-            .unwrap_or(true),
+        | pangolin_core::CertStatus::Skipped => {
+            row.next_retry_at.map(|t| t <= now).unwrap_or(false)
+        }
+        pangolin_core::CertStatus::Issued => row.next_retry_at.map(|t| t <= now).unwrap_or(true),
         _ => true,
     }
 }

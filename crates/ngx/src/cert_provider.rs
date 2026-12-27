@@ -568,7 +568,9 @@ impl ConsoleCertProvider {
         // write that does not happen is a warning, not a shrug.
         match written {
             Ok(true) => {}
-            Ok(false) => log::warn!("cert: the refusal of {domain} was not written — the row is gone"),
+            Ok(false) => {
+                log::warn!("cert: the refusal of {domain} was not written — the row is gone")
+            }
             Err(e) => log::warn!("cert: the refusal of {domain} could not be written: {e}"),
         }
     }
@@ -607,10 +609,13 @@ impl CertProvider for ConsoleCertProvider {
         //     issue: the KynoCDN Console does (issue #371, R5). The
         //     request carries the material the node holds, so the
         //     console can tell a renewal from a first issuance.
-        let held = self.held_material(&identifier).await.map(|(sha256, not_after)| HeldMaterial {
-            sha256,
-            expires_at: not_after.to_rfc3339(),
-        });
+        let held = self
+            .held_material(&identifier)
+            .await
+            .map(|(sha256, not_after)| HeldMaterial {
+                sha256,
+                expires_at: not_after.to_rfc3339(),
+            });
         let permit = self.dash.request_permit(&identifier, held.as_ref()).await?;
         if !permit.granted {
             let reason = permit.refusal();
