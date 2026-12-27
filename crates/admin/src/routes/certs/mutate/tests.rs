@@ -16,27 +16,27 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
     (app, dir)
 }
 
-/// Put the node into the cluster mode (issue #371).
-async fn set_cluster(app: &Arc<App>, is_cluster: bool) {
+/// Put the node under the console's management (issue #371).
+async fn set_console_managed(app: &Arc<App>, console_enabled: bool) {
     app.with_db_res(move |db| {
         pangolin_core::db::ensure_api_config(db)?;
-        pangolin_core::db::update_api_settings(db, None, None, None, Some(is_cluster))?;
+        pangolin_core::db::update_api_settings(db, None, None, None, Some(console_enabled))?;
         Ok(())
     })
     .await
-    .expect("the mode is written");
+    .expect("the console state is written");
 }
 
-/// A cluster node refuses a hand-uploaded certificate.
+/// A node the console manages refuses a hand-uploaded certificate.
 ///
-/// The cluster mode manages the certificates centrally: the dashboard
-/// hands them down and the node installs them. A manual upload would
-/// replace a certificate the whole fleet shares with one only this
-/// node knows (issue #371, R11).
+/// The console manages the certificates centrally: it hands them down
+/// and the node installs them. A manual upload would replace a
+/// certificate the whole fleet shares with one only this node knows
+/// (issue #371, R11; renamed by issue #423).
 #[tokio::test]
-async fn cluster_mode_refuses_a_manually_uploaded_cert() {
+async fn a_managed_node_refuses_a_manually_uploaded_cert() {
     let (app, _dir) = start().await;
-    set_cluster(&app, true).await;
+    set_console_managed(&app, true).await;
 
     let resp = handle_create(
         &app,
@@ -49,7 +49,7 @@ async fn cluster_mode_refuses_a_manually_uploaded_cert() {
     assert_eq!(
         resp.status().as_u16(),
         409,
-        "the cluster mode refuses the upload"
+        "the console refuses the upload"
     );
     let body = resp
         .into_body()
@@ -59,19 +59,20 @@ async fn cluster_mode_refuses_a_manually_uploaded_cert() {
         .to_bytes();
     let body = String::from_utf8_lossy(&body);
     assert!(
-        body.contains("cluster mode"),
+        body.contains("KynoCDN Console"),
         "the reason must be on the page: {body}"
     );
 }
 
-/// A standalone node still accepts a hand-uploaded certificate.
+/// A node the console does not manage still accepts a hand-uploaded
+/// certificate.
 ///
-/// The cluster mode is the only thing that refuses it — the
-/// standalone mode's behaviour does not change (issue #371, R11).
+/// The console's management is the only thing that refuses it — an
+/// unmanaged node's behaviour does not change (issue #371, R11).
 #[tokio::test]
-async fn standalone_mode_accepts_a_manually_uploaded_cert() {
+async fn an_unmanaged_node_accepts_a_manually_uploaded_cert() {
     let (app, _dir) = start().await;
-    set_cluster(&app, false).await;
+    set_console_managed(&app, false).await;
 
     let resp = handle_create(
         &app,

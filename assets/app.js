@@ -7,6 +7,7 @@
 //   - sidebar collapse (data-nav-collapse → icon rail at lg)
 //   - nav sections (data-nav-section → one open group at a time)
 //   - DNS provider kind radiogroup → toggles [data-kind-panel] visibility
+//   - KynoCDN Console switch (data-console-toggle → [data-console-off])
 //   - secret-field show/hide (data-toggle-password=<input id>)
 //   - secret-field mask/replace (data-show-replace, data-show-mask)
 //   - DNS provider Test connection (data-test-connection → /admin/dns/test)
@@ -279,6 +280,43 @@
     }
   });
   syncKindPanels();
+
+  // ── KynoCDN Console switch ──────────────────────────────────────────
+  // The node identity and the reconnect button only work while the
+  // console is enabled: a node with the console off does not dial at
+  // all (crates/ngx/src/console_client.rs).
+  function syncConsoleControls() {
+    var toggle = document.querySelector('[data-console-toggle]');
+    if (!toggle) return;
+    var enabled = toggle.checked;
+    document.querySelectorAll('[data-console-off]').forEach(function (el) {
+      // The control's own reason to be disabled has to survive the
+      // switch: the rotate button is disabled when the stored access
+      // token cannot be used, and the switch must not make it clickable.
+      //
+      // The seed is that **own** reason, not `el.disabled`: the server
+      // renders `disabled` on the gated controls while the console is
+      // off, and that is the lock the switch lifts.
+      //
+      // The dataset key is this hook's own: the DNS kind panels keep
+      // one of their own, and the two must not share it.
+      if (el.dataset.consoleOriginalDisabled === undefined) {
+        el.dataset.consoleOriginalDisabled = el.hasAttribute('data-console-needs-token') ? '1' : '0';
+      }
+      el.disabled = !enabled || el.dataset.consoleOriginalDisabled === '1';
+    });
+    var group = document.querySelector('[data-console-identity]');
+    if (group) group.classList.toggle('opacity-60', !enabled);
+    var hint = document.querySelector('[data-console-locked-hint]');
+    if (hint) hint.hidden = enabled;
+  }
+  document.addEventListener('change', function (e) {
+    var target = e.target;
+    if (target && target.matches && target.matches('[data-console-toggle]')) {
+      syncConsoleControls();
+    }
+  });
+  syncConsoleControls();
 
   // ── Secret-field show/hide ────────────────────────────────────────────
   document.addEventListener('click', function (e) {

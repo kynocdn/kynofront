@@ -52,8 +52,8 @@ pub fn is_valid_token(token: &str) -> bool {
 ///
 /// The address itself is the operator's to fill in (issue #366); this
 /// is what the settings page warns them about.
-pub fn is_plaintext_remote(dash_api: &str) -> bool {
-    let Ok(url) = url::Url::parse(dash_api) else {
+pub fn is_plaintext_remote(console_api: &str) -> bool {
+    let Ok(url) = url::Url::parse(console_api) else {
         return false;
     };
     if url.scheme() != "http" {
@@ -72,9 +72,9 @@ fn is_loopback(host: &str) -> bool {
     host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
-/// Why a dash API address was refused.
+/// Why a console API address was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DashApiError {
+pub enum ConsoleApiError {
     /// The value is not a URL at all.
     NotAUrl,
     /// The URL carries no host.
@@ -83,7 +83,7 @@ pub enum DashApiError {
     UnsupportedScheme,
 }
 
-/// Check a dash API address.
+/// Check a console API address.
 ///
 /// The address must be an absolute URL with a scheme and a host, and
 /// the scheme must be `http` or `https`.
@@ -97,16 +97,16 @@ pub enum DashApiError {
 ///
 /// The error is a **reason**, not a message: the settings page turns
 /// it into the operator's language.
-pub fn validate_dash_api(value: &str) -> Result<(), DashApiError> {
+pub fn validate_console_api(value: &str) -> Result<(), ConsoleApiError> {
     let Ok(url) = url::Url::parse(value) else {
-        return Err(DashApiError::NotAUrl);
+        return Err(ConsoleApiError::NotAUrl);
     };
     if url.host_str().is_none() {
-        return Err(DashApiError::NoHost);
+        return Err(ConsoleApiError::NoHost);
     }
     match url.scheme() {
         "http" | "https" => Ok(()),
-        _ => Err(DashApiError::UnsupportedScheme),
+        _ => Err(ConsoleApiError::UnsupportedScheme),
     }
 }
 

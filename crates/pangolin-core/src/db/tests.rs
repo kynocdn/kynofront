@@ -40,25 +40,28 @@ fn the_api_config_table_has_the_outbound_channel_columns() {
         columns,
         vec![
             "access_token",
-            "dash_api",
+            "console_api",
+            "console_enabled",
             "id",
-            "is_cluster",
             "node_key",
             "updated_at"
         ]
     );
 }
 
-/// The V21 migration derives the runtime mode from the facts the row
-/// already carried (issue #371, R2).
+/// The V21 migration derives the console state from the facts the row
+/// already carried (issue #371, R2; renamed by issue #423).
 ///
-/// A row with a node key or an access token was dialling the dashboard
-/// before the migration, so it is a **cluster** node. A row without any
-/// credential never dialled, so it stays **standalone**. The upgrade
-/// changes no node's behaviour — the flag only records what was
-/// already true.
+/// A row with a node key or an access token was dialling the console
+/// before the migration, so the console manages the node. A row
+/// without any credential never dialled, so the console does not
+/// manage it. The upgrade changes no node's behaviour — the flag only
+/// records what was already true.
+///
+/// The V24 migration renames the column the flag lives in, so the row
+/// is read through the current row type: the upgrade runs to V24.
 #[test]
-fn the_api_config_migration_derives_the_runtime_mode_from_the_existing_row() {
+fn the_api_config_migration_derives_the_console_state_from_the_existing_row() {
     let mut conn = Connection::open_in_memory().unwrap();
     crate::embedded_migrations::run_migrations_up_to(&mut conn, 20).unwrap();
     conn.execute(
@@ -69,20 +72,20 @@ fn the_api_config_migration_derives_the_runtime_mode_from_the_existing_row() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
 
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert!(
-        row.is_cluster,
-        "a row that dialled the dashboard is a cluster node"
+        row.console_enabled,
+        "a row that dialled the console is managed by the console"
     );
     assert_eq!(row.node_key, "the-node-key");
-    assert_eq!(row.dash_api, "https://dash.example.com/api/v1/");
+    assert_eq!(row.console_api, "https://dash.example.com/api/v1/");
 }
 
-/// A row without any credential stays standalone across the upgrade.
+/// A row without any credential stays unmanaged across the upgrade.
 #[test]
-fn the_api_config_migration_leaves_a_credential_less_row_standalone() {
+fn the_api_config_migration_leaves_a_credential_less_row_unmanaged() {
     let mut conn = Connection::open_in_memory().unwrap();
     crate::embedded_migrations::run_migrations_up_to(&mut conn, 20).unwrap();
     conn.execute(
@@ -92,38 +95,76 @@ fn the_api_config_migration_leaves_a_credential_less_row_standalone() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
 
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert!(
-        !row.is_cluster,
-        "a row that never dialled the dashboard stays standalone"
+        !row.console_enabled,
+        "a row that never dialled the console stays unmanaged"
     );
 }
 
-/// A fresh node is a standalone node (issue #371, R1).
+/// A fresh node is a node the console does not manage, and its row
+/// carries the built-in console address (issue #423, R6).
 #[test]
-fn ensure_api_config_seeds_a_standalone_node() {
+fn ensure_api_config_seeds_the_default_console_address() {
     let conn = make_conn();
     let row = ensure_api_config(&conn).unwrap();
-    assert!(!row.is_cluster, "a fresh node dials nobody");
+    assert!(!row.console_enabled, "a fresh node dials nobody");
+    assert_eq!(
+        row.console_api, DEFAULT_CONSOLE_API,
+        "the seeded row carries the built-in console address"
+    );
     let stored = get_api_config(&conn).unwrap().expect("the row is there");
     assert!(
-        !stored.is_cluster,
-        "the seeded row really carries the standalone mode"
+        !stored.console_enabled,
+        "the seeded row really carries the console switch off"
+    );
+    assert_eq!(
+        stored.console_api, DEFAULT_CONSOLE_API,
+        "the column never holds an empty address"
     );
 }
 
-/// The mode is a flag, not an enum: any non-zero integer is the
-/// cluster mode (issue #371, R1).
+/// The V24 migration backfills the address of every row that carries
+/// none (issue #423, R6).
+///
+/// The column used to mean "use the built-in default" when it was
+/// empty. The migration writes the default into the row, so the write
+/// path carries no default branch any more.
 #[test]
-fn get_api_config_reads_any_non_zero_mode_as_cluster() {
+fn the_api_config_migration_writes_the_default_console_address() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    conn.execute(
+        "INSERT INTO api_config (id, node_key, access_token, dash_api, updated_at)
+         VALUES (1, '', '', '', '2026-01-01T00:00:00Z')",
+        [],
+    )
+    .unwrap();
+
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+
+    let row = get_api_config(&conn).unwrap().expect("the row survived");
+    assert_eq!(
+        row.console_api, DEFAULT_CONSOLE_API,
+        "an empty address is written back as the built-in default"
+    );
+}
+
+/// The switch is a flag, not an enum: any non-zero integer means the
+/// console manages the node (issue #423, R1).
+#[test]
+fn get_api_config_reads_any_non_zero_flag_as_enabled() {
     let conn = make_conn();
     ensure_api_config(&conn).unwrap();
-    conn.execute("UPDATE api_config SET is_cluster = 2 WHERE id = 1", [])
+    conn.execute("UPDATE api_config SET console_enabled = 2 WHERE id = 1", [])
         .unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row is there");
-    assert!(row.is_cluster, "a non-zero mode is the cluster mode");
+    assert!(
+        row.console_enabled,
+        "a non-zero flag means the console manages it"
+    );
 }
 
 /// The V16 migration keeps the instance id and drops the old
@@ -162,17 +203,21 @@ fn the_api_config_migration_keeps_the_instance_id_and_drops_the_hash() {
     // The row is read through the current row type, so the remaining
     // migrations are applied first: V19 drops the instance id, V20
     // drops the token and V21 adds the runtime mode.
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert_eq!(row.node_key, "", "the old hash cannot become the token");
-    assert_eq!(row.dash_api, "", "the dash API is set by the operator");
+    assert_eq!(
+        row.console_api, DEFAULT_CONSOLE_API,
+        "the address is the operator's — and the built-in default until they change it \
+         (issue #423, R6)"
+    );
 }
 
 /// The V19 migration drops the instance id and keeps the channel's
 /// own state (issue #364).
 ///
 /// The node id is the hostname now, so the column has nothing left to
-/// store. The token, the dash API and the timestamp of the last
+/// store. The token, the console API and the timestamp of the last
 /// change are the channel's state and must survive the upgrade.
 #[test]
 fn the_api_config_migration_drops_the_instance_id_and_keeps_the_channel_state() {
@@ -203,13 +248,13 @@ fn the_api_config_migration_drops_the_instance_id_and_keeps_the_channel_state() 
     // V20 drops the token and adds the node key — the old shared
     // secret is dead, so it is not carried over (issue #366). V21
     // adds the runtime mode (issue #371).
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert_eq!(
         row.node_key, "",
         "the old token is dead — it is not carried over as the node key"
     );
-    assert_eq!(row.dash_api, "https://dash.example.com/api/v1/");
+    assert_eq!(row.console_api, "https://dash.example.com/api/v1/");
     assert_eq!(row.updated_at, "2026-01-01T00:00:00Z");
 }
 
@@ -231,7 +276,7 @@ fn the_api_config_migration_drops_the_token_and_adds_the_node_key() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
 
     let mut stmt = conn.prepare("PRAGMA table_info(api_config)").unwrap();
     let columns: Vec<String> = stmt
@@ -261,7 +306,7 @@ fn the_api_config_migration_drops_the_token_and_adds_the_node_key() {
         row.access_token, "",
         "the access token is the operator's to fill in"
     );
-    assert_eq!(row.dash_api, "https://dash.example.com/api/v1/");
+    assert_eq!(row.console_api, "https://dash.example.com/api/v1/");
     assert_eq!(row.updated_at, "2026-01-01T00:00:00Z");
 }
 
@@ -295,31 +340,56 @@ fn update_api_settings_writes_only_the_columns_it_carries() {
     );
     assert_eq!(row.access_token, "another-token");
     assert_eq!(
-        row.dash_api, "https://dash.example.com/api/v1/",
+        row.console_api, "https://dash.example.com/api/v1/",
         "a form that does not mention the address must not touch it"
     );
 }
 
-/// The runtime mode is written like every other optional column: the
-/// form carries it or it does not (issue #371, R1).
+/// The console switch is written like every other optional column: the
+/// form carries it or it does not (issue #423, R1).
 #[test]
-fn update_api_settings_writes_the_runtime_mode_only_when_it_carries_it() {
+fn update_api_settings_writes_the_console_switch_only_when_it_carries_it() {
     let conn = make_conn();
     ensure_api_config(&conn).unwrap();
 
     update_api_settings(&conn, None, None, None, Some(true)).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
-    assert!(row.is_cluster, "the mode was written");
+    assert!(row.console_enabled, "the switch was written");
 
-    // A form that does not mention the mode keeps it.
+    // A form that does not mention the switch keeps it.
     update_api_settings(&conn, Some("a-node-key"), None, None, None).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
-    assert!(row.is_cluster, "the mode was kept");
+    assert!(row.console_enabled, "the switch was kept");
     assert_eq!(row.node_key, "a-node-key");
 
     update_api_settings(&conn, None, None, None, Some(false)).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
-    assert!(!row.is_cluster, "the mode was written back");
+    assert!(!row.console_enabled, "the switch was written back");
+}
+
+/// An empty address writes the built-in default back: the column
+/// never holds an empty value (issue #423, R6).
+#[test]
+fn update_api_settings_writes_the_default_console_address_for_an_empty_field() {
+    let conn = make_conn();
+    ensure_api_config(&conn).unwrap();
+    update_api_settings(
+        &conn,
+        None,
+        None,
+        Some("https://console.example.com/api/v1/"),
+        None,
+    )
+    .unwrap();
+
+    // The operator cleared the field and saved.
+    update_api_settings(&conn, None, None, Some(""), None).unwrap();
+
+    let row = get_api_config(&conn).unwrap().expect("the row survived");
+    assert_eq!(
+        row.console_api, DEFAULT_CONSOLE_API,
+        "an empty field writes the built-in default back, not an empty column"
+    );
 }
 
 /// The channel's key generation never overwrites a key the operator
@@ -442,15 +512,16 @@ fn schema_version_table_tracks_applied_migrations() {
     // access token for issue #366; V21 adds the node's runtime mode
     // for issue #371; V22 extends the provider values to the whole
     // registry for issue #378; V23 adds the log-retention columns
-    // for issue #406.)
+    // for issue #406; V24 renames the api_config console columns and
+    // writes the default console address for issue #423.)
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM refinery_schema_history", [], |r| {
             r.get(0)
         })
         .expect("refinery_schema_history must exist after migrate()");
     assert_eq!(
-        count, 23,
-        "expected V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22 + V23 to be applied"
+        count, 24,
+        "expected V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22 + V23 + V24 to be applied"
     );
 
     // Verify V2 is recorded.

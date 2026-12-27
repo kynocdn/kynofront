@@ -21,7 +21,7 @@ thiserror.workspace = true
 chrono.workspace = true
 env_logger.workspace = true
 sha2.workspace = true
-# The dash API address the dashboard channel dials (issue #262).
+# The console API address the dashboard channel dials (issue #262).
 url = "2"
 tokio = { workspace = true }
 # The node key is generated here (issue #368): the admin UI and the

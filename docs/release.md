@@ -15,7 +15,7 @@ the User-Agent header. All three use `CARGO_PKG_VERSION`.
 
 0. **Check the dashboard key** (issue #185, reworked by issue #262).
    The node verifies the dashboard's Ed25519 signature against the
-   public key compiled into the binary (`crates/api/src/dashboard.pub`).
+   public key compiled into the binary (`crates/api/src/console.pub`).
    The repository carries the **published** key, and the release
    workflow **refuses to build** while the retired development key is
    still in place. Rotating the key is a **breaking change**: the

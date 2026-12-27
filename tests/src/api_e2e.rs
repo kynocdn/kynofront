@@ -13,7 +13,7 @@
 //! pair, and the production key stays out of the test run.
 //!
 //! The dashboard is unreachable in one test — a real gateway is
-//! started with a dash API that points at a closed port, and the
+//! started with a console API that points at a closed port, and the
 //! gateway has to keep proxying (issue #262, R16).
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use std::time::Duration;
 use crate::mock_dashboard::{Handshake, MockDashboard, Permit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use ngx::dashboard_client::DashboardClient;
+use ngx::console_client::ConsoleClient;
 use pangolin_core::{App, CertManager, CertProvider};
 use tokio_util::sync::CancellationToken;
 
@@ -51,12 +51,12 @@ impl Drop for Node {
     }
 }
 
-/// Start a node that dials `dash_api`.
+/// Start a node that dials `console_api`.
 ///
 /// `node_key` is the node's own credential and `access_token` the
 /// organisation's enrolment token. An empty node key and an empty
 /// access token mean "the node has nothing to dial with".
-async fn start_node(dash_api: &str, node_key: &str, access_token: &str) -> Node {
+async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> Node {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("pangolin.db");
     // The log directories point into the tempdir — the default ones
@@ -88,17 +88,17 @@ async fn start_node(dash_api: &str, node_key: &str, access_token: &str) -> Node 
                 id: 1,
                 node_key: node_key.into(),
                 access_token: access_token.into(),
-                dash_api: dash_api.into(),
+                console_api: console_api.into(),
                 // The node dials the dashboard, so it is a cluster
                 // node (issue #371).
-                is_cluster: true,
+                console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
         .expect("seed the api_config row");
     }
 
-    let client = DashboardClient::new(app.clone(), api::protocol::signature::dashboard_key())
+    let client = ConsoleClient::new(app.clone(), api::protocol::signature::dashboard_key())
         .expect("the outbound client");
     let shutdown = CancellationToken::new();
     let handle = {
@@ -434,7 +434,7 @@ async fn the_node_does_not_dial_without_a_credential() {
     );
     assert_eq!(dashboard.connects(), 0, "the dashboard must not be called");
     assert!(
-        !node.app.dashboard_status().state.is_online(),
+        !node.app.console_status().state.is_online(),
         "the channel must not report itself online"
     );
 }
@@ -553,7 +553,7 @@ async fn the_two_dashboard_refusals_are_told_apart() {
     let refused = wait_for(
         || {
             node.app
-                .dashboard_status()
+                .console_status()
                 .last_error
                 .is_some_and(|e| e.contains("does not know this node key"))
         },
@@ -563,7 +563,7 @@ async fn the_two_dashboard_refusals_are_told_apart() {
     assert!(
         refused,
         "the node must say that the dashboard does not know its key: {:?}",
-        node.app.dashboard_status().last_error
+        node.app.console_status().last_error
     );
 
     // The node presents a key the dashboard does not know **and** an
@@ -573,7 +573,7 @@ async fn the_two_dashboard_refusals_are_told_apart() {
     let refused = wait_for(
         || {
             node.app
-                .dashboard_status()
+                .console_status()
                 .last_error
                 .is_some_and(|e| e.contains("refused the access token"))
         },
@@ -583,7 +583,7 @@ async fn the_two_dashboard_refusals_are_told_apart() {
     assert!(
         refused,
         "the node must say that the access token was refused: {:?}",
-        node.app.dashboard_status().last_error
+        node.app.console_status().last_error
     );
 }
 
@@ -640,7 +640,7 @@ async fn an_access_token_that_cannot_travel_in_a_header_is_refused_by_name() {
     let refused = wait_for(
         || {
             node.app
-                .dashboard_status()
+                .console_status()
                 .last_error
                 .is_some_and(|e| e.contains("the access token cannot travel in a request header"))
         },
@@ -650,7 +650,7 @@ async fn an_access_token_that_cannot_travel_in_a_header_is_refused_by_name() {
     assert!(
         refused,
         "the node must name the access token: {:?}",
-        node.app.dashboard_status().last_error
+        node.app.console_status().last_error
     );
     assert_eq!(
         dashboard.connects(),
@@ -697,7 +697,7 @@ async fn a_dashboard_that_answers_never_does_not_park_the_channel() {
     let failed = wait_for(
         || {
             node.app
-                .dashboard_status()
+                .console_status()
                 .last_error
                 .as_deref()
                 .is_some_and(|e| e.contains("accepted the connection"))
@@ -708,7 +708,7 @@ async fn a_dashboard_that_answers_never_does_not_park_the_channel() {
     assert!(
         failed,
         "the node must give up on the silent dashboard: {:?}",
-        node.app.dashboard_status().last_error
+        node.app.console_status().last_error
     );
 
     // And it tries again.
@@ -767,7 +767,7 @@ async fn the_node_reconnects_when_the_operator_asks_for_it() {
     assert!(joined, "the node has to subscribe at least once");
 
     // The operator asks for a reconnect.
-    node.app.request_dashboard_reconnect();
+    node.app.request_console_reconnect();
 
     let rejoined = wait_for(|| dashboard.connects() >= 2, Duration::from_secs(15)).await;
     assert!(
@@ -798,7 +798,7 @@ async fn the_channel_dials_with_the_rotated_node_key() {
             .expect("the operator rotates the key");
     }
     // The admin UI wakes the channel after it wrote the row.
-    node.app.notify_dashboard_changed();
+    node.app.notify_console_changed();
 
     let rejoined = wait_for(|| dashboard.connects() >= 2, Duration::from_secs(15)).await;
     assert!(
@@ -871,11 +871,11 @@ async fn a_dashboard_outage_does_not_affect_forwarding() {
     let ngx = NgxProcess::start(move |db_path| {
         init_pangolin_db(db_path);
         let conn = rusqlite::Connection::open(db_path).expect("open the database");
-        // A dash API that points at a closed port: the channel fails
+        // A console API that points at a closed port: the channel fails
         // from the first attempt on.
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
-            "INSERT INTO api_config (id, node_key, access_token, dash_api, is_cluster, updated_at)
+            "INSERT INTO api_config (id, node_key, access_token, console_api, console_enabled, updated_at)
              VALUES (1, 'the-e2e-node-key', 'the-e2e-access-token',
                      'http://127.0.0.1:1/api/v1/', 1, ?1)",
             rusqlite::params![now],
@@ -1098,8 +1098,8 @@ async fn cluster_node_with_a_certificate(
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
-                dash_api: dashboard.base_url().into(),
-                is_cluster: true,
+                console_api: dashboard.base_url().into(),
+                console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1197,8 +1197,8 @@ async fn cluster_node_without_a_domain(
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
-                dash_api: dashboard.base_url().into(),
-                is_cluster: true,
+                console_api: dashboard.base_url().into(),
+                console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1211,9 +1211,8 @@ async fn cluster_node_without_a_domain(
 fn cluster_provider(app: Arc<App>) -> Arc<ngx::cert_provider::NodeCertProvider> {
     let parsed_certs = Arc::new(ngx::cert_cache::ParsedCertCache::new());
     let acme = Arc::new(ngx::acme::AcmeState::empty(parsed_certs));
-    let dash = Arc::new(
-        ngx::dashboard_cert::DashboardCert::new(app.clone()).expect("the dashboard client"),
-    );
+    let dash =
+        Arc::new(ngx::console_cert::ConsoleCert::new(app.clone()).expect("the dashboard client"));
     ngx::cert_provider::NodeCertProvider::new(app, acme, dash)
 }
 
@@ -1363,16 +1362,16 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
-                dash_api: dashboard.base_url().into(),
+                console_api: dashboard.base_url().into(),
                 // The node is a standalone node — and it does not dial.
-                is_cluster: false,
+                console_enabled: false,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
         .expect("the row is seeded");
     }
 
-    let client = ngx::dashboard_client::DashboardClient::new(
+    let client = ngx::console_client::ConsoleClient::new(
         app.clone(),
         api::protocol::signature::dashboard_key(),
     )
@@ -1485,8 +1484,8 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
-                dash_api: dashboard.base_url().into(),
-                is_cluster: true,
+                console_api: dashboard.base_url().into(),
+                console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1497,7 +1496,7 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
     let provider = cluster_provider(app.clone());
     app.set_cert_provider(provider).await;
 
-    let client = DashboardClient::new(app.clone(), api::protocol::signature::dashboard_key())
+    let client = ConsoleClient::new(app.clone(), api::protocol::signature::dashboard_key())
         .expect("the outbound client");
     let shutdown = CancellationToken::new();
     let handle = {

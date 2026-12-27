@@ -10,10 +10,10 @@
 //!
 //! ## The two directions
 //!
-//! * **down** — `GET {dash_api}connect` with `Accept:
+//! * **down** — `GET {console_api}connect` with `Accept:
 //!   text/event-stream`. The dashboard answers with the stream of
 //!   commands.
-//! * **up** — `POST {dash_api}result` with the JSON body
+//! * **up** — `POST {console_api}result` with the JSON body
 //!   `{"id", "status", "headers", "body"}`.
 //!
 //! ## The credentials (issue #366)
@@ -57,7 +57,7 @@ use api::server::{ApiRequest, ApiState};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
-use pangolin_core::{App, DashboardStatus};
+use pangolin_core::{App, ConsoleStatus};
 use rand::Rng;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap};
 use serde::{Deserialize, Serialize};
@@ -67,11 +67,11 @@ use tokio_util::sync::CancellationToken;
 use crate::runtime::{Service, ServiceContext};
 use crate::sse_client::{SseFrame, SseParser};
 
-/// The endpoint the node subscribes to, relative to the dash API
+/// The endpoint the node subscribes to, relative to the console API
 /// base.
 pub const CONNECT_PATH: &str = "connect";
 
-/// The endpoint the node reports to, relative to the dash API base.
+/// The endpoint the node reports to, relative to the console API base.
 pub const RESULT_PATH: &str = "result";
 
 /// The first backoff between two connection attempts.
@@ -186,13 +186,13 @@ struct ChannelConfig {
     /// The organisation's enrolment token.
     access_token: String,
     /// The dashboard's API base address.
-    dash_api: String,
+    console_api: String,
     /// Whether the node runs in the **cluster** mode (issue #371).
     ///
     /// A standalone node does not dial the dashboard at all: it has no
     /// fleet to share its certificates with, and "connected to the
     /// dashboard" is what makes a node a cluster node.
-    is_cluster: bool,
+    console_enabled: bool,
 }
 
 /// Why a result could not be reported.
@@ -229,7 +229,7 @@ enum Wait {
     Stopped,
 }
 
-/// An endpoint of the dash API: the URL to call and the request target
+/// An endpoint of the console API: the URL to call and the request target
 /// the canonical string has to cover.
 #[derive(Debug, Clone)]
 pub(crate) struct Endpoint {
@@ -237,7 +237,7 @@ pub(crate) struct Endpoint {
     pub(crate) target: String,
 }
 
-/// Build the endpoint `name` of the dash API at `base`.
+/// Build the endpoint `name` of the console API at `base`.
 ///
 /// The base is normalised to end with a slash, so a base without one
 /// still resolves to `{base}/{name}` instead of replacing its last
@@ -287,7 +287,7 @@ async fn read_refusal(response: reqwest::Response, shutdown: &CancellationToken)
         .map(|code| code.to_string())
 }
 
-/// Whether the channel may dial `dash_api`.
+/// Whether the channel may dial `console_api`.
 ///
 /// The address has to be one the protocol can use: an absolute `http`
 /// or `https` URL. The protocol does **not** insist on TLS — the
@@ -295,9 +295,9 @@ async fn read_refusal(response: reqwest::Response, shutdown: &CancellationToken)
 /// or a test environment often has no certificate (issue #366). A
 /// scheme that is neither is a typo, and a typo is refused here
 /// rather than at the dial.
-fn check_dash_api(dash_api: &str) -> anyhow::Result<()> {
-    if let Err(e) = pangolin_core::credential::validate_dash_api(dash_api) {
-        anyhow::bail!("the dashboard address {dash_api:?} is not usable: {e:?}");
+fn check_console_api(console_api: &str) -> anyhow::Result<()> {
+    if let Err(e) = pangolin_core::credential::validate_console_api(console_api) {
+        anyhow::bail!("the dashboard address {console_api:?} is not usable: {e:?}");
     }
     Ok(())
 }
@@ -365,7 +365,7 @@ impl Backoff {
 }
 
 /// The outbound channel to the dashboard.
-pub struct DashboardClient {
+pub struct ConsoleClient {
     app: Arc<App>,
     http: reqwest::Client,
     key: Arc<dyn DashboardKey>,
@@ -376,7 +376,7 @@ pub struct DashboardClient {
     notify: Arc<Notify>,
 }
 
-impl DashboardClient {
+impl ConsoleClient {
     /// Build the client.
     ///
     /// The HTTP client is the gateway's own control-plane client: it
@@ -440,7 +440,7 @@ impl DashboardClient {
                     continue;
                 }
             };
-            if !config.is_cluster {
+            if !config.console_enabled {
                 // The **standalone** mode (issue #371): the node does
                 // not dial the dashboard at all — not even with
                 // credentials in the row. It issues its certificates
@@ -549,8 +549,8 @@ impl DashboardClient {
             let step = (deadline - now).min(OFFLINE_POLL_INTERVAL);
             tokio::select! {
                 _ = shutdown.cancelled() => return Wait::Stopped,
-                _ = self.app.dashboard_signal.notified() => {
-                    if self.app.take_dashboard_reconnect() || self.config_changed(current).await {
+                _ = self.app.console_signal.notified() => {
+                    if self.app.take_console_reconnect() || self.config_changed(current).await {
                         return Wait::Changed;
                     }
                 }
@@ -581,8 +581,8 @@ impl DashboardClient {
     async fn sleep_until_signal(&self, delay: Duration, shutdown: &CancellationToken) -> bool {
         tokio::select! {
             _ = shutdown.cancelled() => false,
-            _ = self.app.dashboard_signal.notified() => {
-                let _ = self.app.take_dashboard_reconnect();
+            _ = self.app.console_signal.notified() => {
+                let _ = self.app.take_console_reconnect();
                 true
             }
             _ = tokio::time::sleep(delay) => true,
@@ -622,12 +622,12 @@ impl DashboardClient {
             return Ok(None);
         };
         // The effective address is read before the row is moved.
-        let dash_api = row.effective_dash_api().to_string();
+        let console_api = row.effective_console_api().to_string();
         let node_key = row.node_key.trim().to_string();
         let access_token = row.access_token.trim().to_string();
-        let is_cluster = row.is_cluster;
+        let console_enabled = row.console_enabled;
 
-        let node_key = if node_key.is_empty() && !access_token.is_empty() && is_cluster {
+        let node_key = if node_key.is_empty() && !access_token.is_empty() && console_enabled {
             // The channel needs a key and there is none: make one and
             // persist it. The write runs on the blocking pool too —
             // it is synchronous SQLite work.
@@ -656,8 +656,8 @@ impl DashboardClient {
         Ok(Some(ChannelConfig {
             node_key,
             access_token,
-            dash_api,
-            is_cluster,
+            console_api,
+            console_enabled,
         }))
     }
 
@@ -670,8 +670,8 @@ impl DashboardClient {
         // The address must be one the channel may use: the settings
         // page refuses an address the protocol cannot dial — this is
         // the second line of defence.
-        check_dash_api(&config.dash_api)?;
-        let connect = endpoint(&config.dash_api, CONNECT_PATH)?;
+        check_console_api(&config.console_api)?;
+        let connect = endpoint(&config.console_api, CONNECT_PATH)?;
         let client = NodeClient::new(config.node_key.clone())?;
         let request = client.get(&connect.target);
 
@@ -721,10 +721,10 @@ impl DashboardClient {
         // operator's save must not wait out the bound. The dial is
         // abandoned and the channel reconnects with the new settings.
         let response = tokio::select! {
-            _ = self.app.dashboard_signal.notified() => {
+            _ = self.app.console_signal.notified() => {
                 // The request is abandoned — the channel dials again
                 // with the settings the operator just saved.
-                let _ = self.app.take_dashboard_reconnect();
+                let _ = self.app.take_console_reconnect();
                 return Ok(Disconnect::Reconfigured);
             }
             result = tokio::time::timeout(CONNECT_HEADER_TIMEOUT, builder.send()) => match result {
@@ -781,17 +781,17 @@ impl DashboardClient {
                 _ = shutdown.cancelled() => {
                     return Ok(Disconnect::Ended);
                 }
-                _ = self.app.dashboard_signal.notified() => {
+                _ = self.app.console_signal.notified() => {
                     // The operator saved the settings: the channel
                     // picks them up at once instead of waiting out the
                     // poll (issue #368).
-                    if self.app.take_dashboard_reconnect() || self.config_changed(config).await {
+                    if self.app.take_console_reconnect() || self.config_changed(config).await {
                         return Ok(Disconnect::Reconfigured);
                     }
                 }
                 _ = ticker.tick() => {
                     // The operator may have rotated the access token,
-                    // replaced the node key or moved the dash API:
+                    // replaced the node key or moved the console API:
                     // reconnect with the new settings.
                     if self.config_changed(config).await {
                         return Ok(Disconnect::Reconfigured);
@@ -1012,8 +1012,8 @@ impl DashboardClient {
     }
 
     /// Publish the state of the channel.
-    fn publish(&self, status: DashboardStatus) {
-        self.app.set_dashboard_status(DashboardStatus {
+    fn publish(&self, status: ConsoleStatus) {
+        self.app.set_console_status(ConsoleStatus {
             key_fingerprint: self.key.fingerprint(),
             ..status
         });
@@ -1021,7 +1021,7 @@ impl DashboardClient {
 
     /// The channel is up.
     fn publish_online(&self) {
-        self.publish(DashboardStatus::online_at(&chrono::Utc::now().to_rfc3339()));
+        self.publish(ConsoleStatus::online_at(&chrono::Utc::now().to_rfc3339()));
     }
 
     /// The channel is dialing.
@@ -1030,8 +1030,8 @@ impl DashboardClient {
     /// wants to know when the channel was last up — and why it is
     /// trying again.
     fn publish_connecting(&self) {
-        let previous = self.app.dashboard_status();
-        self.publish(DashboardStatus::connecting(
+        let previous = self.app.console_status();
+        self.publish(ConsoleStatus::connecting(
             previous.last_handshake_at,
             previous.last_error,
         ));
@@ -1039,10 +1039,10 @@ impl DashboardClient {
 
     /// The channel is down; `error` says why.
     fn publish_offline(&self, error: Option<String>) {
-        let previous = self.app.dashboard_status();
+        let previous = self.app.console_status();
         let status = match error {
-            Some(error) => DashboardStatus::failed(error, previous.last_handshake_at),
-            None => DashboardStatus::offline(),
+            Some(error) => ConsoleStatus::failed(error, previous.last_handshake_at),
+            None => ConsoleStatus::offline(),
         };
         self.publish(status);
     }
@@ -1126,8 +1126,8 @@ impl DashboardHandle {
                 "there is no node key to authenticate with"
             )));
         }
-        let target = endpoint(row.effective_dash_api(), RESULT_PATH).map_err(|e| {
-            ReportFailure::Permanent(anyhow::anyhow!("the dash API is not usable: {e}"))
+        let target = endpoint(row.effective_console_api(), RESULT_PATH).map_err(|e| {
+            ReportFailure::Permanent(anyhow::anyhow!("the console API is not usable: {e}"))
         })?;
         let body = serde_json::to_vec(result).map_err(|e| {
             ReportFailure::Permanent(anyhow::anyhow!("the result is not JSON: {e}"))
@@ -1181,29 +1181,29 @@ impl DashboardHandle {
 }
 
 /// The gateway's service that keeps the channel up.
-pub struct DashboardService {
-    client: Arc<DashboardClient>,
+pub struct ConsoleService {
+    client: Arc<ConsoleClient>,
 }
 
-impl DashboardService {
+impl ConsoleService {
     /// Build the service.
     pub fn new(app: Arc<App>) -> anyhow::Result<Self> {
         let key = api::protocol::signature::dashboard_key();
         // The fingerprint of the key the node trusts is published right
         // away: the API reports it in `GET /api/v1/instance`, and it
         // does not change while the process lives.
-        app.set_dashboard_status(DashboardStatus {
+        app.set_console_status(ConsoleStatus {
             key_fingerprint: key.fingerprint(),
-            ..DashboardStatus::default()
+            ..ConsoleStatus::default()
         });
         Ok(Self {
-            client: Arc::new(DashboardClient::new(app, key)?),
+            client: Arc::new(ConsoleClient::new(app, key)?),
         })
     }
 }
 
 #[async_trait::async_trait]
-impl Service for DashboardService {
+impl Service for ConsoleService {
     fn name(&self) -> &'static str {
         "pangolin-dashboard"
     }

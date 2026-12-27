@@ -73,8 +73,8 @@ async fn start_api() -> ApiServer {
                 id: 1,
                 node_key: "the-test-node-key".into(),
                 access_token: "the-test-access-token".into(),
-                dash_api: "https://dash.example.com/api/v1/".into(),
-                is_cluster: true,
+                console_api: "https://dash.example.com/api/v1/".into(),
+                console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -694,8 +694,8 @@ async fn the_instance_describes_the_node() {
         api::protocol::signature::fingerprint(&api::protocol::signature::embedded_dashboard_key())
     );
     // The node dials **out**, so the address the dashboard has to know
-    // is the dash API (issue #262, R14).
-    assert_eq!(json["dash_api"], "https://dash.example.com/api/v1/");
+    // is the console API (issue #262, R14).
+    assert_eq!(json["console_api"], "https://dash.example.com/api/v1/");
     assert!(
         json.get("dashboard").is_none(),
         "the dashboard address is gone: {json}"
@@ -704,19 +704,19 @@ async fn the_instance_describes_the_node() {
 }
 
 #[tokio::test]
-async fn the_instance_reports_the_built_in_dash_api_when_none_is_configured() {
+async fn the_instance_reports_the_built_in_console_api_when_none_is_configured() {
     let server = start_api().await;
     {
         let db = server.app.db.lock().await;
         let mut row = pangolin_core::db::get_api_config(&db)
             .expect("the row")
             .expect("the row");
-        row.dash_api = String::new();
+        row.console_api = String::new();
         pangolin_core::db::upsert_api_config(&db, &row).expect("write");
     }
     let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
     assert_eq!(status, 200, "{json}");
-    assert_eq!(json["dash_api"], pangolin_core::db::DEFAULT_DASH_API);
+    assert_eq!(json["console_api"], pangolin_core::db::DEFAULT_CONSOLE_API);
 }
 
 #[tokio::test]

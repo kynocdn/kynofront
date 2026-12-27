@@ -1228,17 +1228,17 @@ struct CertInstallDto {
     blob: String,
 }
 
-/// Whether this node runs in the cluster mode.
+/// Whether the KynoCDN Console manages this node.
 ///
-/// The mode decides whether a certificate may be handed down at all: a
-/// standalone node issues its certificates itself and refuses a
-/// certificate the dashboard pushes (issue #371).
-async fn is_cluster(ctx: &Ctx<'_>) -> bool {
+/// The switch decides whether a certificate may be handed down at all:
+/// a node the console does not manage issues its certificates itself
+/// and refuses a certificate the console pushes (issue #423).
+async fn console_enabled(ctx: &Ctx<'_>) -> bool {
     ctx.state
         .app
         .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
         .await
-        .is_some_and(|row| row.is_cluster)
+        .is_some_and(|row| row.console_enabled)
 }
 
 /// `PUT /api/v1/certs/{domain}` — install (or overwrite) a certificate.
@@ -1250,14 +1250,14 @@ async fn is_cluster(ctx: &Ctx<'_>) -> bool {
 /// expired. A material that fails the check changes nothing on the
 /// node.
 pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
-    // A standalone node issues its own certificates: it has no fleet
-    // to share them with, and a pushed certificate would silently
-    // replace a local one.
-    if !is_cluster(ctx).await {
+    // A node the console does not manage issues its own certificates:
+    // it has no fleet to share them with, and a pushed certificate
+    // would silently replace a local one.
+    if !console_enabled(ctx).await {
         return ApiResponse::error(&ApiError::conflict(
             "cert_mode_local",
-            "this node runs in the standalone mode and does not accept certificates \
-             from the dashboard",
+            "the KynoCDN Console does not manage this node, so it does not accept \
+             certificates pushed from the console",
         ));
     }
 

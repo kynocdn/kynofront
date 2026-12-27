@@ -35,8 +35,8 @@ use super::system::{parse_system_config_form_merged, save_system_config};
 use crate::render_with_assets_and_csrf;
 use crate::templates::SettingsTemplate;
 use crate::templates::settings::{
-    BadbotsSettingsView, DashboardApiView, DashboardStatusTemplate, DashboardStatusView,
-    LogDirsView, LogRetentionView,
+    BadbotsSettingsView, ConsoleApiView, ConsoleStatusTemplate, ConsoleStatusView, LogDirsView,
+    LogRetentionView,
 };
 
 /// The tab of the gateway settings.
@@ -167,7 +167,7 @@ async fn render_page(
     // The dashboard row is read once for the whole page: the panel
     // shows the settings and the state of the channel, and both come
     // out of the same row.
-    let dashboard_row = read_dashboard_row(app).await;
+    let console_row = read_console_row(app).await;
     let template = SettingsTemplate {
         provider: cfg.provider.as_str(),
         providers,
@@ -199,8 +199,8 @@ async fn render_page(
         revision: cfg.revision,
         synced_revision: cfg.synced_revision,
         badbots,
-        dashboard: dashboard_view(dashboard_row.as_ref(), messages.notice),
-        dashboard_status: dashboard_status(app.dashboard_status(), dashboard_row.as_ref()),
+        dashboard: console_view(console_row.as_ref(), messages.notice),
+        console_status: console_status(app.console_status(), console_row.as_ref()),
         active_tab: tab,
         error: messages.gateway,
         badbots_error: messages.reputation,
@@ -239,30 +239,30 @@ pub async fn handle_render_settings(
     .await
 }
 
-/// The dashboard channel's row, read once.
+/// The KynoCDN Console's row, read once.
 ///
 /// The panel shows the settings **and** the state of the channel, and
 /// both come out of this one row: one read, one round trip.
-async fn read_dashboard_row(app: &Arc<App>) -> Option<pangolin_core::db::ApiConfigRow> {
+async fn read_console_row(app: &Arc<App>) -> Option<pangolin_core::db::ApiConfigRow> {
     // The read runs on the blocking pool (issue #254).
     app.with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
         .await
 }
 
-/// The dashboard channel's settings as the page shows them.
+/// The KynoCDN Console's settings as the page shows them.
 ///
 /// A gateway that has never been set up has no row yet — the card
 /// then shows the empty state and the operator has to restart the
 /// gateway once (the row is seeded on the first boot).
-fn dashboard_view(
+fn console_view(
     row: Option<&pangolin_core::db::ApiConfigRow>,
     notice: Option<String>,
-) -> DashboardApiView {
+) -> ConsoleApiView {
     // The node id is the machine's hostname, read at runtime
     // (issue #364) — it is not stored anywhere.
     let node_id = pangolin_core::node_id();
     // A rotation without a **usable** access token would lock the node
-    // out of its own channel (issue #368): the dashboard cannot enrol
+    // out of its own channel (issue #368): the console cannot enrol
     // the new key, and the old one is gone from the database.
     //
     // "Usable" means the token can travel in a request header — the
@@ -272,35 +272,38 @@ fn dashboard_view(
         row.is_some_and(|row| pangolin_core::credential::is_valid_token(row.access_token.trim()));
     match row {
         Some(row) => {
-            // The effective address is read before the row is moved.
-            let effective_dash_api = row.effective_dash_api().to_string();
+            // The address the node dials: the stored one, or the
+            // built-in default when the row carries none (issue #423,
+            // R5). The field is never empty — the operator never has
+            // to know that a built-in default exists.
+            let console_api = if row.console_api.trim().is_empty() {
+                pangolin_core::db::DEFAULT_CONSOLE_API.to_string()
+            } else {
+                row.console_api.trim().to_string()
+            };
             let has_node_key = !row.node_key.trim().is_empty();
-            DashboardApiView {
+            ConsoleApiView {
                 node_id,
-                dash_api: row.dash_api.clone(),
-                plaintext_remote: pangolin_core::credential::is_plaintext_remote(
-                    &effective_dash_api,
-                ),
-                effective_dash_api,
+                plaintext_remote: pangolin_core::credential::is_plaintext_remote(&console_api),
+                console_api,
                 node_key: row.node_key.clone(),
                 has_node_key,
                 access_token: row.access_token.clone(),
                 can_rotate,
-                // The node's runtime mode (issue #371).
-                is_cluster: row.is_cluster,
+                // Whether the console manages this node (issue #423).
+                console_enabled: row.console_enabled,
                 notice,
             }
         }
-        None => DashboardApiView {
+        None => ConsoleApiView {
             node_id,
-            dash_api: String::new(),
-            effective_dash_api: pangolin_core::db::DEFAULT_DASH_API.to_string(),
+            console_api: pangolin_core::db::DEFAULT_CONSOLE_API.to_string(),
             plaintext_remote: false,
             node_key: String::new(),
             has_node_key: false,
             access_token: String::new(),
             can_rotate: false,
-            is_cluster: false,
+            console_enabled: false,
             notice,
         },
     }
@@ -310,18 +313,19 @@ fn dashboard_view(
 ///
 /// The block is polled by htmx, so the same view is rendered into the
 /// page and served as the fragment (issue #368).
-fn dashboard_status(
-    status: pangolin_core::DashboardStatus,
+fn console_status(
+    status: pangolin_core::ConsoleStatus,
     row: Option<&pangolin_core::db::ApiConfigRow>,
-) -> DashboardStatusView {
+) -> ConsoleStatusView {
     // Without a credential the node does not dial at all: the block
-    // says so instead of showing a channel that is merely down. A
-    // **standalone** node never dials, whatever it has stored
-    // (issue #371).
+    // says so instead of showing a channel that is merely down. A node
+    // the console does not manage never dials, whatever it has
+    // stored (issue #423).
     let configured = row.is_some_and(|row| {
-        row.is_cluster && (!row.node_key.trim().is_empty() || !row.access_token.trim().is_empty())
+        row.console_enabled
+            && (!row.node_key.trim().is_empty() || !row.access_token.trim().is_empty())
     });
-    DashboardStatusView {
+    ConsoleStatusView {
         state: status.state,
         last_handshake_at: status.last_handshake_at.unwrap_or_default(),
         last_error: status.last_error.unwrap_or_default(),
@@ -400,10 +404,10 @@ fn read_credential(body: &[u8], key: &str) -> Result<Option<String>, ()> {
     }
 }
 
-/// Read the runtime mode out of the form (issue #371).
+/// Read the console switch out of the form (issue #423).
 ///
-/// `Ok(None)` means "keep the stored mode": the field was absent.
-/// `Ok(Some(mode))` is the mode to write.
+/// `None` means "keep the stored state": the field was absent. `Some`
+/// is the state to write.
 ///
 /// The control is a checkbox with a **hidden** companion field that
 /// carries an empty value: an unchecked checkbox is not submitted at
@@ -411,13 +415,20 @@ fn read_credential(body: &[u8], key: &str) -> Result<Option<String>, ()> {
 /// way. The form reader stops at the first occurrence that carries a
 /// value — the empty one does not stop it — so "checked" is the `1`
 /// the checkbox submits and "unchecked" is the empty hidden field.
-fn read_cluster_mode(body: &[u8]) -> Result<Option<bool>, ()> {
-    match super::helpers::form_field(body, "dashboard_is_cluster", /* plus_as_space */ true) {
-        super::helpers::FormField::Absent => Ok(None),
-        super::helpers::FormField::Undecodable => Err(()),
+///
+/// A field the body carries but cannot decode is read as "keep the
+/// stored state" too: the operator's intent is unknown, and the
+/// stored state is the conservative answer.
+fn read_console_enabled(body: &[u8]) -> Option<bool> {
+    match super::helpers::form_field(
+        body,
+        "dashboard_console_enabled",
+        /* plus_as_space */ true,
+    ) {
+        super::helpers::FormField::Absent | super::helpers::FormField::Undecodable => None,
         super::helpers::FormField::Value(value) => {
             let submitted = value.trim();
-            Ok(Some(matches!(submitted, "1" | "true" | "on")))
+            Some(matches!(submitted, "1" | "true" | "on"))
         }
     }
 }
@@ -435,12 +446,11 @@ fn read_cluster_mode(body: &[u8]) -> Result<Option<bool>, ()> {
 /// * an empty field → the credential is **cleared**;
 /// * no field at all → the stored credential is kept.
 ///
-/// The runtime mode (issue #371) is a checkbox: "checked" is the
-/// cluster mode, an empty field is the standalone mode, and a form
-/// that does not mention the field keeps the stored mode. A save that
-/// switches the node into the cluster mode needs an access token that
-/// is in force — without one the node cannot enrol itself and the
-/// save is refused.
+/// The console switch (issue #423) is a checkbox: "checked" enables
+/// the console, an empty field disables it, and a form that does not
+/// mention the field keeps the stored state. A save that enables the
+/// console needs an access token that is in force — without one the
+/// node cannot enrol itself and the save is refused.
 ///
 /// A field the form does not mention is **not written at all** — not
 /// written back with the value this handler read. The channel may
@@ -497,24 +507,13 @@ pub async fn handle_update_dashboard(
         }
     };
 
-    // The runtime mode: absent keeps the stored mode.
-    let is_cluster = match read_cluster_mode(body) {
-        Ok(value) => value,
-        Err(()) => {
-            return render_with_dashboard_error(
-                app,
-                csrf,
-                &lang.t("settings.dashboard.bad_mode"),
-                lang,
-            )
-            .await;
-        }
-    };
+    // The console switch: absent keeps the stored state.
+    let console_enabled = read_console_enabled(body);
 
-    // The cluster mode needs an access token that is in force after the
+    // The console needs an access token that is in force after the
     // save: the token is the enrolment credential, and a node without
-    // one cannot register itself (issue #371, R12).
-    if is_cluster == Some(true) {
+    // one cannot register itself (issue #423, R12).
+    if console_enabled == Some(true) {
         let effective = access_token
             .clone()
             .unwrap_or_else(|| row.access_token.clone());
@@ -529,29 +528,29 @@ pub async fn handle_update_dashboard(
         }
     }
 
-    // The dashboard's API base address. An empty field clears it, so
-    // the built-in default is in force again; a form that does not
+    // The console's API base address. An empty field writes the
+    // built-in default back (issue #423, R6); a form that does not
     // mention the field at all keeps the stored one.
-    let dash_api = params
-        .get("dashboard_dash_api")
+    let console_api = params
+        .get("dashboard_console_api")
         .map(|value| value.trim().to_string());
     // The address has to be one the channel may dial: an http or an
     // https URL. The protocol does not insist on TLS — the address is
     // the operator's to fill in (issue #366) — but a scheme that is
     // neither is a typo, and a typo is refused here rather than at
     // the dial.
-    if let Some(value) = dash_api.as_deref()
+    if let Some(value) = console_api.as_deref()
         && !value.is_empty()
-        && let Err(e) = pangolin_core::credential::validate_dash_api(value)
+        && let Err(e) = pangolin_core::credential::validate_console_api(value)
     {
         let message = match e {
-            pangolin_core::credential::DashApiError::NotAUrl => {
+            pangolin_core::credential::ConsoleApiError::NotAUrl => {
                 lang.t("settings.dashboard.bad_dash_api_url")
             }
-            pangolin_core::credential::DashApiError::NoHost => {
+            pangolin_core::credential::ConsoleApiError::NoHost => {
                 lang.t("settings.dashboard.bad_dash_api_host")
             }
-            pangolin_core::credential::DashApiError::UnsupportedScheme => {
+            pangolin_core::credential::ConsoleApiError::UnsupportedScheme => {
                 lang.t("settings.dashboard.bad_dash_api_scheme")
             }
         };
@@ -571,8 +570,8 @@ pub async fn handle_update_dashboard(
                     db,
                     node_key.as_deref(),
                     access_token.as_deref(),
-                    dash_api.as_deref(),
-                    is_cluster,
+                    console_api.as_deref(),
+                    console_enabled,
                 )
             })
             .await;
@@ -608,7 +607,7 @@ pub async fn handle_update_dashboard(
 
     // The channel may be in this process: wake it, so the new
     // settings take effect at once instead of after the backoff.
-    app.notify_dashboard_changed();
+    app.notify_console_changed();
 
     Ok(Response::builder()
         .status(StatusCode::FOUND)
@@ -698,7 +697,7 @@ pub async fn handle_rotate_node_key(
     }
     // The channel runs with the old key: wake it, so it picks the new
     // one up at once.
-    app.notify_dashboard_changed();
+    app.notify_console_changed();
     Ok(Response::builder()
         .status(StatusCode::FOUND)
         .header(http::header::LOCATION, dashboard_url("rotated"))
@@ -712,7 +711,7 @@ pub async fn handle_rotate_node_key(
 /// to wait out a backoff — so the request wakes the channel and tells
 /// it to reconnect (issue #368).
 pub async fn handle_reconnect(app: &Arc<App>) -> http::Result<Response<Full<Bytes>>> {
-    app.request_dashboard_reconnect();
+    app.request_console_reconnect();
     Ok(Response::builder()
         .status(StatusCode::FOUND)
         .header(http::header::LOCATION, dashboard_url("reconnect"))
@@ -738,9 +737,9 @@ pub async fn handle_status_fragment(
     app: &Arc<App>,
     lang: Lang,
 ) -> http::Result<Response<Full<Bytes>>> {
-    let row = read_dashboard_row(app).await;
-    let template = DashboardStatusTemplate {
-        dashboard_status: dashboard_status(app.dashboard_status(), row.as_ref()),
+    let row = read_console_row(app).await;
+    let template = ConsoleStatusTemplate {
+        console_status: console_status(app.console_status(), row.as_ref()),
         lang,
     };
     let html = match template.render() {

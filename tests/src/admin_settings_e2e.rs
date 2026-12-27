@@ -471,11 +471,11 @@ async fn settings_post_reputation_rejects_a_bad_policy_inline() {
 // ── The dashboard card (issue #185, reworked by issue #262) ───────────────
 //
 // The dashboard channel's settings live in the database, not in
-// `ngx.yml`: the operator sets the bearer token and the dash API from
+// `ngx.yml`: the operator sets the bearer token and the console API from
 // this card, and the change takes effect without a restart.
 
 /// The settings page shows the dashboard card: the node id (the
-/// hostname), the dash API and the token — and no longer the
+/// hostname), the console API and the token — and no longer the
 /// fingerprint of the dashboard key (issue #364).
 #[tokio::test]
 async fn settings_page_renders_the_dashboard_card() {
@@ -488,7 +488,7 @@ async fn settings_page_renders_the_dashboard_card() {
         body.contains(r#"action="/settings/dashboard""#),
         "the dashboard form must be present"
     );
-    for field in ["dashboard_dash_api", "dashboard_access_token"] {
+    for field in ["dashboard_console_api", "dashboard_access_token"] {
         assert!(
             body.contains(&format!(r#"name="{field}""#)),
             "{field} input missing"
@@ -509,10 +509,10 @@ async fn settings_page_renders_the_dashboard_card() {
         body.contains(r#"type="password" name="dashboard_access_token""#),
         "the access token field must be masked"
     );
-    // The runtime mode is a field of its own (issue #371).
+    // The console switch is a field of its own (issue #423).
     assert!(
-        body.contains(r#"name="dashboard_is_cluster""#),
-        "the runtime mode must be a form field"
+        body.contains(r#"name="dashboard_console_enabled""#),
+        "the console switch must be a form field"
     );
     // The node id is shown — it is how the dashboard knows the node,
     // and it is the machine's hostname.
@@ -579,7 +579,7 @@ async fn the_node_id_is_not_an_editable_field() {
 /// what tells the page's guard that the answer is the fragment
 /// (issue #368).
 #[tokio::test]
-async fn the_dashboard_status_fragment_marks_its_own_answer() {
+async fn the_console_status_fragment_marks_its_own_answer() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
@@ -600,10 +600,27 @@ async fn the_dashboard_status_fragment_marks_its_own_answer() {
     );
 }
 
-/// The connection status lives in the **left** column, and the right
-/// column does not repeat it (issue #368).
+/// Whether the element has an ancestor that carries `testid`.
+fn has_ancestor(element: &scraper::ElementRef<'_>, testid: &str) -> bool {
+    let mut ancestor = element.parent();
+    while let Some(node) = ancestor {
+        if node
+            .value()
+            .as_element()
+            .and_then(|e| e.attr("data-testid"))
+            == Some(testid)
+        {
+            return true;
+        }
+        ancestor = node.parent();
+    }
+    false
+}
+
+/// The panel is one column with two groups: the connection to the
+/// console and the node's own identity (issue #423, R1).
 #[tokio::test]
-async fn the_connection_status_lives_in_the_left_column() {
+async fn the_console_panel_groups_the_connection_and_the_identity() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
@@ -615,30 +632,33 @@ async fn the_connection_status_lives_in_the_left_column() {
         .text()
         .await
         .unwrap();
+    assert!(
+        !body.contains(r#"data-testid="dashboard-side""#)
+            && !body.contains(r#"data-testid="dashboard-right""#),
+        "the two-column grid of the panel must be gone: {body}"
+    );
     let doc = Html::parse_document(&body);
+
+    // The status block lives in the connection group.
     let status = Selector::parse("[data-testid=dashboard-status]").expect("the selector");
     let status = doc
         .select(&status)
         .next()
         .expect("the status block is on the page");
-    // The status block is a descendant of the left column.
-    let mut ancestor = status.parent();
-    let mut in_the_left_column = false;
-    while let Some(node) = ancestor {
-        if node
-            .value()
-            .as_element()
-            .and_then(|e| e.attr("data-testid"))
-            == Some("dashboard-side")
-        {
-            in_the_left_column = true;
-            break;
-        }
-        ancestor = node.parent();
-    }
     assert!(
-        in_the_left_column,
-        "the status block must live inside the left column"
+        has_ancestor(&status, "dashboard-console-group"),
+        "the status block must live inside the connection group"
+    );
+
+    // The node key lives in the node identity group.
+    let key = Selector::parse("#dashboard-node-key").expect("the selector");
+    let key = doc
+        .select(&key)
+        .next()
+        .expect("the node key is on the page");
+    assert!(
+        has_ancestor(&key, "dashboard-node-identity"),
+        "the node key must live inside the node identity group"
     );
 }
 
@@ -769,7 +789,7 @@ async fn settings_post_dashboard_accepts_a_plain_http_dashboard_address() {
             "/settings/dashboard",
             &[
                 ("_csrf", &csrf),
-                ("dashboard_dash_api", "http://dash.example.com/api/v1/"),
+                ("dashboard_console_api", "http://dash.example.com/api/v1/"),
             ],
         )
         .await
@@ -781,12 +801,12 @@ async fn settings_post_dashboard_accepts_a_plain_http_dashboard_address() {
     );
 
     let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
-    let dash_api: String = conn
-        .query_row("SELECT dash_api FROM api_config WHERE id = 1", [], |r| {
+    let console_api: String = conn
+        .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
         })
         .expect("the row exists");
-    assert_eq!(dash_api, "http://dash.example.com/api/v1/");
+    assert_eq!(console_api, "http://dash.example.com/api/v1/");
 }
 
 /// A dashboard address that does not speak http or https is refused.
@@ -795,6 +815,21 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
+
+    // The address the row carries **before** the refused save. A
+    // fresh node carries the built-in default: the column is never
+    // empty (issue #423, R6).
+    let before: String = {
+        let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+        conn.query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .expect("the row exists")
+    };
+    assert_eq!(
+        before, "https://dash.kynocdn.com/api/v1/",
+        "a fresh row carries the built-in console address"
+    );
 
     let csrf = client
         .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())
@@ -805,7 +840,7 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
             "/settings/dashboard",
             &[
                 ("_csrf", &csrf),
-                ("dashboard_dash_api", "ftp://dash.example.com/api/v1/"),
+                ("dashboard_console_api", "ftp://dash.example.com/api/v1/"),
             ],
         )
         .await
@@ -817,14 +852,15 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
         "the error must be shown in the dashboard card: {body}"
     );
 
-    // Nothing was written.
+    // Nothing was written: the column still carries the address it
+    // held before the refused save.
     let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
-    let dash_api: String = conn
-        .query_row("SELECT dash_api FROM api_config WHERE id = 1", [], |r| {
+    let console_api: String = conn
+        .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
         })
         .expect("the row exists");
-    assert_eq!(dash_api, "", "a refused form must not write");
+    assert_eq!(console_api, before, "a refused form must not write");
 }
 
 /// The dashboard form writes the row — the access token in the clear
@@ -847,7 +883,7 @@ async fn settings_post_dashboard_saves_the_row_and_shows_the_credentials_back() 
             &[
                 ("_csrf", &csrf),
                 ("dashboard_access_token", "the-operator-access-token"),
-                ("dashboard_dash_api", "https://dash.example.com/api/v1/"),
+                ("dashboard_console_api", "https://dash.example.com/api/v1/"),
             ],
         )
         .await
@@ -866,9 +902,9 @@ async fn settings_post_dashboard_saves_the_row_and_shows_the_credentials_back() 
     // The row carries the new settings — and a node key the gateway
     // made up, because the operator cannot type one.
     let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
-    let (node_key, access_token, dash_api): (String, String, String) = conn
+    let (node_key, access_token, console_api): (String, String, String) = conn
         .query_row(
-            "SELECT node_key, access_token, dash_api FROM api_config WHERE id = 1",
+            "SELECT node_key, access_token, console_api FROM api_config WHERE id = 1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -883,8 +919,8 @@ async fn settings_post_dashboard_saves_the_row_and_shows_the_credentials_back() 
         "the access token must be stored"
     );
     assert_eq!(
-        dash_api, "https://dash.example.com/api/v1/",
-        "the dash API must be stored"
+        console_api, "https://dash.example.com/api/v1/",
+        "the console API must be stored"
     );
 
     // And the page renders them back — **masked**, on the tab that
@@ -954,7 +990,7 @@ async fn settings_post_dashboard_clears_the_access_token_when_the_field_is_empty
             &[
                 ("_csrf", &csrf),
                 ("dashboard_access_token", "the-operator-access-token"),
-                ("dashboard_dash_api", "https://dash.example.com/api/v1/"),
+                ("dashboard_console_api", "https://dash.example.com/api/v1/"),
             ],
         )
         .await
@@ -982,7 +1018,7 @@ async fn settings_post_dashboard_clears_the_access_token_when_the_field_is_empty
             &[
                 ("_csrf", &csrf),
                 ("dashboard_access_token", ""),
-                ("dashboard_dash_api", "https://dash.example.com/api/v1/"),
+                ("dashboard_console_api", "https://dash.example.com/api/v1/"),
             ],
         )
         .await
@@ -1099,9 +1135,10 @@ async fn settings_post_dashboard_keeps_a_plus_in_the_access_token() {
     assert_eq!(token, "ab+cd", "the `+` must survive the round trip");
 }
 
-/// An empty dash API field puts the built-in default back in force.
+/// An empty console API field writes the built-in default back
+/// (issue #423, R6).
 #[tokio::test]
-async fn settings_post_dashboard_falls_back_to_the_built_in_dash_api() {
+async fn settings_post_dashboard_writes_the_default_console_api_back() {
     let ngx = start_ngx().await;
     let client = AdminClient::new(&ngx);
     client.login("admin", "admin").await.unwrap();
@@ -1114,7 +1151,7 @@ async fn settings_post_dashboard_falls_back_to_the_built_in_dash_api() {
             "/settings/dashboard",
             &[
                 ("_csrf", &csrf),
-                ("dashboard_dash_api", "https://dash.example.com/api/v1/"),
+                ("dashboard_console_api", "https://dash.example.com/api/v1/"),
             ],
         )
         .await
@@ -1124,7 +1161,7 @@ async fn settings_post_dashboard_falls_back_to_the_built_in_dash_api() {
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
     assert!(
         body.contains("https://dash.example.com/api/v1/"),
-        "the configured dash API must be shown: {body}"
+        "the configured console API must be shown: {body}"
     );
 
     // Clearing the field puts the built-in default back in force.
@@ -1134,23 +1171,27 @@ async fn settings_post_dashboard_falls_back_to_the_built_in_dash_api() {
     let resp = client
         .post_form(
             "/settings/dashboard",
-            &[("_csrf", &csrf), ("dashboard_dash_api", "")],
+            &[("_csrf", &csrf), ("dashboard_console_api", "")],
         )
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
     let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
-    let dash_api: String = conn
-        .query_row("SELECT dash_api FROM api_config WHERE id = 1", [], |r| {
+    let console_api: String = conn
+        .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
         })
         .expect("the row exists");
-    assert_eq!(dash_api, "", "the stored dash API must be empty");
+    assert_eq!(
+        console_api,
+        pangolin_core::db::DEFAULT_CONSOLE_API,
+        "an empty field must write the built-in default back, not an empty column"
+    );
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
     assert!(
-        body.contains(pangolin_core::db::DEFAULT_DASH_API),
+        body.contains(pangolin_core::db::DEFAULT_CONSOLE_API),
         "the built-in default must be shown: {body}"
     );
 }

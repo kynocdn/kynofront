@@ -195,7 +195,7 @@ impl MockState {
 
 /// A running mock dashboard.
 pub struct MockDashboard {
-    /// The dash API base address the node has to be pointed at.
+    /// The console API base address the node has to be pointed at.
     base: String,
     state: Arc<MockState>,
 }
@@ -265,7 +265,7 @@ impl MockDashboard {
         }
     }
 
-    /// The dash API base address.
+    /// The console API base address.
     pub fn base_url(&self) -> &str {
         &self.base
     }
@@ -563,7 +563,7 @@ async fn result(state: Arc<MockState>, req: hyper::Request<Incoming>) -> hyper::
 
     // The dashboard refuses a result bigger than the limit — the
     // same limit the inbound API put on a request body.
-    if body.len() > ngx::dashboard_client::MAX_REPORT_BYTES {
+    if body.len() > ngx::console_client::MAX_REPORT_BYTES {
         return hyper::Response::builder()
             .status(413)
             .body(BoxBody::new(Full::new(Bytes::from_static(

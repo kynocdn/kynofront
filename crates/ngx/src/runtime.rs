@@ -6,7 +6,7 @@
 //!
 //! * `AcmeService`   — periodic cert renewal + initial scan
 //! * `AdminService`  — the admin UI's own HTTP listener (issue #261)
-//! * `DashboardService` — the outbound channel to the dashboard
+//! * `ConsoleService` — the outbound channel to the dashboard
 //! * `TunnelService` — WebSocket listener for tun nodes
 //! * `QuicService`   — the QUIC tunnel endpoint (the primary transport)
 //! * pingora (driven by `run_pingora` in `main.rs`) — the HTTP proxy.

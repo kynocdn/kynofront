@@ -103,8 +103,8 @@ pub(super) fn render_create_page_with_error(
 ///
 /// The status carries the **reason** to a client that reads it: a
 /// `409` says "the state of the node refuses this", a `200` says
-/// "the form was wrong" (issue #371: the cluster mode refuses a
-/// hand-uploaded certificate).
+/// "the form was wrong" (issue #371: a node the console manages
+/// refuses a hand-uploaded certificate).
 pub(super) fn render_create_page_with_error_status(
     error: &str,
     csrf: &str,

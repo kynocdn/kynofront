@@ -441,182 +441,217 @@
     </form>
   </section>
 
-  {# ── The dashboard panel ──────────────────────────────────────────── #}
-  {# The dashboard channel's settings (issue #185, reworked by issue #}
-  {# #262, #366 and #368). A separate form: the token and the dash API #}
-  {# live in the database, not in `ngx.yml`, and a failure to save them #}
-  {# must not block the other panels.                                     #}
+  {# ── The KynoCDN Console panel ───────────────────────────────────── #}
+  {# The console's settings (issue #185, reworked by issue #262, #366, #}
+  {# #368 and #423). A separate form: the token and the console API live #}
+  {# in the database, not in `ngx.yml`, and a failure to save them must  #}
+  {# not block the other panels.                                          #}
+  {#                                                                        #}
+  {# One column, two groups: the connection to the console and the node's #}
+  {# own identity on it. The page already carries the global left        #}
+  {# navigation, so a second column next to it reads badly.               #}
   <section id="settings-panel-dashboard" {% if active_tab != "dashboard" %}hidden{% endif %}
     class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-6">
     <form id="settings-dashboard-form" method="POST" action="/settings/dashboard" data-testid="dashboard-form">
       {% include "components/_csrf.html" %}
-      <div class="grid gap-6 lg:grid-cols-12 items-start">
-        {# ── The left column: the channel's state ──────────────────── #}
-        <div class="lg:col-span-4 space-y-4 lg:sticky lg:top-[54px]" data-testid="dashboard-side">
-          <div>
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ lang.t("settings.dashboard.title") }}</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {{ lang.t("settings.dashboard.intro_1") }} <code class="font-mono">/api/v1/</code> {{ lang.t("settings.dashboard.intro_2") }}
-            </p>
-          </div>
-
-          {# The connection state, polled by htmx: the operator must not
-             have to reload the page to see the channel come up
-             (issue #368).
-
-             The block is only rendered on the dashboard tab: the
-             panels share one page, and a live element on a hidden
-             panel would poll for nothing. #}
-          {% if active_tab == "dashboard" %}
-          {% include "views/settings/_dashboard_status.html" %}
-          {% endif %}
-
-          <div class="text-xs text-slate-500 dark:text-slate-400">
-            {{ lang.t("settings.dashboard.database_hint") }}
-          </div>
+      <div class="space-y-6">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ lang.t("settings.dashboard.title") }}</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            {{ lang.t("settings.dashboard.intro_1") }} <code class="font-mono">/api/v1/</code> {{ lang.t("settings.dashboard.intro_2") }}
+          </p>
         </div>
 
-        {# ── The right column: the settings themselves ─────────────── #}
-        <div class="lg:col-span-8 space-y-6" data-testid="dashboard-right">
-          {% if let Some(n) = dashboard.notice %}
-          <div class="rounded-lg border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300" role="status" data-testid="dashboard-notice">
-            <span>{{ n }}</span>
-          </div>
-          {% endif %}
+        {% if let Some(n) = dashboard.notice %}
+        <div class="rounded-lg border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300" role="status" data-testid="dashboard-notice">
+          <span>{{ n }}</span>
+        </div>
+        {% endif %}
 
-          {% if let Some(e) = dashboard_error %}
-          <div class="flex items-start gap-3 p-3.5 text-sm bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-500/30 rounded-lg" role="alert" data-testid="dashboard-error">
-            <svg class="w-5 h-5 flex-shrink-0 text-red-500 dark:text-red-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
-            <span class="text-red-800 dark:text-red-200">{{ e }}</span>
-          </div>
-          {% endif %}
+        {% if let Some(e) = dashboard_error %}
+        <div class="flex items-start gap-3 p-3.5 text-sm bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-500/30 rounded-lg" role="alert" data-testid="dashboard-error">
+          <svg class="w-5 h-5 flex-shrink-0 text-red-500 dark:text-red-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
+          <span class="text-red-800 dark:text-red-200">{{ e }}</span>
+        </div>
+        {% endif %}
 
-          {# The "reconnect now" button is a **sibling** of the polled
-             block, not a part of it: the block is destroyed and
-             recreated every three seconds, and a button that vanishes
-             under the pointer swallows the click. It points at the
-             form outside the settings form, so it submits the CSRF
-             token and nothing else.
+        {# ── The connection group ───────────────────────────────────── #}
+        <fieldset class="min-w-0 border-t border-slate-200 dark:border-slate-700 pt-3" data-testid="dashboard-console-group">
+          <legend class="text-sm font-semibold text-slate-700 dark:text-slate-200 px-1">{{ lang.t("settings.dashboard.group_connection") }}</legend>
+          <div class="space-y-5 mt-3">
+            {# The enable switch comes first: it is the precondition for
+               everything else in this panel (issue #423).
 
-             It lives in the right column (issue #396): the left column
-             of a panel carries the description only, and the button
-             that saves the panel lives in the page's title row. #}
-          {% if active_tab == "dashboard" %}
-          <button type="submit" form="dashboard-reconnect-form" data-testid="dashboard-reconnect"
-                  class="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-            {{ lang.t("settings.dashboard.reconnect") }}
-          </button>
-          {% endif %}
+               A checkbox with a hidden companion that carries an
+               **empty** value: the form reader stops at the first
+               occurrence that carries a value, and an empty one does
+               not stop it — so "checked" is the 1 the checkbox submits
+               and "unchecked" is the empty hidden field.
 
-          {# The node id: the hostname, read at runtime (issue #364).
-             It is not a field — it never was — so it is shown as text
-             with a badge that says so (issue #368). #}
-          <div>
-            <div class="flex items-center gap-2 mb-2">
-              <span class="block text-sm font-medium text-slate-700 dark:text-slate-200">{{ lang.t("settings.dashboard.node_id") }}</span>
-              <span class="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-700 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-300" data-testid="dashboard-node-id-readonly">{{ lang.t("settings.dashboard.node_id_readonly") }}</span>
-            </div>
-            <code id="dashboard-node-id" data-testid="dashboard-node-id" class="block w-full max-w-xl rounded-lg px-3 py-2 text-sm font-mono border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200">{{ dashboard.node_id }}</code>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {{ lang.t("settings.dashboard.node_id_hint") }}
-            </p>
-          </div>
-
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="dashboard-dash-api">{{ lang.t("settings.dashboard.dash_api") }}</label>
-            <input type="text" name="dashboard_dash_api" id="dashboard-dash-api" value="{{ dashboard.dash_api }}"
-              spellcheck="false" autocomplete="off"
-              class="w-full max-w-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {{ lang.t("settings.dashboard.dash_api_hint") }}
-              <span class="font-mono" data-testid="dashboard-effective-dash-api">{{ dashboard.effective_dash_api }}</span>
-              {{ lang.t("settings.dashboard.dash_api_in_force") }}
-            </p>
-            {# A plain-HTTP address that leaves the machine is allowed
-               (issue #366) — but the operator has to know what it
-               costs: the credentials and the command stream travel in
-               clear text there. #}
-            {% if dashboard.plaintext_remote %}
-            <p class="text-xs text-amber-600 dark:text-amber-400 mt-1" data-testid="dashboard-plaintext-warning">
-              {{ lang.t("settings.dashboard.plaintext_warning") }}
-            </p>
-            {% endif %}
-          </div>
-
-          {# The node key: the node's own identity on the channel. It
-             is a **credential field** (issue #371) — masked, and
-             clickable to reveal — so the operator can read it without
-             leaving it on the screen for anyone else. #}
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="dashboard-node-key">{{ lang.t("settings.dashboard.node_key") }}</label>
-            <div class="flex items-center gap-2 max-w-xl">
-              <input type="password" name="dashboard_node_key" id="dashboard-node-key" value="{% if active_tab == "dashboard" %}{{ dashboard.node_key }}{% endif %}"
-                autocomplete="off" spellcheck="false" data-maskable
-                class="flex-1 border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
-              <button type="button" data-mask-toggle="dashboard-node-key" data-testid="dashboard-node-key-reveal"
-                      class="shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-                {{ lang.t("settings.dashboard.reveal") }}
-              </button>
-            </div>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {{ lang.t("settings.dashboard.node_key_hint_1") }} {{ lang.t("settings.dashboard.node_key_hint_2") }}
-            </p>
-            <div class="mt-2 flex flex-wrap items-center gap-3">
-              <button type="submit" form="dashboard-rotate-form" data-testid="dashboard-rotate"
-                      {% if !dashboard.can_rotate %}disabled{% endif %}
-                      class="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">
-                {{ lang.t("settings.dashboard.node_key_rotate") }}
-              </button>
-              {% if dashboard.can_rotate %}
-              <span class="text-xs text-slate-500 dark:text-slate-400">{{ lang.t("settings.dashboard.node_key_rotate_hint") }}</span>
-              {% else %}
-              {# The button is disabled — say **why**, or the operator
-                 is left with a dead control. #}
-              <span class="text-xs text-amber-600 dark:text-amber-400" data-testid="dashboard-rotate-needs-token">{{ lang.t("settings.dashboard.rotate_needs_token") }}</span>
-              {% endif %}
-            </div>
-          </div>
-
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="dashboard-access-token">{{ lang.t("settings.dashboard.access_token") }}</label>
-            <div class="flex items-center gap-2 max-w-xl">
-              <input type="password" name="dashboard_access_token" id="dashboard-access-token" value="{% if active_tab == "dashboard" %}{{ dashboard.access_token }}{% endif %}"
-                autocomplete="off" spellcheck="false" data-maskable
-                class="flex-1 border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
-              <button type="button" data-mask-toggle="dashboard-access-token" data-testid="dashboard-access-token-reveal"
-                      class="shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-                {{ lang.t("settings.dashboard.reveal") }}
-              </button>
-            </div>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {{ lang.t("settings.dashboard.access_token_hint_1") }} {{ lang.t("settings.dashboard.access_token_hint_2") }}
-            </p>
-          </div>
-
-          {# The runtime mode (issue #371). A checkbox with a hidden
-             companion that carries an **empty** value: the form reader
-             stops at the first occurrence that carries a value, and an
-             empty one does not stop it — so "checked" is the 1 the
-             checkbox submits and "unchecked" is the empty hidden
-             field. #}
-          <div>
+               The switch carries the `data-console-toggle` hook and
+               the controls it gates carry `data-console-off`: the
+               page's script lifts the gate the moment the operator
+               flips the switch (issue #423, R9). #}
             <label class="flex items-start gap-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors">
-              <input type="hidden" name="dashboard_is_cluster" value="">
-              <input type="checkbox" name="dashboard_is_cluster" value="1" {% if dashboard.is_cluster %}checked{% endif %}
+              <input type="hidden" name="dashboard_console_enabled" value="">
+              <input type="checkbox" name="dashboard_console_enabled" value="1" data-console-toggle {% if dashboard.console_enabled %}checked{% endif %}
                 class="mt-1 h-4 w-4 border-slate-300 text-accent-600 focus:ring-2 focus:ring-accent-500 focus:ring-offset-1">
               <div>
-                <div class="text-sm font-medium text-slate-900 dark:text-slate-100" data-testid="dashboard-mode">{{ lang.t("settings.dashboard.mode") }}</div>
-                <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {{ lang.t("settings.dashboard.mode_standalone") }} · {{ lang.t("settings.dashboard.mode_cluster") }}
+                <div class="text-sm font-medium text-slate-900 dark:text-slate-100" data-testid="dashboard-console-enabled">{{ lang.t("settings.dashboard.enable") }}</div>
+                <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {{ lang.t("settings.dashboard.enable_hint_1") }}
                 </div>
                 <div class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {{ lang.t("settings.dashboard.mode_hint") }}
+                  {{ lang.t("settings.dashboard.enable_hint_2") }}
                 </div>
               </div>
             </label>
+
+            {# The console's API base address. The field is never
+               empty: the stored address, or the built-in default when
+               the row carries none (issue #423, R5). #}
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="dashboard-console-api">{{ lang.t("settings.dashboard.console_api") }}</label>
+              <input type="text" name="dashboard_console_api" id="dashboard-console-api" value="{{ dashboard.console_api }}"
+                spellcheck="false" autocomplete="off"
+                class="w-full max-w-xl border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {{ lang.t("settings.dashboard.console_api_hint") }}
+              </p>
+              {# A plain-HTTP address that leaves the machine is allowed
+                 (issue #366) — but the operator has to know what it
+                 costs: the credentials and the command stream travel in
+                 clear text there. #}
+              {% if dashboard.plaintext_remote %}
+              <p class="text-xs text-amber-600 dark:text-amber-400 mt-1" data-testid="dashboard-plaintext-warning">
+                {{ lang.t("settings.dashboard.plaintext_warning") }}
+              </p>
+              {% endif %}
+            </div>
+
+            {# The organisation's access token: the enrolment credential.
+               It is **not** gated by the switch — the operator may
+               want to stage the token before enabling the console. #}
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="dashboard-access-token">{{ lang.t("settings.dashboard.access_token") }}</label>
+              <div class="flex items-center gap-2 max-w-xl">
+                <input type="password" name="dashboard_access_token" id="dashboard-access-token" value="{% if active_tab == "dashboard" %}{{ dashboard.access_token }}{% endif %}"
+                  autocomplete="off" spellcheck="false" data-maskable
+                  class="flex-1 border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+                <button type="button" data-mask-toggle="dashboard-access-token" data-testid="dashboard-access-token-reveal"
+                        class="shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  {{ lang.t("settings.dashboard.reveal") }}
+                </button>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {{ lang.t("settings.dashboard.access_token_hint_1") }} {{ lang.t("settings.dashboard.access_token_hint_2") }}
+              </p>
+            </div>
+
+            {# The connection state, polled by htmx: the operator must
+               not have to reload the page to see the channel come up
+               (issue #368).
+
+               The block is only rendered on the dashboard tab: the
+               panels share one page, and a live element on a hidden
+               panel would poll for nothing. #}
+            {% if active_tab == "dashboard" %}
+            {% include "views/settings/_console_status.html" %}
+            {% endif %}
+
+            {# The "reconnect now" button is a **sibling** of the polled
+               block, not a part of it: the block is destroyed and
+               recreated every three seconds, and a button that vanishes
+               under the pointer swallows the click. It points at the
+               form outside the settings form, so it submits the CSRF
+               token and nothing else.
+
+               A node the console does not manage does not dial at all,
+               so the button is gated by the switch (issue #423). #}
+            {% if active_tab == "dashboard" %}
+            <button type="submit" form="dashboard-reconnect-form" data-testid="dashboard-reconnect"{% if !dashboard.console_enabled %} disabled{% endif %} data-console-off
+                    class="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">
+              {{ lang.t("settings.dashboard.reconnect") }}
+            </button>
+            {% endif %}
+
+            <div class="text-xs text-slate-500 dark:text-slate-400">
+              {{ lang.t("settings.dashboard.database_hint") }}
+            </div>
           </div>
-        </div>
+        </fieldset>
+
+        {# ── The node identity group ────────────────────────────────── #}
+        {# The node's own identity on the console: the id the console
+           knows it by and the key it authenticates with. It only means
+           something while the console manages the node, so the whole
+           group is gated by the switch (issue #423). #}
+        <fieldset class="min-w-0 border-t border-slate-200 dark:border-slate-700 pt-3" data-testid="dashboard-node-identity" data-console-identity>
+          <legend class="text-sm font-semibold text-slate-700 dark:text-slate-200 px-1">{{ lang.t("settings.dashboard.group_identity") }}</legend>
+          <div class="space-y-5 mt-3">
+            {# The node id: the hostname, read at runtime (issue #364).
+               It is not a field — it never was — so it is shown as text
+               with a badge that says so (issue #368). #}
+            <div>
+              <div class="flex items-center gap-2 mb-2">
+                <span class="block text-sm font-medium text-slate-700 dark:text-slate-200">{{ lang.t("settings.dashboard.node_id") }}</span>
+                <span class="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-700 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-300" data-testid="dashboard-node-id-readonly">{{ lang.t("settings.dashboard.node_id_readonly") }}</span>
+              </div>
+              <code id="dashboard-node-id" data-testid="dashboard-node-id" class="block w-full max-w-xl rounded-lg px-3 py-2 text-sm font-mono border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200">{{ dashboard.node_id }}</code>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {{ lang.t("settings.dashboard.node_id_hint") }}
+              </p>
+            </div>
+
+            {# The node key: the node's own identity on the console. It
+               is a **credential field** (issue #371) — masked, and
+               clickable to reveal — so the operator can read it without
+               leaving it on the screen for anyone else. #}
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="dashboard-node-key">{{ lang.t("settings.dashboard.node_key") }}</label>
+              <div class="flex items-center gap-2 max-w-xl">
+                <input type="password" name="dashboard_node_key" id="dashboard-node-key"{% if !dashboard.console_enabled %} disabled{% endif %} value="{% if active_tab == "dashboard" %}{{ dashboard.node_key }}{% endif %}" data-console-off
+                  autocomplete="off" spellcheck="false" data-maskable
+                  class="flex-1 border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500 disabled:opacity-50 disabled:cursor-not-allowed">
+                <button type="button" data-mask-toggle="dashboard-node-key" data-testid="dashboard-node-key-reveal"{% if !dashboard.console_enabled %} disabled{% endif %} data-console-off
+                        class="shrink-0 inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {{ lang.t("settings.dashboard.reveal") }}
+                </button>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {{ lang.t("settings.dashboard.node_key_hint_1") }} {{ lang.t("settings.dashboard.node_key_hint_2") }}
+              </p>
+              <div class="mt-2 flex flex-wrap items-center gap-3">
+                {# The rotation needs an access token the console can
+                   use; the button says so instead of staying dead
+                   (issue #368). The `data-console-needs-token` marker
+                   tells the page's script that this control has a
+                   reason of its own to be disabled — the switch must
+                   not make it clickable (issue #423, R9). #}
+                <button type="submit" form="dashboard-rotate-form" data-testid="dashboard-rotate"{% if !dashboard.console_enabled || !dashboard.can_rotate %} disabled{% endif %} data-console-off{% if !dashboard.can_rotate %} data-console-needs-token{% endif %}
+                        class="inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {{ lang.t("settings.dashboard.node_key_rotate") }}
+                </button>
+                {% if dashboard.can_rotate %}
+                <span class="text-xs text-slate-500 dark:text-slate-400">{{ lang.t("settings.dashboard.node_key_rotate_hint") }}</span>
+                {% else %}
+                {# The button is disabled — say **why**, or the operator
+                   is left with a dead control. #}
+                <span class="text-xs text-amber-600 dark:text-amber-400" data-testid="dashboard-rotate-needs-token">{{ lang.t("settings.dashboard.rotate_needs_token") }}</span>
+                {% endif %}
+              </div>
+            </div>
+
+            {# A disabled control must say why it is disabled
+               (issue #423, R8). The hint is in the markup either way:
+               the script hides it when the switch is flipped on, and
+               the server hides it when the console is enabled. #}
+            <p class="text-xs text-slate-500 dark:text-slate-400" data-testid="dashboard-identity-locked-hint" data-console-locked-hint {% if dashboard.console_enabled %}hidden{% endif %}>
+              {{ lang.t("settings.dashboard.identity_locked_hint") }}
+            </p>
+          </div>
+        </fieldset>
       </div>
     </form>
 

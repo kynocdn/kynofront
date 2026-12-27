@@ -12,7 +12,7 @@
 
 /// What the node's connection to the dashboard looks like.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DashboardStatus {
+pub struct ConsoleStatus {
     /// Where the channel is in its lifecycle.
     ///
     /// Three states and not two (issue #368): "the node is dialing"
@@ -65,7 +65,7 @@ impl ChannelState {
     }
 }
 
-impl DashboardStatus {
+impl ConsoleStatus {
     /// The status of a channel that has not connected yet.
     pub fn offline() -> Self {
         Self::default()

@@ -91,13 +91,13 @@ pub struct SettingsTemplate<'a> {
     /// credential they carry is a provider API key.
     pub badbots: BadbotsSettingsView,
     /// The dashboard API's connection settings (issue #185).
-    pub dashboard: DashboardApiView,
+    pub dashboard: ConsoleApiView,
     /// The dashboard channel's connection status (issue #368).
     ///
     /// The status block is a fragment of its own — the panel polls it
     /// — so it is rendered from a view of its own and not from the
     /// settings view.
-    pub dashboard_status: DashboardStatusView,
+    pub console_status: ConsoleStatusView,
     /// The tab the page shows: `"gateway"`, `"reputation"` or
     /// `"dashboard"`.
     ///
@@ -189,25 +189,26 @@ pub struct BadbotsSettingsView {
     pub synced_revision: i64,
 }
 
-/// The dashboard channel's settings as the settings page renders them
+/// The KynoCDN Console settings as the settings page renders them
 /// (issue #185, reworked by issue #262, reworked again by issue #364,
-/// issue #366 and issue #368).
+/// issue #366, issue #368 and issue #423).
 ///
 /// The credentials are rendered **in cleartext**: the operator has to
 /// be able to read the node key the gateway generated and the access
-/// token the dashboard handed them. The page that carries them is
+/// token the console handed them. The page that carries them is
 /// served with `Cache-Control: no-store`.
 #[derive(Clone)]
-pub struct DashboardApiView {
-    /// The id this node is known by in the dashboard: the machine's
+pub struct ConsoleApiView {
+    /// The id this node is known by in the console: the machine's
     /// hostname, read at runtime.
     pub node_id: String,
-    /// The dashboard's API base address, as the operator configured
-    /// it. Empty means "the built-in default is in force".
-    pub dash_api: String,
-    /// The dashboard's API base address in force — the configured one,
-    /// or the built-in default.
-    pub effective_dash_api: String,
+    /// The KynoCDN Console API base address, as the operator
+    /// configured it.
+    ///
+    /// The field is **never empty** (issue #423, R5): the stored
+    /// address, or the built-in default when the row carries none —
+    /// a row edited by hand may still be empty.
+    pub console_api: String,
     /// The node key, in cleartext — the node's own credential on the
     /// channel.
     ///
@@ -223,14 +224,15 @@ pub struct DashboardApiView {
     /// Whether the operator may rotate the node key.
     ///
     /// A rotation without an access token would lock the node out of
-    /// its own channel: the dashboard cannot enrol the new key, and
+    /// its own channel: the console cannot enrol the new key, and
     /// the old one is gone from the database (issue #368).
     pub can_rotate: bool,
-    /// Whether the node runs in the **cluster** mode (issue #371).
+    /// Whether the KynoCDN Console is enabled for this node
+    /// (issue #423).
     ///
-    /// A cluster node dials the dashboard and shares its certificates
-    /// with the fleet; a standalone node does neither.
-    pub is_cluster: bool,
+    /// A node the console manages dials it and runs the commands it
+    /// receives; a node the console does not manage dials nobody.
+    pub console_enabled: bool,
     /// Whether the address in force puts the channel on the wire in
     /// clear text — a plain-HTTP address that leaves the machine.
     ///
@@ -253,12 +255,11 @@ pub struct DashboardApiView {
 /// a `{:?}` must not put either of them into a log line: every field
 /// but the two credentials is printed, and the credentials are
 /// reported as present or not.
-impl std::fmt::Debug for DashboardApiView {
+impl std::fmt::Debug for ConsoleApiView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DashboardApiView")
+        f.debug_struct("ConsoleApiView")
             .field("node_id", &self.node_id)
-            .field("dash_api", &self.dash_api)
-            .field("effective_dash_api", &self.effective_dash_api)
+            .field("console_api", &self.console_api)
             .field("node_key", &"<redacted>")
             .field("has_node_key", &self.has_node_key)
             .field("access_token", &"<redacted>")
@@ -276,7 +277,7 @@ impl std::fmt::Debug for DashboardApiView {
 /// the page to see the channel come up. The same view is rendered
 /// into the page and served as the polled fragment.
 #[derive(Clone, Debug)]
-pub struct DashboardStatusView {
+pub struct ConsoleStatusView {
     /// Where the channel is: offline, connecting or online.
     pub state: ChannelState,
     /// When the last successful handshake happened. Empty when there
@@ -292,7 +293,7 @@ pub struct DashboardStatusView {
     pub configured: bool,
 }
 
-impl DashboardStatusView {
+impl ConsoleStatusView {
     /// Whether the channel holds a verified subscription.
     pub fn is_online(&self) -> bool {
         self.state.is_online()
@@ -310,10 +311,10 @@ impl DashboardStatusView {
 /// own, for the poll. The fields are named the way the settings page
 /// names them, so the page can `{% include %}` the fragment.
 #[derive(Template)]
-#[template(path = "views/settings/_dashboard_status.html")]
-pub struct DashboardStatusTemplate {
+#[template(path = "views/settings/_console_status.html")]
+pub struct ConsoleStatusTemplate {
     /// The status, as the block shows it.
-    pub dashboard_status: DashboardStatusView,
+    pub console_status: ConsoleStatusView,
     /// The interface language this block is rendered in.
     pub lang: Lang,
 }

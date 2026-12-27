@@ -26,13 +26,13 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
         .await;
     // The node dials the dashboard, so the address the dashboard has
-    // to reach is the one the node dials **out** to — the dash API.
-    let (dash_api, is_cluster) = match runtime {
+    // to reach is the one the node dials **out** to — the console API.
+    let (console_api, console_enabled) = match runtime {
         Some(row) => {
             // The effective address is read before the row is moved.
-            (row.effective_dash_api().to_string(), row.is_cluster)
+            (row.effective_console_api().to_string(), row.console_enabled)
         }
-        None => (pangolin_core::db::DEFAULT_DASH_API.to_string(), false),
+        None => (pangolin_core::db::DEFAULT_CONSOLE_API.to_string(), false),
     };
     let tunnel_nodes = ctx
         .state
@@ -56,10 +56,10 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         version: pangolin_core::VERSION,
         uptime_seconds: ctx.state.app.ratelimit_snapshot().uptime_secs,
         dashboard_key_fingerprint: ctx.state.dashboard_key.fingerprint(),
-        dash_api,
-        // The node's runtime mode (issue #371): a cluster node shares
-        // its certificates with the fleet through the dashboard.
-        is_cluster,
+        console_api,
+        // The console switch (issue #423): a node the console manages
+        // shares its certificates with the fleet through the console.
+        console_enabled,
         tunnel_nodes,
         capabilities: super::CAPABILITIES.to_vec(),
     };

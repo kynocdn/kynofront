@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn an_endpoint_of_the_dash_api_is_built_from_its_base() {
+fn an_endpoint_of_the_console_api_is_built_from_its_base() {
     let endpoint = endpoint("https://dash.example.com/api/v1/", "connect").expect("the url parses");
     assert_eq!(
         endpoint.url.as_str(),
@@ -27,17 +27,17 @@ fn a_base_without_a_trailing_slash_still_resolves_to_a_child() {
 /// The address is the operator's to fill in: a self-hosted deployment
 /// or a test environment has no certificate.
 #[test]
-fn a_plain_http_dash_api_is_dialed() {
-    assert!(check_dash_api("http://dash.example.com/api/v1/").is_ok());
-    assert!(check_dash_api("https://dash.example.com/api/v1/").is_ok());
+fn a_plain_http_console_api_is_dialed() {
+    assert!(check_console_api("http://dash.example.com/api/v1/").is_ok());
+    assert!(check_console_api("https://dash.example.com/api/v1/").is_ok());
 }
 
 /// A scheme that is neither http nor https is a typo, and a typo is
 /// refused before the dial.
 #[test]
-fn a_dash_api_with_an_unsupported_scheme_is_refused() {
-    assert!(check_dash_api("ftp://dash.example.com/api/v1/").is_err());
-    assert!(check_dash_api("not a url").is_err());
+fn a_console_api_with_an_unsupported_scheme_is_refused() {
+    assert!(check_console_api("ftp://dash.example.com/api/v1/").is_err());
+    assert!(check_console_api("not a url").is_err());
 }
 
 /// The two refusals an operator has to act on differently get two
@@ -110,9 +110,9 @@ fn running_on() -> ChannelConfig {
     ChannelConfig {
         node_key: "the-node-key".into(),
         access_token: "the-access-token".into(),
-        dash_api: "https://dash.example.com/".into(),
+        console_api: "https://dash.example.com/".into(),
         // The channel only runs on a cluster node (issue #371).
-        is_cluster: true,
+        console_enabled: true,
     }
 }
 
@@ -120,8 +120,8 @@ fn running_on() -> ChannelConfig {
 ///
 /// The write runs on the blocking pool (issue #254) — a test takes
 /// the same rule as a route.
-async fn seed(app: &Arc<App>, dash_api: &str) {
-    let dash_api = dash_api.to_string();
+async fn seed(app: &Arc<App>, console_api: &str) {
+    let console_api = console_api.to_string();
     app.with_db_res(move |db| {
         pangolin_core::db::upsert_api_config(
             db,
@@ -129,10 +129,10 @@ async fn seed(app: &Arc<App>, dash_api: &str) {
                 id: 1,
                 node_key: "the-node-key".into(),
                 access_token: "the-access-token".into(),
-                dash_api: dash_api.clone(),
+                console_api: console_api.clone(),
                 // The node dials the dashboard, so it is a cluster node
                 // (issue #371).
-                is_cluster: true,
+                console_enabled: true,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -163,9 +163,9 @@ async fn the_wait_ends_at_once_when_the_settings_change() {
     .await
     .expect("the operator saves the new address");
     // The admin UI wakes the channel after it wrote the row.
-    app.notify_dashboard_changed();
+    app.notify_console_changed();
 
-    let client = DashboardClient::new(app.clone(), api::protocol::signature::dashboard_key())
+    let client = ConsoleClient::new(app.clone(), api::protocol::signature::dashboard_key())
         .expect("the outbound client");
     let outcome = tokio::time::timeout(
         Duration::from_secs(5),
@@ -190,9 +190,9 @@ async fn a_wake_that_changes_nothing_does_not_end_the_wait() {
     seed(&app, "https://dash.example.com/").await;
 
     // A signal that arrives when nothing changed.
-    app.notify_dashboard_changed();
+    app.notify_console_changed();
 
-    let client = DashboardClient::new(app.clone(), api::protocol::signature::dashboard_key())
+    let client = ConsoleClient::new(app.clone(), api::protocol::signature::dashboard_key())
         .expect("the outbound client");
     let outcome = tokio::time::timeout(
         Duration::from_millis(500),
