@@ -797,6 +797,42 @@ struct PenaltySlot {
     expiry: Option<Instant>,
 }
 
+/// What a recorded rejection was caused by.
+///
+/// The kind decides three things: the status the rejection answers
+/// with, the counter it moves and **where the block came from** — the
+/// operator has to be able to tell a block this node produced from a
+/// block the KynoCDN Console handed down (issue #437).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RejectionKind {
+    /// A blacklist rule matched the client — the answer is `403`.
+    Rule,
+    /// The client was over one of the site's limits — the answer is
+    /// `429`.
+    Throttled,
+    /// A peer block applied — the answer is `429`, and the evidence
+    /// behind it was produced on another node.
+    Peer,
+}
+
+impl RejectionKind {
+    /// The HTTP status the rejection answers with.
+    fn status(self) -> u16 {
+        match self {
+            RejectionKind::Rule => 403,
+            RejectionKind::Throttled | RejectionKind::Peer => 429,
+        }
+    }
+
+    /// Where the block came from.
+    fn source(self) -> BlockSource {
+        match self {
+            RejectionKind::Peer => BlockSource::Peer,
+            RejectionKind::Rule | RejectionKind::Throttled => BlockSource::Local,
+        }
+    }
+}
+
 /// What a recorded rejection produced.
 ///
 /// The two cases have to be told apart: a client the limiter
@@ -924,6 +960,19 @@ struct BlockedIpStat {
     throttled: u64,
     /// The total number of rejections (the log counter).
     total: u64,
+    /// Where the block came from — the local limiter or a peer
+    /// (issue #437).
+    ///
+    /// The **most recent** rejection wins: a client the local
+    /// limiter rejected and that a peer block later caught is a peer
+    /// block as far as the operator is concerned, and it is not
+    /// reported back to the console (a peer block reported back
+    /// would be dispatched again, and the fleet would keep
+    /// re-blocking a client it has already blocked).
+    source: BlockSource,
+    /// The status of the most recent rejection — `429` over a limit,
+    /// `403` a blacklist rule matched.
+    last_status: u16,
     /// When the client was first rejected on this site.
     first_seen: Instant,
     /// Wall clock of that first rejection (for the operator).
@@ -1185,10 +1234,17 @@ impl SiteRuntime {
     /// The evaluation of one request against this site's state.
     ///
     /// The order of the steps is the contract: the operator's rules
-    /// come first, then the known-bot exemption, then the site's own
-    /// switch. The first three steps touch **no lock at all** — a
-    /// whitelisted client, a verified bot and a site whose limits are
-    /// off never wait for the site's ring (issue #330).
+    /// come first, then the peer block the KynoCDN Console handed
+    /// down, then the known-bot exemption, then the site's own
+    /// switch. The first four steps touch **no lock at all** — a
+    /// whitelisted client, a verified bot, a site whose limits are
+    /// off and a client no peer block covers never wait for the
+    /// site's ring (issue #330).
+    ///
+    /// The argument list is long because the steps of the contract
+    /// need one piece of context each, and bundling them into a
+    /// struct would only move the fields around.
+    #[allow(clippy::too_many_arguments)]
     fn check(
         &self,
         site: &str,
@@ -1197,6 +1253,7 @@ impl SiteRuntime {
         bot_name: Option<&str>,
         target: Option<&str>,
         geo: ClientGeo<'_>,
+        peer_blocks: &crate::peer_blocks::PeerBlockList,
     ) -> LimitDecision {
         // 1. The operator's rules come first: an explicit block is
         //    stronger than the implicit crawler exemption.
@@ -1207,14 +1264,42 @@ impl SiteRuntime {
             }
             Some(RuleKind::Blacklist) => {
                 self.counters.rule_blocks.fetch_add(1, Ordering::Relaxed);
-                let outcome = self.record_rejection(ip, /* rule_block */ true, geo, bot_name);
+                let outcome = self.record_rejection(ip, RejectionKind::Rule, geo, bot_name);
                 self.log_rejection(site, ip, outcome, "blacklist", "403", None);
                 return LimitDecision::Blocked;
             }
             None => {}
         }
 
-        // 2. A verified known bot is exempt from every limit — unless
+        // 2. A peer block the KynoCDN Console handed down (issue #437).
+        //    The fleet's decision: the evidence was produced on
+        //    another node, and this node's own counters never tripped.
+        //
+        //    It sits **between** the operator's rules and the
+        //    known-bot exemption, and that place is deliberate:
+        //
+        //    * the whitelist outranks it — the operator's explicit
+        //      exemption for an address is stronger than the fleet's
+        //      decision;
+        //    * the known-bot exemption does **not** outrank it — the
+        //      bot exemption is an automatic classification, and the
+        //      origin node may have overridden it through its own
+        //      bot-limited list;
+        //    * it applies even when the site's own limits are off —
+        //      the site did not ask for the block, the console did.
+        //
+        //    The rejection does not consult the reputation library
+        //    (that library serves local decisions, and the fleet's
+        //    decision is already made) and it does not move the
+        //    site's counters: the request never reaches the counting
+        //    steps.
+        if let Some(retry_after) = peer_blocks.retry_after(site, ip) {
+            let outcome = self.record_rejection(ip, RejectionKind::Peer, geo, bot_name);
+            self.log_rejection(site, ip, outcome, "peer_block", "429", Some(retry_after));
+            return LimitDecision::PeerBlocked { retry_after };
+        }
+
+        // 3. A verified known bot is exempt from every limit — unless
         //    the site lists it as subject to the limits (issue #131).
         if let Some(name) = bot_name
             && !cfg.bot_limited.contains(name)
@@ -1223,7 +1308,7 @@ impl SiteRuntime {
             return LimitDecision::Allow;
         }
 
-        // 3. Limits disabled for this site.
+        // 4. Limits disabled for this site.
         if !cfg.policy.enabled {
             return LimitDecision::Allow;
         }
@@ -1231,19 +1316,19 @@ impl SiteRuntime {
         let now = Instant::now();
         let policy = &cfg.policy;
 
-        // 4. A client in the penalty box is rejected without being
+        // 5. A client in the penalty box is rejected without being
         //    counted again.
         let mut state = self.lock_limiter();
         if let Some(remaining) = state.penalty_remaining(ip, now) {
             self.counters.throttled.fetch_add(1, Ordering::Relaxed);
             let retry_after = remaining.as_secs().max(1);
             drop(state);
-            let outcome = self.record_rejection(ip, /* rule_block */ false, geo, bot_name);
+            let outcome = self.record_rejection(ip, RejectionKind::Throttled, geo, bot_name);
             self.log_rejection(site, ip, outcome, "penalty", "429", Some(retry_after));
             return LimitDecision::Throttled { retry_after };
         }
 
-        // 5. A static asset is not content: it is counted by neither
+        // 6. A static asset is not content: it is counted by neither
         //    dimension. The skip comes after the penalty box, so a
         //    client the limiter has already caught stays rejected even
         //    when it switches to images.
@@ -1257,7 +1342,7 @@ impl SiteRuntime {
         let mut page_over = false;
         let mut counted = false;
 
-        // 6. The request-count dimension.
+        // 7. The request-count dimension.
         if policy.req_limit > 0 {
             if state.advance_req_epoch(now, policy.req_window_secs) {
                 // The window advanced: every slot of the request ring
@@ -1280,7 +1365,7 @@ impl SiteRuntime {
             }
         }
 
-        // 7. The distinct-page dimension.
+        // 8. The distinct-page dimension.
         if policy.page_limit > 0 {
             state.advance_page_epoch(now, policy.page_window_secs);
             let outcome = state.count_page(ip, target, policy.page_limit);
@@ -1299,7 +1384,7 @@ impl SiteRuntime {
             self.counters.counted.fetch_add(1, Ordering::Relaxed);
         }
 
-        // 8. The verdict is the union of the two dimensions.
+        // 9. The verdict is the union of the two dimensions.
         if req_over || page_over {
             self.counters.throttled.fetch_add(1, Ordering::Relaxed);
             state.insert_penalty(ip, now, policy.throttle_secs);
@@ -1316,7 +1401,7 @@ impl SiteRuntime {
             // recorded: the blocked-clients list has its own lock, and
             // the traffic of the site must not queue behind it.
             drop(state);
-            let outcome = self.record_rejection(ip, /* rule_block */ false, geo, bot_name);
+            let outcome = self.record_rejection(ip, RejectionKind::Throttled, geo, bot_name);
             self.log_rejection(site, ip, outcome, "limit", "429", Some(retry_after));
             return LimitDecision::Throttled { retry_after };
         }
@@ -1333,8 +1418,12 @@ impl SiteRuntime {
     /// (issue #329), and the outcome is the number of rejections this
     /// site has dropped so far — the summary's cadence counter.
     ///
-    /// `rule_block` is `true` for a rule block (403) and `false` for a
-    /// throttle (429).
+    /// `kind` is what the rejection was caused by: a rule block
+    /// (403), a throttle (429) or a peer block (429). It decides the
+    /// counter the rejection moves and the **source** the row
+    /// records — the operator has to be able to tell a block this
+    /// node produced from a block the KynoCDN Console handed down
+    /// (issue #437).
     ///
     /// `geo` is the geo of the rejected client. The **first** value
     /// wins: a client that rotates through exit nodes keeps the geo
@@ -1355,7 +1444,7 @@ impl SiteRuntime {
     fn record_rejection(
         &self,
         ip: IpAddr,
-        rule_block: bool,
+        kind: RejectionKind,
         geo: ClientGeo<'_>,
         bot_name: Option<&str>,
     ) -> RejectionOutcome {
@@ -1379,6 +1468,8 @@ impl SiteRuntime {
             rule_blocks: 0,
             throttled: 0,
             total: 0,
+            source: kind.source(),
+            last_status: kind.status(),
             first_seen: now,
             first_seen_at: chrono::Utc::now(),
             country: None,
@@ -1391,13 +1482,21 @@ impl SiteRuntime {
             user_agent_at: None,
             last_seen: now,
         });
-        if rule_block {
-            stat.rule_blocks = stat.rule_blocks.saturating_add(1);
-        } else {
-            stat.throttled = stat.throttled.saturating_add(1);
+        match kind {
+            RejectionKind::Rule => {
+                stat.rule_blocks = stat.rule_blocks.saturating_add(1);
+            }
+            RejectionKind::Throttled | RejectionKind::Peer => {
+                stat.throttled = stat.throttled.saturating_add(1);
+            }
         }
         stat.total = stat.total.saturating_add(1);
         stat.last_seen = now;
+        // The source of the **most recent** rejection wins, and so
+        // does its status: the row describes the last thing that
+        // happened to the client (issue #437).
+        stat.source = kind.source();
+        stat.last_status = kind.status();
         // The country and the region are **one observation** of the
         // client. A later rejection may fill an empty field, but the
         // region is only taken from an observation of the *same*
@@ -1700,6 +1799,17 @@ pub enum LimitDecision {
         /// Seconds the client should wait before retrying.
         retry_after: u64,
     },
+    /// A peer block the KynoCDN Console handed down covers the client
+    /// on this site → 429 (issue #437).
+    ///
+    /// The client never tripped this node's counters: the evidence
+    /// behind the block was produced on another node of the fleet,
+    /// and the console pushed the decision down here.
+    PeerBlocked {
+        /// Seconds the client should wait before retrying — the
+        /// remaining lease of the block.
+        retry_after: u64,
+    },
 }
 
 impl LimitDecision {
@@ -1708,16 +1818,48 @@ impl LimitDecision {
         match self {
             LimitDecision::Allow => None,
             LimitDecision::Blocked => Some(403),
-            LimitDecision::Throttled { .. } => Some(429),
+            LimitDecision::Throttled { .. } | LimitDecision::PeerBlocked { .. } => Some(429),
         }
     }
 
     /// The `Retry-After` value in seconds (`None` unless throttled).
     pub fn retry_after(&self) -> Option<u64> {
         match self {
-            LimitDecision::Throttled { retry_after } => Some(*retry_after),
+            LimitDecision::Throttled { retry_after }
+            | LimitDecision::PeerBlocked { retry_after } => Some(*retry_after),
             _ => None,
         }
+    }
+}
+
+/// Where a block came from.
+///
+/// The operator has to be able to tell a block this node produced
+/// from a block the KynoCDN Console handed down — the second one is
+/// a fleet decision, and the first one is a local policy (issue
+/// #437).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockSource {
+    /// The local rate limiter rejected the client.
+    Local,
+    /// A peer block the KynoCDN Console handed down applies.
+    Peer,
+}
+
+impl BlockSource {
+    /// The wire label of the source.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BlockSource::Local => "local",
+            BlockSource::Peer => "peer",
+        }
+    }
+}
+
+impl std::fmt::Display for BlockSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -1822,8 +1964,63 @@ pub struct BlockedClient {
     pub rule_blocks: u64,
     /// 429 answers — the client was over one of the site's limits.
     pub throttled: u64,
+    /// Where the block came from — the local limiter or a peer
+    /// (issue #437).
+    ///
+    /// The address is merged across the sites, so this is the source
+    /// of the **most recent** rejection: a site that rejected the
+    /// client locally and another that caught it with a peer block
+    /// show the peer's verdict, because the peer block was the last
+    /// thing that happened.
+    pub source: BlockSource,
     /// Seconds since the client was last rejected.
     pub last_seen_secs: u64,
+}
+
+/// One rejected client of one site — the record the reporter sends
+/// to the KynoCDN Console (issue #437).
+///
+/// The record is **per site**: a client rejected on `a` and later on
+/// `b` produces two records, each with that site's own counters. The
+/// merged cross-site view names the site that rejected the client
+/// *last*, and a report built from it would blame the wrong site.
+#[derive(Debug, Clone)]
+pub struct BlockedRecord {
+    /// The site whose limiter rejected the client.
+    pub site: String,
+    /// The client address.
+    pub ip: IpAddr,
+    /// The verdict of the most recent rejection: `429` over a limit,
+    /// `403` a blacklist rule matched.
+    pub status: u16,
+    /// How many `403` answers the site gave that client.
+    pub rule_blocks: u64,
+    /// How many `429` answers the site gave that client.
+    pub throttled: u64,
+    /// The moment of the site's first rejection of that client.
+    pub first_blocked_at: chrono::DateTime<chrono::Utc>,
+    /// The client's country, as the provider reported it.
+    pub country: Option<String>,
+    /// The client's region, as the provider reported it.
+    pub region: Option<String>,
+    /// The registry id of the verified known bot the client was
+    /// identified as — `None` for a client that is not one.
+    pub bot_name: Option<String>,
+    /// The user agent of the most recent rejection that carried one.
+    pub user_agent: Option<String>,
+    /// Where the block came from — the local limiter or a peer.
+    ///
+    /// A row whose source is `peer` is **never** reported back to
+    /// the console: a peer block reported back would be dispatched
+    /// again, and the fleet would keep re-blocking a client it has
+    /// already blocked.
+    pub source: BlockSource,
+    /// The identity of the episode — the moment the row was created.
+    ///
+    /// The row is created again once it has aged out, and a new
+    /// episode means a new report: the client is reported once per
+    /// episode, not once per rejection.
+    pub episode: Instant,
 }
 
 /// The totals shown in the KPI row.
@@ -1872,6 +2069,12 @@ pub struct RateLimiter {
     wake: Arc<(Mutex<()>, Condvar)>,
     started_at: Instant,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The peer blocks the KynoCDN Console handed down (issue #437).
+    ///
+    /// The store lives here because the limiter is what the request
+    /// path asks: the peer-block step sits in the hot path, and the
+    /// API writes the store the console pushes into.
+    peer_blocks: Arc<crate::peer_blocks::PeerBlockList>,
 }
 
 /// One site's entry in the limiter's registry.
@@ -1900,11 +2103,13 @@ impl RateLimiter {
         let started_at = Instant::now();
 
         let sites: Arc<RwLock<HashMap<String, SiteEntry>>> = Arc::new(RwLock::new(HashMap::new()));
+        let peer_blocks = Arc::new(crate::peer_blocks::PeerBlockList::new());
         let sites_t = Arc::clone(&sites);
         let published_t = Arc::clone(&published);
         let shutdown_t = Arc::clone(&shutdown);
         let wake_t = Arc::clone(&wake);
         let started_t = started_at;
+        let peer_blocks_t = Arc::clone(&peer_blocks);
         let thread = std::thread::Builder::new()
             .name("pangolin-ratelimit".into())
             .spawn(move || {
@@ -1920,6 +2125,12 @@ impl RateLimiter {
                     // path in the gateway — never pays for it.
                     let snap = build_snapshot(&sites_t, started_t, true);
                     *published_t.write() = Arc::new(snap);
+                    // The peer blocks whose lease has ended are swept
+                    // out here, on the publisher's tick (issue #437).
+                    // The request path treats an expired block as
+                    // absent anyway — the sweep only keeps the store
+                    // tidy, and it never runs on the request path.
+                    peer_blocks_t.sweep(Instant::now());
                     // Sleep until the next tick — or until the
                     // shutdown wakes us, so `Drop` never waits for
                     // the tick to elapse.
@@ -1945,6 +2156,7 @@ impl RateLimiter {
             wake,
             started_at,
             thread: Mutex::new(thread),
+            peer_blocks,
         })
     }
 
@@ -2049,7 +2261,54 @@ impl RateLimiter {
                 _ => LimitDecision::Allow,
             };
         };
-        runtime.check(site, cfg, ip, bot_name, target, geo)
+        runtime.check(site, cfg, ip, bot_name, target, geo, &self.peer_blocks)
+    }
+
+    /// The peer blocks the KynoCDN Console handed down (issue #437).
+    ///
+    /// The store is shared: the request path reads it, the API
+    /// writes it and the publisher thread sweeps it.
+    pub fn peer_blocks(&self) -> &crate::peer_blocks::PeerBlockList {
+        &self.peer_blocks
+    }
+
+    /// The per-site records of the clients the limiter rejected.
+    ///
+    /// The reporter sends these to the console (issue #437). They are
+    /// the **per-site** records, not the merged cross-site view of the
+    /// snapshot: the evidence behind a block is a per-site event, and
+    /// a report that named the site that rejected the client *last*
+    /// would blame the wrong site.
+    ///
+    /// The list is not truncated: the reporter needs every record it
+    /// has not reported yet, and the snapshot's cut (the most recent
+    /// 200 clients) is a view for the operator, not a limit on what
+    /// the node knows.
+    pub fn blocked_records(&self) -> Vec<BlockedRecord> {
+        let sites = self.sites.read();
+        let mut out = Vec::new();
+        for (name, entry) in sites.iter() {
+            for (ip, stat) in entry.runtime.blocked_snapshot() {
+                out.push(BlockedRecord {
+                    site: name.clone(),
+                    ip,
+                    status: stat.last_status,
+                    rule_blocks: stat.rule_blocks,
+                    throttled: stat.throttled,
+                    first_blocked_at: stat.first_seen_at,
+                    country: stat.country.as_ref().map(|c| c.to_string()),
+                    region: stat.region.as_ref().map(|r| r.to_string()),
+                    bot_name: stat.bot_name.as_ref().map(|b| b.to_string()),
+                    user_agent: stat.user_agent.as_ref().map(|u| u.to_string()),
+                    source: stat.source,
+                    // The identity of the episode: the row is created
+                    // again after it aged out, and a new episode means
+                    // a new report.
+                    episode: stat.first_seen,
+                });
+            }
+        }
+        out
     }
 
     /// Record the evidence of a rejection and report whether the
@@ -2251,6 +2510,7 @@ fn build_snapshot(
                     user_agent: None,
                     rule_blocks: 0,
                     throttled: 0,
+                    source: client.source,
                     last_seen_secs: 0,
                 },
                 site_at: client.last_seen,
@@ -2260,9 +2520,12 @@ fn build_snapshot(
             });
             entry.client.rule_blocks = entry.client.rule_blocks.saturating_add(client.rule_blocks);
             entry.client.throttled = entry.client.throttled.saturating_add(client.throttled);
-            // The site that rejected the client last wins.
+            // The site that rejected the client last wins — and so
+            // does the **source** of that rejection: it is the last
+            // thing that happened to the client (issue #437).
             if client.last_seen >= entry.site_at {
                 entry.client.site = name.clone();
+                entry.client.source = client.source;
                 entry.site_at = client.last_seen;
             }
             // The bot name of the most recent observation that named
