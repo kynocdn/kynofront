@@ -56,6 +56,8 @@ enforces policy.
 | Whitelist / blacklist | A whitelist match exempts a client from all counting and limiting; a blacklist match rejects the request outright. |
 | Geo | The client's country and region, as reported by the provider's headers. |
 | First blocked | The moment of the first rejection of a client on a site. |
+| Peer block | A block the KynoCDN Console handed down — "this client address is blocked on this site until this moment". A fleet decision, not a local policy (issue #437). See [peer blocks](peer-blocks.md). |
+| Block source | Where a block came from — the local limiter or a peer. The most recent rejection wins. |
 
 ## Storage
 
@@ -336,19 +338,21 @@ ip  = authoritative client IP, else TCP peer // already resolved for P-Client-Ip
 if cfg.whitelist.longest_match(ip) == Whitelist { pass }
 // 2. blacklist -> 403
 if cfg.blacklist.longest_match(ip) == Blacklist { respond 403 }
-// 3. known bot -> exempt, unless the site lists it
+// 3. peer block -> 429, with the remaining lease as Retry-After
+if peer_blocks.retry_after(site, ip) { respond 429 with Retry-After }
+// 4. known bot -> exempt, unless the site lists it
 if let Some(bot) = bot_name && !cfg.bot_limited.contains(bot) { pass }
-// 4. limits disabled -> pass
+// 5. limits disabled -> pass
 if !cfg.policy.enabled { pass }
-// 5. penalty box -> 429, without counting and without touching a slot
+// 6. penalty box -> 429, without counting and without touching a slot
 if penalty_box.contains(ip) { respond 429 with Retry-After }
-// 6. static asset -> not counted by either dimension
+// 7. static asset -> not counted by either dimension
 if is_static_asset_target(target) { pass }
-// 7. request dimension
+// 8. request dimension
 if policy.req_limit > 0 { … count … }
-// 8. page dimension
+// 9. page dimension
 if policy.page_limit > 0 { … count … }
-// 9. verdict
+// 10. verdict
 if request_over || page_over {
     penalty_box.insert(ip, now + throttle_secs)   // best effort
     respond 429 with Retry-After
@@ -356,12 +360,16 @@ if request_over || page_over {
 ```
 
 `Retry-After` is the greater of the remaining seconds of the tripped
-dimensions' windows, clamped to `1..=window`.
+dimensions' windows, clamped to `1..=window`. A **peer block** — a
+block the KynoCDN Console handed down — carries the remaining lease of
+its own instead (issue #437); see
+[peer blocks](peer-blocks.md).
 
-Steps 1 to 4 take **no lock**: the rules are matched against the
-immutable configuration, the exemption and the switch are decided
-against it, and the counters they move are atomics. The rings are
-behind the site's hot lock, and only steps 5 to 9 take it — once per
+Steps 1 to 5 take **no lock**: the rules are matched against the
+immutable configuration, the peer blocks are read from an
+`ArcSwap`, the exemption and the switch are decided against the
+configuration, and the counters they move are atomics. The rings are
+behind the site's hot lock, and only steps 6 to 10 take it — once per
 request. A site whose limits are off therefore never makes its
 traffic queue behind a lock at all.
 

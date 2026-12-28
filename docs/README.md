@@ -43,6 +43,7 @@ verified bot logs, per-site rate limits, and tunnels to private backends.
 - [Traffic statistics](design/traffic.md): the in-memory counters behind the Traffic page.
 - [Edge cache](design/cache.md): which static responses are cached, when they expire, and how storage is capped.
 - [Rate limiting](design/rate-limit.md): per-site limits, rule precedence, and rejection behavior.
+- [Peer blocks](design/peer-blocks.md): the fleet's rate-limit decisions, the block report, and the lease rules.
 - [Gateway request headers](design/gateway-headers.md): the `P-*` headers available to backends.
 - [CDN providers and origin protection](design/provider.md): client IP headers, provider inheritance, and connecting IP allowlists.
 - [HTTP/3](design/http3.md): UDP listener, eligible sites, certificate handling, and `Alt-Svc`.

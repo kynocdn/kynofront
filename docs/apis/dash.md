@@ -42,6 +42,7 @@ endpoints on the admin listener.
 - [The commands and the results](#the-commands-and-the-results)
 - [The error envelope](#the-error-envelope)
 - [The endpoints](#the-endpoints)
+- [The peer blocks](#the-peer-blocks)
 - [The resources](#the-resources)
 - [The certificate extension](#the-certificate-extension)
 - [The write semantics](#the-write-semantics)
@@ -379,6 +380,7 @@ it.
 | `GET` | `/api/v1/certs` | `CertView[]` | yes |
 | `GET` | `/api/v1/certs/{domain}` | `CertView` | — |
 | `GET` | `/api/v1/certs/{domain}/blob` | the blob, `text/plain` | — |
+| `GET` | `/api/v1/peer_blocks` | `PeerBlockView[]` | yes |
 
 ### Writes
 
@@ -408,11 +410,193 @@ it.
 | `PUT` | `/api/v1/badbots_config` | full replace (issue #273) |
 | `PUT` | `/api/v1/certs/{domain}` | install (overwrite) a certificate |
 | `DELETE` | `/api/v1/certs/{domain}` | idempotent |
+| `POST` | `/api/v1/peer_blocks` | **batch upsert** — only the entries in the body are touched |
+| `DELETE` | `/api/v1/peer_blocks/{site}/{ip}` | idempotent |
 | `POST` | `/api/v1/reload` | — |
 
 Every write reloads the in-memory indexes, so the next proxied
 request sees the change — exactly like the admin UI's form
 submissions.
+
+## The peer blocks
+
+A **peer block** is a block the KynoCDN Console handed down: "this
+client address is blocked on this site until this moment". It is a
+fleet decision, not a local policy — the node that produced the
+evidence is somewhere else in the fleet.
+
+The feature has two directions:
+
+| direction | endpoint | what it carries |
+| --- | --- | --- |
+| node → console | `POST {console_api}rate_limit/blocks` | the clients the node's own limiter blocked |
+| console → node | `POST /api/v1/peer_blocks` | the blocks the node has to enforce |
+
+### The report (node → console)
+
+```http
+POST {console_api}rate_limit/blocks
+Authorization: Bearer <node key>
+X-Pangolin-Node-Ts: <unix seconds>
+X-Pangolin-Node-Nonce: <32 hex characters>
+Content-Type: application/json
+
+{"blocks":[{"ip":"203.0.113.7","site":"example","status":429,"rule_blocks":0,"throttled":12,"first_blocked_at":"2026-12-28T01:20:11Z","country":"CN","region":null,"bot_name":null,"user_agent":"curl/8.5.0"}]}
+```
+
+The three credentials are the channel's — the same three every other
+request on the channel carries. The report carries **no access token
+and no hostname**: the bearer credential *is* the node's identity, and
+the console derives the organisation and the workspace from the node
+key. The body carries no organisation and no workspace field either.
+
+| field | type | meaning |
+| --- | --- | --- |
+| `ip` | string | the client address |
+| `site` | string | the site whose limiter rejected the client |
+| `status` | integer | the verdict of the most recent rejection for that site: `429` over a limit, `403` a blacklist rule matched |
+| `rule_blocks` | integer | how many `403` answers the site gave that client |
+| `throttled` | integer | how many `429` answers the site gave that client |
+| `first_blocked_at` | RFC-3339 string | the moment of the site's first rejection of that client |
+| `country` / `region` | string or null | the client's geo, as the provider reported it |
+| `bot_name` | string or null | the registry id of the verified known bot the client was identified as |
+| `user_agent` | string or null | the user agent of the most recent rejection that carried one |
+
+The report is **per site**: a client rejected on `a` and later on `b`
+produces two entries, each with that site's own counters. The merged
+cross-site view — the one the admin UI shows — names the site that
+rejected the client *last*, and a report built from it would blame the
+wrong site.
+
+A client is reported **once per episode**, not once per rejection: an
+episode is one continuous spell during which the client stays in the
+site's blocked-clients table, and the entry is refreshed on every
+rejection. When the entry ages out and the client is rejected again,
+that is a new episode, and the console receives a new report.
+
+Only **locally-produced** blocks are reported. A block enforced
+because a peer said so is never reported back: it would be dispatched
+again, and the fleet would keep re-blocking a client it has already
+blocked.
+
+The node sends one batch per tick, at most 200 entries; the rest wait
+for the next one.
+
+#### The console's answer
+
+| answer | the node does |
+| --- | --- |
+| `200` | the report was taken |
+| `404`, `405` | **permanent** — the console does not implement the endpoint; the reporter stops and says so once |
+| `401`, `403` | **permanent** — the credentials are refused; the reporter stops and says so once |
+| `408`, `429`, `5xx` | transient — the report is retried after a backoff |
+| a network failure | transient — the report is retried after a backoff |
+
+A console that does not implement the endpoint is a permanent
+failure: the reporter stops reporting and writes **one** line naming
+the refusal. Nothing else changes — the gateway keeps serving.
+
+### The dispatch (console → node)
+
+#### `POST /api/v1/peer_blocks` — the batch upsert
+
+```http
+POST /api/v1/peer_blocks
+{"blocks":[{"ip":"203.0.113.7","site":"example","expires_at":"2026-12-28T01:35:00Z","status":429,"source_node":"gw-02"}]}
+```
+
+The dispatch is **incremental**: only the entries in the body are
+touched, and the node's other peer blocks are left alone. The answer
+is the node's current peer blocks, in the same shape the `GET`
+returns.
+
+| field | required | meaning |
+| --- | --- | --- |
+| `ip` | yes | the client address |
+| `site` | yes | the site the block applies to |
+| `expires_at` | yes | the end of the lease, RFC-3339 |
+| `status` | no | the verdict the reporting node gave — informational; the peer always answers `429` |
+| `source_node` | no | the node that reported the block; shown to the operator |
+
+The validation:
+
+- An `ip` that does not parse refuses the **whole batch** with
+  `422 peer_block_invalid`, and the error envelope's `field` names
+  the offending entry (`blocks[0].ip`).
+- An `expires_at` in the past is accepted and stored as already
+  expired — it never applies.
+- An `expires_at` more than 3600 s in the future is clamped to
+  3600 s.
+- A `site` the node does not serve is accepted and stored. The
+  console's site set and the node's site set can differ, and a block
+  that arrives before its site is created must apply once the site
+  appears.
+
+#### `GET /api/v1/peer_blocks` — the read-back
+
+The node's current peer blocks, paged like the other list endpoints.
+
+#### `DELETE /api/v1/peer_blocks/{site}/{ip}` — the revoke
+
+The revoke is **idempotent**: revoking a block the node does not hold
+answers `200` and changes nothing.
+
+### The lease
+
+The console sets the lease; the node clamps it. Every lease is stored
+with an expiry of at most **3600 s** from the moment the node received
+the block, whatever the console asked for. A console that picks a
+longer TTL silently gets the clamp — it has to **renew** before the
+clamp bites.
+
+The expiry is compared against a monotonic clock, so a change of the
+node's wall clock can neither extend nor shorten a lease. The node
+drops the block when its lease ends, and the request path treats an
+expired block as absent even between two sweeps.
+
+The store is **in memory**: a restart empties it, and the console has
+to re-push the blocks after the node reconnects. `GET /api/v1/peer_blocks`
+is the reconciliation point.
+
+### What a peer block does on the node
+
+A peer block applies to **one** site, and a request from a
+peer-blocked client for that site is answered `429` with a
+`Retry-After` header carrying the remaining lease in seconds (at
+least one) and the site's own `429` page.
+
+The step sits in the request path **between** the operator's rules and
+the known-bot exemption:
+
+1. the whitelist wins — the operator's explicit exemption for an
+   address outranks the fleet's decision;
+2. a **local** blacklist rule still answers `403`;
+3. a peer block answers `429` — the known-bot exemption does **not**
+   override it, and the site's own switch does not disable it;
+4. everything else follows as before.
+
+The rejection does not consult the reputation library, and it does not
+count against the site's counted, over-limit or throttled counters: the
+fleet's decision is already made, and the request never reaches the
+counting steps.
+
+The client is recorded in the site's blocked-clients table with the
+source `peer`, so the operator can tell a block this node produced
+from a block the console handed down.
+
+### The capability
+
+`GET /api/v1/instance` advertises `peer_blocks` in `capabilities`. A
+console that does not see the capability does not dispatch peer
+blocks.
+
+### The protocol version does not move
+
+The peer blocks are **additive**: one new capability, three new
+endpoints on the node, one new endpoint on the console side and one
+new resource. No existing endpoint changes shape, no existing field
+changes type or meaning, and the canonical prefix stays
+`PANGOLIN-API-V4`. The protocol version does not move.
 
 ## The resources
 
@@ -890,6 +1074,34 @@ the console is enabled: the node dials it, asks it for a permit before
 every issuance and runs the commands it receives. The switch is not a
 configuration key — the operator changes it on the node's settings
 page.
+
+`capabilities` names what this node's API offers. `peer_blocks` is
+among them when the node can enforce the fleet's blocks — see
+[the peer blocks](#the-peer-blocks).
+
+### `PeerBlockView`
+
+One peer block the KynoCDN Console handed down.
+
+```json
+{
+  "ip": "203.0.113.7",
+  "site": "example",
+  "expires_at": "2026-12-28T01:35:00Z",
+  "status": 429,
+  "source_node": "gw-02",
+  "reported_at": "2026-12-28T01:20:11Z"
+}
+```
+
+| field | meaning |
+| --- | --- |
+| `ip` | the client address |
+| `site` | the site the block applies to |
+| `expires_at` | the end of the lease, RFC-3339 — never more than an hour after the node received the block |
+| `status` | the verdict the reporting node gave — informational; the peer always answers `429` |
+| `source_node` | the node that reported the block |
+| `reported_at` | when the node received the block, RFC-3339 |
 
 ### `ProvidersView`
 
