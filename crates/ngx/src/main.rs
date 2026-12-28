@@ -42,6 +42,7 @@ mod cache;
 mod cert_cache;
 mod cert_provider;
 mod check;
+mod console_block;
 mod console_cert;
 mod console_client;
 mod dns;
@@ -479,6 +480,12 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
             // to the KynoCDN Console and executes the commands it receives —
             // the gateway exposes no management port of its own.
             Box::new(crate::console_client::ConsoleService::new(app.clone())?),
+            // Issue #437: the block reporter. The node tells the
+            // console which clients its own rate limiter blocked, so
+            // the console can hand the decision to the peer nodes.
+            // The service does nothing while the console does not
+            // manage this node.
+            Box::new(crate::console_block::ConsoleBlockService::new(app.clone())?),
             // Issue #261: the admin UI — its own listener, its own
             // hyper server. A bind that fails degrades the admin UI
             // and nothing else: the proxy keeps serving.

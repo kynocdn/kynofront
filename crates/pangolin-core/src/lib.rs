@@ -40,6 +40,7 @@ pub mod log_retention;
 pub mod node_id;
 pub mod normalize;
 pub mod parse;
+pub mod peer_blocks;
 pub mod pgl;
 pub mod pidfile;
 pub mod process_log;

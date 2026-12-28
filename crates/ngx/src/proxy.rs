@@ -902,6 +902,45 @@ impl ProxyHttp for AppProxy {
                     .await;
                     return Ok(true);
                 }
+                pangolin_core::LimitDecision::PeerBlocked { retry_after } => {
+                    // A peer block the KynoCDN Console handed down
+                    // (issue #437): the fleet's decision, applied on
+                    // this site although **this** node's counters
+                    // never tripped.
+                    //
+                    // The rejection does **not** consult the
+                    // reputation library — that library serves local
+                    // decisions, and the fleet's decision is already
+                    // made — and it does not move the site's
+                    // counters: the request never reached the
+                    // counting steps.
+                    //
+                    // The user agent is still recorded: the operator
+                    // has to be able to tell the client behind a peer
+                    // block, exactly like behind a local one.
+                    if let Some(ip) = limit_ip {
+                        self.app.rate_limiter.record_rejection_details(
+                            &site.name,
+                            Some(limit_cfg.as_ref()),
+                            ip,
+                            request_user_agent(session.req_header()),
+                            None,
+                        );
+                    }
+                    // The site's own page wins; otherwise the
+                    // built-in default page is served — the same page
+                    // a local throttle is answered with.
+                    let body = site_429_body(&limit_cfg, retry_after);
+                    respond_rejection(
+                        session,
+                        429,
+                        Some(retry_after),
+                        "text/html; charset=utf-8",
+                        &body,
+                    )
+                    .await;
+                    return Ok(true);
+                }
                 pangolin_core::LimitDecision::Throttled { retry_after } => {
                     // Issue #141: a second opinion on the client. The
                     // gateway has already decided to reject it; the
@@ -976,10 +1015,7 @@ impl ProxyHttp for AppProxy {
                     // built-in default page is served. The page was
                     // built with the routing revision, so a rejection
                     // does not copy it (issue #338).
-                    let body = match limit_cfg.pages.custom_429.as_ref() {
-                        Some(custom) => custom.clone(),
-                        None => pangolin_core::ratelimit::default_429_page_bytes(retry_after),
-                    };
+                    let body = site_429_body(&limit_cfg, retry_after);
                     respond_rejection(
                         session,
                         429,
@@ -2430,6 +2466,21 @@ fn site_custom_403_body(limit_cfg: Option<&pangolin_core::ratelimit::SiteLimitCo
     limit_cfg
         .and_then(|c| c.pages.custom_403.as_ref())
         .unwrap_or(&pangolin_core::ratelimit::DEFAULT_403_PAGE_BYTES)
+}
+
+/// The body of a `429` the gateway itself produces for this site.
+///
+/// The site's own page when it has one, the built-in default page
+/// otherwise — the default carries the number of seconds the client
+/// has to wait. Used for **every** gateway-produced 429: the local
+/// throttle and the peer block the KynoCDN Console handed down
+/// (issue #437). The two answers must not drift apart, so both pick
+/// the page here.
+fn site_429_body(limit_cfg: &pangolin_core::ratelimit::SiteLimitConfig, retry_after: u64) -> Bytes {
+    match limit_cfg.pages.custom_429.as_ref() {
+        Some(custom) => custom.clone(),
+        None => pangolin_core::ratelimit::default_429_page_bytes(retry_after),
+    }
 }
 
 /// Answer a request the gateway itself rejected.

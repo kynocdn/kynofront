@@ -8,6 +8,7 @@ pub mod badbots_feed;
 pub mod cache;
 pub mod cert_cache;
 pub mod cert_provider;
+pub mod console_block;
 pub mod console_cert;
 pub mod console_client;
 pub mod dns;

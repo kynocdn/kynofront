@@ -22,8 +22,8 @@ use pangolin_core::types::{Domain, Site};
 use super::read;
 use super::{ApiResponse, Ctx};
 use crate::dto::write::{
-    BadbotsConfigDto, DnsProviderDto, DomainDto, IpRuleDto, RateLimitDto, SiteDto, SiteProviderDto,
-    SystemConfigDto, TunDto, encode_form,
+    BadbotsConfigDto, DnsProviderDto, DomainDto, IpRuleDto, PeerBlockBatchDto, RateLimitDto,
+    SiteDto, SiteProviderDto, SystemConfigDto, TunDto, encode_form,
 };
 use crate::protocol::error::ApiError;
 
@@ -1328,6 +1328,153 @@ pub async fn delete_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
             "the certificate could not be withdrawn: {e}"
         ))),
     }
+}
+
+// ── The peer blocks (issue #437) ────────────────────────────────────────
+
+/// The most peer blocks one dispatch may carry.
+///
+/// The body is the console's set of *changes*, so a batch is normally
+/// small — the reporter sends at most 200 entries per batch. The cap
+/// is what keeps a single frame from asking the node to allocate an
+/// unbounded amount of memory.
+const MAX_PEER_BLOCK_BATCH: usize = 4096;
+
+/// The error code of a refused peer block.
+///
+/// The batch is refused **whole**: a body with one malformed address
+/// applies none of its entries, so the console never has to reason
+/// about a half-applied dispatch.
+fn peer_block_invalid(field: &str, message: impl Into<String>) -> ApiError {
+    ApiError::unprocessable("peer_block_invalid", message, Some(field))
+}
+
+/// `POST /api/v1/peer_blocks` — a batch upsert.
+///
+/// The dispatch is **incremental**: only the entries in the body are
+/// touched, and the node's other peer blocks are left alone. The
+/// answer is the node's current peer blocks, in the same shape the
+/// `GET` returns — so the console can reconcile against it without a
+/// second round trip.
+pub async fn upsert_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
+    let dto: PeerBlockBatchDto = match ctx.json_body() {
+        Ok(d) => d,
+        Err(e) => return ApiResponse::error(&e),
+    };
+
+    if dto.blocks.len() > MAX_PEER_BLOCK_BATCH {
+        return ApiResponse::error(&peer_block_invalid(
+            "blocks",
+            format!(
+                "a dispatch carries at most {MAX_PEER_BLOCK_BATCH} peer blocks, got {}",
+                dto.blocks.len()
+            ),
+        ));
+    }
+
+    // The whole batch is validated **before** any of it is applied: a
+    // body with one malformed address must not leave the store half
+    // updated.
+    let mut parsed: Vec<PeerBlockRequest> = Vec::with_capacity(dto.blocks.len());
+    for (index, block) in dto.blocks.iter().enumerate() {
+        let field = |name: &str| format!("blocks[{index}].{name}");
+
+        let ip = match block.ip.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => match raw.parse::<std::net::IpAddr>() {
+                Ok(ip) => ip,
+                Err(_) => {
+                    return ApiResponse::error(&peer_block_invalid(
+                        &field("ip"),
+                        format!("{raw:?} is not a client address"),
+                    ));
+                }
+            },
+            _ => {
+                return ApiResponse::error(&peer_block_invalid(
+                    &field("ip"),
+                    "the client address is missing",
+                ));
+            }
+        };
+        let site = match block.site.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => raw.to_string(),
+            _ => {
+                return ApiResponse::error(&peer_block_invalid(
+                    &field("site"),
+                    "the site is missing",
+                ));
+            }
+        };
+        let expires_at = match block.expires_at.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => match chrono::DateTime::parse_from_rfc3339(raw) {
+                Ok(at) => at.with_timezone(&chrono::Utc),
+                Err(e) => {
+                    return ApiResponse::error(&peer_block_invalid(
+                        &field("expires_at"),
+                        format!("{raw:?} is not an RFC-3339 timestamp: {e}"),
+                    ));
+                }
+            },
+            _ => {
+                return ApiResponse::error(&peer_block_invalid(
+                    &field("expires_at"),
+                    "the end of the lease is missing",
+                ));
+            }
+        };
+        parsed.push(PeerBlockRequest {
+            ip,
+            site,
+            expires_at,
+            status: block.status.unwrap_or(429),
+            source_node: block.source_node.clone(),
+        });
+    }
+
+    let store = ctx.state.app.rate_limiter.peer_blocks();
+    // The whole batch is **one** write: the store copies its map once
+    // and swaps it once, so a dispatch of N blocks costs one copy of
+    // the map and not N.
+    //
+    // The lease is clamped by the store: a console must not be able
+    // to pin a client address on a node for ever.
+    let blocks = parsed.into_iter().map(|request| {
+        pangolin_core::peer_blocks::PeerBlock::new(
+            request.ip,
+            request.site,
+            request.expires_at,
+            request.status,
+            request.source_node,
+        )
+    });
+    store.extend(blocks);
+    ApiResponse::json_of(200, &read::peer_block_views(store))
+}
+
+/// One validated peer block of a batch.
+struct PeerBlockRequest {
+    ip: std::net::IpAddr,
+    site: String,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    status: u16,
+    source_node: Option<String>,
+}
+
+/// `DELETE /api/v1/peer_blocks/{site}/{ip}` — revoke one peer block.
+///
+/// The revoke is **idempotent**: revoking a block the node does not
+/// hold answers `200` and changes nothing. The console must not have
+/// to know whether the node got the first message.
+pub async fn delete_peer_block(ctx: &Ctx<'_>, site: &str, ip: &str) -> ApiResponse {
+    let Ok(ip) = ip.trim().parse::<std::net::IpAddr>() else {
+        return ApiResponse::error(&peer_block_invalid(
+            "ip",
+            format!("{ip:?} is not a client address"),
+        ));
+    };
+    let store = ctx.state.app.rate_limiter.peer_blocks();
+    store.remove(site, ip);
+    ApiResponse::json_of(200, &read::peer_block_views(store))
 }
 
 // ── The reload ──────────────────────────────────────────────────────────

@@ -23,6 +23,7 @@ use crate::mock_dashboard::{Handshake, MockDashboard, Permit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ngx::console_client::ConsoleClient;
+use ngx::runtime::Service;
 use pangolin_core::{App, CertManager, CertProvider};
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +42,9 @@ struct Node {
     app: Arc<App>,
     shutdown: CancellationToken,
     handle: tokio::task::JoinHandle<anyhow::Result<()>>,
+    /// The block reporter (issue #437) — the service that tells the
+    /// console which clients the local limiter blocked.
+    reporter: tokio::task::JoinHandle<anyhow::Result<()>>,
     _dir: tempfile::TempDir,
 }
 
@@ -48,6 +52,7 @@ impl Drop for Node {
     fn drop(&mut self) {
         self.shutdown.cancel();
         self.handle.abort();
+        self.reporter.abort();
     }
 }
 
@@ -106,12 +111,72 @@ async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> No
         tokio::spawn(async move { client.run(shutdown).await })
     };
 
+    // The block reporter (issue #437): the node tells the console
+    // which clients its own rate limiter blocked. It dials nothing
+    // while there is nothing to report.
+    let reporter = {
+        let service =
+            ngx::console_block::ConsoleBlockService::new(app.clone()).expect("the block reporter");
+        let shutdown = shutdown.clone();
+        let app_for_service = app.clone();
+        tokio::spawn(async move {
+            service
+                .run(ngx::runtime::ServiceContext::new(app_for_service, shutdown))
+                .await
+        })
+    };
+
     Node {
         app,
         shutdown,
         handle,
+        reporter,
         _dir: dir,
     }
+}
+
+/// Put a site with a rate limit into the node's database and reload
+/// the indexes, so the request path sees it.
+async fn add_site_with_a_limit(app: &Arc<App>, name: &str, req_limit: u32) {
+    let site = pangolin_core::types::Site {
+        name: name.to_string(),
+        backend: "http://127.0.0.1:8080".to_string(),
+        enabled: true,
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_custom: None,
+        domain_count: 0,
+    };
+    let policy = pangolin_core::ratelimit::RateLimitPolicy {
+        enabled: true,
+        req_limit,
+        req_window_secs: 60,
+        page_limit: 0,
+        page_window_secs: 3600,
+        ip_capacity: 256,
+        throttle_capacity: 256,
+        throttle_secs: 600,
+        custom_429_body: None,
+        custom_403_body: None,
+    };
+    {
+        let db = app.db.lock().await;
+        pangolin_core::db::upsert_site(&db, &site).expect("the site is written");
+        pangolin_core::db::upsert_site_rate_limit(&db, name, &policy)
+            .expect("the policy is written");
+    }
+    app.reload_indexes().await;
+}
+
+/// The limits of a site, as the request path sees them.
+fn site_limits(app: &Arc<App>, name: &str) -> Arc<pangolin_core::ratelimit::SiteLimitConfig> {
+    app.indexes
+        .load()
+        .limits
+        .get(name)
+        .cloned()
+        .expect("the site's limits are published")
 }
 
 /// Decode the body of a result.
@@ -2079,4 +2144,248 @@ async fn a_refused_permit_keeps_the_status_of_the_certificate_it_holds() {
     let bodies = dashboard.permit_bodies().await;
     assert_eq!(bodies.len(), 2, "{bodies:?}");
     assert_eq!(bodies[1]["domain"], "example.com");
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  Issue #437 — the whole loop: the node reports, the console
+//  dispatches, the node enforces, the console revokes.
+// ─────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_blocked_client_is_reported_to_the_console() {
+    // R1/R2/R5: the node tells the console which clients its own
+    // rate limiter blocked — per site, with the channel's
+    // credentials and nothing else.
+    let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
+    dashboard.enroll(KNOWN_NODE_KEY).await;
+    let node = start_node(dashboard.base_url(), KNOWN_NODE_KEY, "").await;
+
+    add_site_with_a_limit(&node.app, "example", 1).await;
+    let cfg = site_limits(&node.app, "example");
+    let client: std::net::IpAddr = "203.0.113.7".parse().expect("an address");
+
+    // The first request is counted, the second one trips the site's
+    // request limit.
+    node.app.rate_limiter.check(
+        "example",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        pangolin_core::ratelimit::ClientGeo::default(),
+    );
+    for _ in 0..2 {
+        let decision = node.app.rate_limiter.check(
+            "example",
+            &cfg,
+            Some(client),
+            None,
+            Some("/"),
+            pangolin_core::ratelimit::ClientGeo::default(),
+        );
+        assert!(
+            matches!(
+                decision,
+                pangolin_core::ratelimit::LimitDecision::Throttled { .. }
+            ),
+            "the client trips the limit, got {decision:?}"
+        );
+    }
+
+    let report = dashboard
+        .wait_for_block_report(REPORT_TIMEOUT)
+        .await
+        .expect("the console receives the block report");
+    let blocks = report["blocks"]
+        .as_array()
+        .expect("the report carries blocks");
+    let entry = blocks
+        .iter()
+        .find(|b| b["ip"] == "203.0.113.7")
+        .expect("the report names the client");
+    assert_eq!(entry["site"], "example", "the report names the site");
+    assert_eq!(entry["status"], 429, "the verdict of the last rejection");
+    assert!(
+        entry["throttled"].as_u64().unwrap_or_default() >= 1,
+        "the site's own counter is carried: {entry}"
+    );
+
+    // The report carries no organisation and no workspace: the node
+    // has no such identity, and the bearer credential is the node's
+    // identity (R5).
+    assert!(
+        report.get("organization").is_none() && report.get("workspace").is_none(),
+        "the body carries no organisation and no workspace: {report}"
+    );
+
+    // The credentials are exactly the channel's three headers: no
+    // access token and no hostname (R5).
+    let headers = dashboard.block_report_headers().await;
+    assert!(
+        headers.get("authorization").is_some(),
+        "the report carries the bearer credential: {headers:?}"
+    );
+    assert!(headers.get("x-pangolin-node-ts").is_some());
+    assert!(headers.get("x-pangolin-node-nonce").is_some());
+    assert!(
+        headers.get("x-pangolin-access-token").is_none(),
+        "the report carries no access token: {headers:?}"
+    );
+    assert!(
+        headers.get("x-pangolin-node-hostname").is_none(),
+        "the report carries no hostname: {headers:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_block_the_console_pushes_is_enforced_and_released() {
+    // The whole loop: the console dispatches a peer block, the node
+    // enforces it although the client's own counters never tripped,
+    // and the console's revoke releases the client again (R7/R9/R14).
+    let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
+    dashboard.enroll(KNOWN_NODE_KEY).await;
+    let node = start_node(dashboard.base_url(), KNOWN_NODE_KEY, "").await;
+
+    add_site_with_a_limit(&node.app, "example", 100).await;
+    let cfg = site_limits(&node.app, "example");
+    let client: std::net::IpAddr = "203.0.113.7".parse().expect("an address");
+
+    // The client's counters never tripped on this node.
+    let decision = node.app.rate_limiter.check(
+        "example",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        pangolin_core::ratelimit::ClientGeo::default(),
+    );
+    assert_eq!(
+        decision,
+        pangolin_core::ratelimit::LimitDecision::Allow,
+        "the client is served before the peer block arrives"
+    );
+
+    // The console dispatches the block.
+    let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(600)).to_rfc3339();
+    dashboard
+        .send_command(serde_json::json!({
+            "id": "cmd-peer-1",
+            "method": "POST",
+            "path": "/api/v1/peer_blocks",
+            "body": {
+                "blocks": [{
+                    "ip": "203.0.113.7",
+                    "site": "example",
+                    "expires_at": expires_at,
+                    "status": 429,
+                    "source_node": "gw-02",
+                }]
+            }
+        }))
+        .await;
+    let result = dashboard
+        .wait_for_result(REPORT_TIMEOUT)
+        .await
+        .expect("the node answers the command");
+    assert_eq!(result["status"], 200, "{result}");
+
+    // The client is now answered 429 with a retry delay, although
+    // its own counters never tripped.
+    let decision = node.app.rate_limiter.check(
+        "example",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        pangolin_core::ratelimit::ClientGeo::default(),
+    );
+    match decision {
+        pangolin_core::ratelimit::LimitDecision::PeerBlocked { retry_after } => {
+            assert!(
+                retry_after >= 1,
+                "the retry delay is at least a second, got {retry_after}"
+            );
+        }
+        other => panic!("the peer block answers 429, got {other:?}"),
+    }
+    assert_eq!(decision.status(), Some(429));
+
+    // The console revokes the block, and the client is served again.
+    dashboard
+        .send_command(serde_json::json!({
+            "id": "cmd-peer-2",
+            "method": "DELETE",
+            "path": "/api/v1/peer_blocks/example/203.0.113.7",
+        }))
+        .await;
+    let result = dashboard
+        .wait_for_result(REPORT_TIMEOUT)
+        .await
+        .expect("the node answers the command");
+    assert_eq!(result["status"], 200, "{result}");
+
+    let decision = node.app.rate_limiter.check(
+        "example",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        pangolin_core::ratelimit::ClientGeo::default(),
+    );
+    assert_eq!(
+        decision,
+        pangolin_core::ratelimit::LimitDecision::Allow,
+        "the client is served again after the revoke"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_block_the_console_pushes_is_reported_back_by_nobody() {
+    // R4: a block enforced because a peer said so is never reported
+    // back to the console — it would be dispatched again, and the
+    // fleet would keep re-blocking a client it has already blocked.
+    let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
+    dashboard.enroll(KNOWN_NODE_KEY).await;
+    let node = start_node(dashboard.base_url(), KNOWN_NODE_KEY, "").await;
+
+    add_site_with_a_limit(&node.app, "example", 100).await;
+    let cfg = site_limits(&node.app, "example");
+    let client: std::net::IpAddr = "203.0.113.7".parse().expect("an address");
+
+    node.app.rate_limiter.peer_blocks().push(
+        client,
+        "example".into(),
+        chrono::Utc::now() + chrono::Duration::seconds(600),
+        429,
+        None,
+    );
+
+    // The client is rejected by the peer block.
+    let decision = node.app.rate_limiter.check(
+        "example",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        pangolin_core::ratelimit::ClientGeo::default(),
+    );
+    assert!(
+        matches!(
+            decision,
+            pangolin_core::ratelimit::LimitDecision::PeerBlocked { .. }
+        ),
+        "the peer block applies, got {decision:?}"
+    );
+
+    // The reporter's tick finds a peer-sourced row and does not
+    // report it.
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    let reports = dashboard.block_reports().await;
+    for report in &reports {
+        let blocks = report["blocks"].as_array().expect("the blocks");
+        assert!(
+            !blocks.iter().any(|b| b["ip"] == "203.0.113.7"),
+            "a peer block is never reported back: {report}"
+        );
+    }
 }

@@ -104,6 +104,15 @@ struct MockState {
     published_certs: Mutex<Vec<(String, String)>>,
     /// The challenges the node published: token → key authorization.
     published_challenges: Mutex<HashMap<String, String>>,
+    /// The block reports the node sent (issue #437).
+    ///
+    /// The bodies carry the clients the node's own rate limiter
+    /// blocked, per site.
+    block_reports: Mutex<Vec<serde_json::Value>>,
+    /// The headers of the last block report.
+    block_report_headers: Mutex<hyper::HeaderMap>,
+    /// Wakes the test that waits for a block report.
+    block_report_notify: Notify,
     /// The identifiers the dashboard holds a permit for, and the node
     /// that holds it (issue #371, R6).
     ///
@@ -178,6 +187,12 @@ impl MockState {
         self.result_notify.notify_waiters();
     }
 
+    /// Record a block report and wake the waiter (issue #437).
+    async fn record_block_report(&self, report: serde_json::Value) {
+        self.block_reports.lock().await.push(report);
+        self.block_report_notify.notify_waiters();
+    }
+
     /// Take the next queued command, if there is one.
     async fn next_command(&self) -> Option<serde_json::Value> {
         self.commands.lock().await.pop_front()
@@ -237,6 +252,9 @@ impl MockDashboard {
             published_certs: Mutex::new(Vec::new()),
             published_challenges: Mutex::new(HashMap::new()),
             held: Mutex::new(HashMap::new()),
+            block_reports: Mutex::new(Vec::new()),
+            block_report_headers: Mutex::new(hyper::HeaderMap::new()),
+            block_report_notify: Notify::new(),
         });
 
         let accept_state = state.clone();
@@ -354,6 +372,35 @@ impl MockDashboard {
         std::mem::take(&mut *self.state.results.lock().await)
     }
 
+    /// Wait for the next block report the node sent (issue #437).
+    ///
+    /// The report is **taken** out of the queue: a second call waits
+    /// for the next one.
+    pub async fn wait_for_block_report(&self, within: Duration) -> Option<serde_json::Value> {
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            let mut reports = self.state.block_reports.lock().await;
+            if !reports.is_empty() {
+                return Some(reports.remove(0));
+            }
+            drop(reports);
+            let notified = self.state.block_report_notify.notified();
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return None;
+            }
+        }
+    }
+
+    /// Every block report the node sent, without taking them.
+    pub async fn block_reports(&self) -> Vec<serde_json::Value> {
+        self.state.block_reports.lock().await.clone()
+    }
+
+    /// The headers of the last block report.
+    pub async fn block_report_headers(&self) -> hyper::HeaderMap {
+        self.state.block_report_headers.lock().await.clone()
+    }
+
     /// How many `connect` requests the node made.
     pub fn connects(&self) -> usize {
         self.state.connects.load(Ordering::SeqCst)
@@ -444,6 +491,11 @@ async fn handle(state: Arc<MockState>, req: hyper::Request<Incoming>) -> hyper::
     }
     if path.ends_with("/result") {
         return result(state, req).await;
+    }
+    // The block report (issue #437): the node tells the console which
+    // clients its own rate limiter blocked.
+    if path.ends_with("/rate_limit/blocks") {
+        return block_report(state, req).await;
     }
     // The certificate extension (issue #371). The order matters: the
     // challenge of one token is a path of its own, and the collection
@@ -596,6 +648,41 @@ async fn result(state: Arc<MockState>, req: hyper::Request<Incoming>) -> hyper::
         serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     log::debug!("mock dashboard: a result arrived: {parsed}");
     state.record_result(parsed).await;
+
+    hyper::Response::builder()
+        .status(200)
+        .body(BoxBody::new(Full::new(Bytes::from_static(b"ok"))))
+        .expect("the 200 response builds")
+}
+
+/// The block report the node sent (issue #437).
+///
+/// The report carries the same credentials as every other request on
+/// the channel — the node key as the bearer credential, the timestamp
+/// and the nonce — and no access token and no hostname.
+async fn block_report(
+    state: Arc<MockState>,
+    req: hyper::Request<Incoming>,
+) -> hyper::Response<MockBody> {
+    let headers = req.headers().clone();
+    let body = req
+        .into_body()
+        .collect()
+        .await
+        .map(|b| b.to_bytes().to_vec())
+        .unwrap_or_default();
+    *state.block_report_headers.lock().await = headers.clone();
+
+    let now = api::protocol::now_secs();
+    if let Err(e) = authenticate(&state, &headers, now).await {
+        log::warn!("mock dashboard: the block report was refused: {e}");
+        return error_response(&e);
+    }
+
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    log::debug!("mock dashboard: a block report arrived: {parsed}");
+    state.record_block_report(parsed).await;
 
     hyper::Response::builder()
         .status(200)

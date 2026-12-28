@@ -14,6 +14,7 @@ use std::sync::Arc;
 use pangolin_core::{App, CertManager};
 
 use crate::protocol::signature::dashboard_key;
+use crate::server::write::MAX_PEER_BLOCK_BATCH;
 use crate::server::{ApiRequest, ApiState};
 
 /// A gateway behind the router, on a temporary database.
@@ -511,4 +512,393 @@ async fn a_dns_provider_read_of_a_credential_that_is_not_there_is_a_not_found() 
     let (status, json) = server.call("GET", "/api/v1/dns_providers/cf", b"").await;
     assert_eq!(status, 404, "{json}");
     assert_eq!(error_code(&json), "dns_provider_not_found", "{json}");
+}
+
+// ── The peer blocks (issue #437) ─────────────────────────────────────────
+
+/// The body of a batch that pushes one peer block.
+fn peer_block_body(ip: &str, site: &str, expires_in_secs: i64) -> Vec<u8> {
+    let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(expires_in_secs)).to_rfc3339();
+    format!(
+        r#"{{"blocks":[{{"ip":"{ip}","site":"{site}","expires_at":"{expires_at}","status":429,"source_node":"gw-02"}}]}}"#
+    )
+    .into_bytes()
+}
+
+/// The batch upsert stores the block and answers the node's blocks.
+#[tokio::test]
+async fn a_peer_block_batch_is_stored() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "example", 600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json.as_array().map(|a| a.len()), Some(1), "{json}");
+    assert_eq!(json[0]["ip"], "203.0.113.7", "{json}");
+    assert_eq!(json[0]["site"], "example", "{json}");
+    assert_eq!(json[0]["status"], 429, "{json}");
+    assert_eq!(json[0]["source_node"], "gw-02", "{json}");
+}
+
+/// The dispatch is **incremental**: only the entries in the body are
+/// touched, and the node's other blocks are left alone (issue #437,
+/// R7).
+#[tokio::test]
+async fn a_peer_block_batch_leaves_the_other_blocks_alone() {
+    let server = start_api().await;
+
+    for (ip, site) in [
+        ("203.0.113.1", "a"),
+        ("203.0.113.2", "a"),
+        ("203.0.113.3", "b"),
+    ] {
+        let (status, json) = server
+            .call(
+                "POST",
+                "/api/v1/peer_blocks",
+                &peer_block_body(ip, site, 600),
+            )
+            .await;
+        assert_eq!(status, 200, "{json}");
+    }
+    assert_eq!(server.app.rate_limiter.peer_blocks().len(), 3);
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.9", "a", 600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json.as_array().map(|a| a.len()),
+        Some(4),
+        "the node holds four peer blocks now: {json}"
+    );
+    // The three existing ones are unchanged.
+    let store = server.app.rate_limiter.peer_blocks();
+    for ip in ["203.0.113.1", "203.0.113.2", "203.0.113.3"] {
+        let ip: std::net::IpAddr = ip.parse().expect("an address");
+        assert!(
+            store.get("a", ip).is_some() || store.get("b", ip).is_some(),
+            "the block of {ip} must survive the push"
+        );
+    }
+}
+
+/// The same block pushed twice is one block (issue #437, R7).
+#[tokio::test]
+async fn a_peer_block_pushed_twice_is_one_block() {
+    let server = start_api().await;
+
+    for _ in 0..2 {
+        let (status, json) = server
+            .call(
+                "POST",
+                "/api/v1/peer_blocks",
+                &peer_block_body("203.0.113.7", "example", 600),
+            )
+            .await;
+        assert_eq!(status, 200, "{json}");
+    }
+    assert_eq!(server.app.rate_limiter.peer_blocks().len(), 1);
+}
+
+/// A lease is clamped to an hour, whatever the console asked for
+/// (issue #437, R8).
+#[tokio::test]
+async fn a_peer_block_lease_is_clamped_to_an_hour() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "example", 86_400),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let expires_at = json[0]["expires_at"]
+        .as_str()
+        .expect("the expiry is a timestamp")
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .expect("the expiry parses");
+    let remaining = expires_at - chrono::Utc::now();
+    assert!(
+        remaining.num_seconds() <= 3600,
+        "the lease is clamped to an hour, got {remaining:?}"
+    );
+    assert!(
+        remaining.num_seconds() > 3600 - 60,
+        "the clamped lease is still an hour, got {remaining:?}"
+    );
+}
+
+/// An expiry in the past is accepted and stored as expired — it never
+/// applies (issue #437).
+#[tokio::test]
+async fn an_expired_peer_block_is_accepted_and_stored() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "example", -600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json.as_array().map(|a| a.len()), Some(1), "{json}");
+    // The block is stored, and it does not apply.
+    let ip: std::net::IpAddr = "203.0.113.7".parse().expect("an address");
+    assert!(
+        server
+            .app
+            .rate_limiter
+            .peer_blocks()
+            .retry_after("example", ip)
+            .is_none(),
+        "an expired block never applies"
+    );
+}
+
+/// A site the node does not serve is accepted and stored — the
+/// console's site set and the node's site set can differ (issue
+/// #437).
+#[tokio::test]
+async fn a_peer_block_for_an_unknown_site_is_stored() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "not-served", 600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let ip: std::net::IpAddr = "203.0.113.7".parse().expect("an address");
+    assert!(
+        server
+            .app
+            .rate_limiter
+            .peer_blocks()
+            .get("not-served", ip)
+            .is_some(),
+        "the block is stored even though the node does not serve the site"
+    );
+}
+
+/// A body with one malformed address refuses the **whole** batch and
+/// names the offending entry (issue #437).
+#[tokio::test]
+async fn a_peer_block_batch_with_a_malformed_address_is_refused() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "example", 600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let body = br#"{"blocks":[{"ip":"203.0.113.8","site":"example","expires_at":"2026-12-28T01:35:00Z"},{"ip":"not-an-address","site":"example","expires_at":"2026-12-28T01:35:00Z"}]}"#;
+    let (status, json) = server.call("POST", "/api/v1/peer_blocks", body).await;
+    assert_eq!(status, 422, "{json}");
+    assert_eq!(error_code(&json), "peer_block_invalid", "{json}");
+    assert_eq!(
+        json["error"]["field"], "blocks[1].ip",
+        "the error names the offending entry: {json}"
+    );
+    // The batch was refused whole: the good entry of the body was not
+    // applied either.
+    let ip: std::net::IpAddr = "203.0.113.8".parse().expect("an address");
+    assert!(
+        server
+            .app
+            .rate_limiter
+            .peer_blocks()
+            .get("example", ip)
+            .is_none(),
+        "no entry of a refused batch is applied"
+    );
+}
+
+/// The read-back is the node's current peer blocks (issue #437, R15).
+#[tokio::test]
+async fn the_peer_block_read_answers_the_nodes_blocks() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "example", 600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let (status, json) = server.call("GET", "/api/v1/peer_blocks", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json.as_array().map(|a| a.len()), Some(1), "{json}");
+    assert_eq!(json[0]["ip"], "203.0.113.7", "{json}");
+    assert_eq!(json[0]["site"], "example", "{json}");
+}
+
+/// The read is paged like the other list endpoints (issue #437, R15).
+#[tokio::test]
+async fn the_peer_block_read_is_paged() {
+    let server = start_api().await;
+
+    for ip in ["203.0.113.1", "203.0.113.2", "203.0.113.3"] {
+        let (status, json) = server
+            .call(
+                "POST",
+                "/api/v1/peer_blocks",
+                &peer_block_body(ip, "example", 600),
+            )
+            .await;
+        assert_eq!(status, 200, "{json}");
+    }
+
+    let (status, json) = server.call("GET", "/api/v1/peer_blocks?limit=2", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json.as_array().map(|a| a.len()), Some(2), "{json}");
+
+    let (status, json) = server
+        .call("GET", "/api/v1/peer_blocks?limit=2&offset=2", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json.as_array().map(|a| a.len()), Some(1), "{json}");
+}
+
+/// The revoke is idempotent: the first delete removes the block, the
+/// second answers `200` (issue #437, R14).
+#[tokio::test]
+async fn revoking_a_peer_block_is_idempotent() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/peer_blocks",
+            &peer_block_body("203.0.113.7", "example", 600),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let (status, json) = server
+        .call("DELETE", "/api/v1/peer_blocks/example/203.0.113.7", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json.as_array().map(|a| a.len()),
+        Some(0),
+        "the block is gone: {json}"
+    );
+
+    // The second revoke changes nothing and is not an error.
+    let (status, json) = server
+        .call("DELETE", "/api/v1/peer_blocks/example/203.0.113.7", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+}
+
+/// The node advertises the capability (issue #437, R16).
+#[tokio::test]
+async fn the_instance_advertises_the_peer_blocks_capability() {
+    let server = start_api().await;
+
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    let capabilities = json["capabilities"].as_array().expect("the capabilities");
+    assert!(
+        capabilities.iter().any(|c| c == "peer_blocks"),
+        "the capability is advertised: {json}"
+    );
+}
+
+/// A dispatch that carries more entries than the node accepts is
+/// refused — one frame must not be able to ask the node to allocate
+/// an unbounded amount of memory.
+#[tokio::test]
+async fn a_peer_block_batch_over_the_cap_is_refused() {
+    let server = start_api().await;
+
+    let entries: Vec<String> = (0..=MAX_PEER_BLOCK_BATCH)
+        .map(|i| {
+            format!(
+                r#"{{"ip":"203.0.113.{}","site":"example","expires_at":"2026-12-28T01:35:00Z"}}"#,
+                i % 200
+            )
+        })
+        .collect();
+    let body = format!(r#"{{"blocks":[{}]}}"#, entries.join(","));
+
+    let (status, json) = server
+        .call("POST", "/api/v1/peer_blocks", body.as_bytes())
+        .await;
+    assert_eq!(status, 422, "{json}");
+    assert_eq!(error_code(&json), "peer_block_invalid", "{json}");
+    assert_eq!(
+        json["error"]["field"], "blocks",
+        "the error names the body: {json}"
+    );
+    assert_eq!(
+        server.app.rate_limiter.peer_blocks().len(),
+        0,
+        "no entry of a refused batch is applied"
+    );
+}
+
+/// The read-back has a **stable order**: the console reconciles against
+/// it after a reconnect, and a list whose order shifts when a block
+/// expires would make the console see duplicates and misses.
+#[tokio::test]
+async fn the_peer_block_read_has_a_stable_order() {
+    let server = start_api().await;
+
+    for (ip, site) in [
+        ("203.0.113.9", "b"),
+        ("203.0.113.2", "a"),
+        ("203.0.113.1", "b"),
+        ("203.0.113.1", "a"),
+    ] {
+        let (status, json) = server
+            .call(
+                "POST",
+                "/api/v1/peer_blocks",
+                &peer_block_body(ip, site, 600),
+            )
+            .await;
+        assert_eq!(status, 200, "{json}");
+    }
+
+    let (status, json) = server.call("GET", "/api/v1/peer_blocks", b"").await;
+    assert_eq!(status, 200, "{json}");
+    let order: Vec<(String, String)> = json
+        .as_array()
+        .expect("the blocks")
+        .iter()
+        .map(|b| {
+            (
+                b["site"].as_str().expect("the site").to_string(),
+                b["ip"].as_str().expect("the address").to_string(),
+            )
+        })
+        .collect();
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(
+        order, sorted,
+        "the list is ordered by site and address: {json}"
+    );
 }

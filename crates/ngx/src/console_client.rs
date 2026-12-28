@@ -341,14 +341,18 @@ fn refusal_message(code: Option<&str>, status: reqwest::StatusCode) -> String {
 /// The delay doubles from one second up to a minute, and every delay
 /// carries a jitter: a fleet of nodes that lost the KynoCDN Console at the
 /// same moment must not come back at the same moment.
+///
+/// The block reporter (issue #437) shares it: the two talk to the
+/// same console, and a fleet that lost it at the same moment must not
+/// come back at the same moment either.
 #[derive(Debug, Default)]
-struct Backoff {
+pub(crate) struct Backoff {
     attempt: u32,
 }
 
 impl Backoff {
     /// The delay before the next attempt.
-    fn next(&mut self) -> Duration {
+    pub(crate) fn next(&mut self) -> Duration {
         let shift = self.attempt.min(6);
         self.attempt = self.attempt.saturating_add(1);
         let full = BACKOFF_BASE.saturating_mul(1u32 << shift).min(BACKOFF_MAX);
@@ -360,7 +364,7 @@ impl Backoff {
     }
 
     /// Forget the attempts — the channel is up again.
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.attempt = 0;
     }
 }

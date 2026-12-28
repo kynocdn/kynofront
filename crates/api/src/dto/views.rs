@@ -125,6 +125,36 @@ impl From<&pangolin_core::types::BadbotsSettings> for BadbotsSettingsView {
     }
 }
 
+/// One peer block the KynoCDN Console handed down.
+///
+/// The view is what the console reads back: the client address, the
+/// site the block applies to and the end of the lease. The node's
+/// monotonic deadline is not in it — the console reconciles against
+/// the wall clock it set itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct PeerBlockView {
+    /// The client address.
+    pub ip: String,
+    /// The site the block applies to.
+    pub site: String,
+    /// The end of the lease, RFC-3339.
+    ///
+    /// The node clamps every lease to
+    /// [`pangolin_core::peer_blocks::MAX_PEER_BLOCK_LEASE`], so this
+    /// is never further out than an hour from the moment the node
+    /// received the block.
+    pub expires_at: DateTime<Utc>,
+    /// The verdict the reporting node gave — informational.
+    ///
+    /// The peer always answers `429`, whatever the reporting node
+    /// answered.
+    pub status: u16,
+    /// The node that reported the block — shown to the operator.
+    pub source_node: Option<String>,
+    /// When the node received the block, RFC-3339.
+    pub reported_at: DateTime<Utc>,
+}
+
 /// One tunnel node's state.
 #[derive(Debug, Clone, Serialize)]
 pub struct TunnelNodeView {

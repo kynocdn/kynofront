@@ -1,4 +1,5 @@
 use super::*;
+use crate::peer_blocks::PeerBlockList;
 use std::net::Ipv4Addr;
 
 fn ip(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
@@ -69,6 +70,38 @@ fn limiter_with(p: RateLimitPolicy) -> (Arc<RateLimiter>, SiteLimitConfig) {
     configs.insert("site".to_string(), Arc::new(cfg.clone()));
     limiter.reconfigure(&configs);
     (limiter, cfg)
+}
+
+/// A limiter with one site per name and no limits of its own.
+///
+/// The sites' limits are **off**: a peer block applies even then
+/// (issue #437, R11), and the counters stay untouched, so a test can
+/// see what a peer block does on its own.
+fn limiter_with_sites(names: &[&str]) -> (Arc<RateLimiter>, HashMap<String, SiteLimitConfig>) {
+    let limiter = RateLimiter::new();
+    let mut configs = HashMap::new();
+    for name in names {
+        configs.insert(
+            name.to_string(),
+            Arc::new(SiteLimitConfig {
+                policy: RateLimitPolicy::default(),
+                ..Default::default()
+            }),
+        );
+    }
+    limiter.reconfigure(&configs);
+    (
+        limiter,
+        configs
+            .into_iter()
+            .map(|(name, cfg)| (name, (*cfg).clone()))
+            .collect(),
+    )
+}
+
+/// A lease that ends in `secs` seconds.
+fn lease(secs: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() + chrono::Duration::seconds(secs)
 }
 
 /// A limiter with one site per name. Every site lists `bots` in
@@ -2094,7 +2127,7 @@ fn the_rejected_client_list_full_logs_at_a_reduced_rate() {
     for n in 0..MAX_BLOCKED_IPS as u32 {
         let outcome = state.record_rejection(
             nth_ip(0, n),
-            /* rule_block */ true,
+            RejectionKind::Rule,
             ClientGeo::default(),
             None,
         );
@@ -2112,7 +2145,7 @@ fn the_rejected_client_list_full_logs_at_a_reduced_rate() {
     for n in 0..LOG_EVERY as u32 {
         match state.record_rejection(
             nth_ip(1, n),
-            /* rule_block */ true,
+            RejectionKind::Rule,
             ClientGeo::default(),
             None,
         ) {
@@ -2146,7 +2179,15 @@ fn the_rejected_client_list_full_logs_at_a_reduced_rate() {
     let mut cfg = config(policy(0, 0));
     cfg.blacklist.insert("10.1.0.0/24").unwrap();
     assert_eq!(
-        state.check("site", &cfg, nth_ip(1, 0), None, None, ClientGeo::default()),
+        state.check(
+            "site",
+            &cfg,
+            nth_ip(1, 0),
+            None,
+            None,
+            ClientGeo::default(),
+            &PeerBlockList::new(),
+        ),
         LimitDecision::Blocked
     );
     assert_eq!(
@@ -2169,7 +2210,7 @@ fn blocked_ips_entries_age_out_after_the_ttl() {
     let state = SiteRuntime::new(&policy(0, 0));
     state.record_rejection(
         ip(192, 0, 2, 5),
-        /* rule_block */ true,
+        RejectionKind::Rule,
         ClientGeo::default(),
         None,
     );
@@ -2195,7 +2236,7 @@ fn blocked_ips_entries_age_out_after_the_ttl() {
     // A client can be remembered again.
     let outcome = state.record_rejection(
         ip(192, 0, 2, 6),
-        /* rule_block */ true,
+        RejectionKind::Rule,
         ClientGeo::default(),
         None,
     );
@@ -2215,7 +2256,7 @@ fn an_unremembered_client_is_not_logged_by_the_badbot_path() {
     for n in 0..MAX_BLOCKED_IPS as u32 {
         state.record_rejection(
             nth_ip(0, n),
-            /* rule_block */ true,
+            RejectionKind::Rule,
             ClientGeo::default(),
             None,
         );
@@ -2253,7 +2294,7 @@ fn the_dropped_counter_restarts_with_a_new_saturation_episode() {
     for n in 0..MAX_BLOCKED_IPS as u32 {
         state.record_rejection(
             nth_ip(0, n),
-            /* rule_block */ true,
+            RejectionKind::Rule,
             ClientGeo::default(),
             None,
         );
@@ -2263,7 +2304,7 @@ fn the_dropped_counter_restarts_with_a_new_saturation_episode() {
             matches!(
                 state.record_rejection(
                     nth_ip(1, n),
-                    /* rule_block */ true,
+                    RejectionKind::Rule,
                     ClientGeo::default(),
                     None,
                 ),
@@ -2292,7 +2333,7 @@ fn the_dropped_counter_restarts_with_a_new_saturation_episode() {
     for n in 0..MAX_BLOCKED_IPS as u32 {
         state.record_rejection(
             nth_ip(2, n),
-            /* rule_block */ true,
+            RejectionKind::Rule,
             ClientGeo::default(),
             None,
         );
@@ -2300,7 +2341,7 @@ fn the_dropped_counter_restarts_with_a_new_saturation_episode() {
     assert_eq!(
         state.record_rejection(
             nth_ip(3, 0),
-            /* rule_block */ true,
+            RejectionKind::Rule,
             ClientGeo::default(),
             None,
         ),
@@ -2320,12 +2361,9 @@ fn the_publisher_sweeps_the_expired_clients() {
     {
         let sites = limiter.sites.read();
         let entry = sites.get("site").expect("the site is known to the limiter");
-        entry.runtime.record_rejection(
-            client,
-            /* rule_block */ true,
-            ClientGeo::default(),
-            None,
-        );
+        entry
+            .runtime
+            .record_rejection(client, RejectionKind::Rule, ClientGeo::default(), None);
         // Age the entry past the TTL, so the next sweep must take it.
         entry
             .runtime
@@ -2706,4 +2744,314 @@ fn error_pages_empty_403_is_served_verbatim() {
         pages.custom_403.is_none(),
         "a site without a custom 403 page must fall back to the built-in one"
     );
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  Issue #437 — the peer block the KynoCDN Console handed down.
+// ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_peer_block_answers_429_although_the_counters_never_tripped() {
+    // The whole point of a peer block: the client's own counters on
+    // this node never tripped, and the request is still rejected.
+    let (limiter, cfg) = limiter_with(policy(100, 0));
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, Some("gw-02".into()));
+
+    let decision = limiter.check(
+        "site",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+    assert!(
+        matches!(decision, LimitDecision::PeerBlocked { retry_after } if retry_after >= 1),
+        "the peer block answers 429 with a retry delay, got {decision:?}"
+    );
+    assert_eq!(decision.status(), Some(429));
+}
+
+#[test]
+fn a_peer_block_applies_to_one_site_only() {
+    let (limiter, cfgs) = limiter_with_sites(&["a", "b"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "a".into(), lease(600), 429, None);
+
+    let decision = limiter.check(
+        "a",
+        &cfgs["a"],
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+    assert!(matches!(decision, LimitDecision::PeerBlocked { .. }));
+
+    let decision = limiter.check(
+        "b",
+        &cfgs["b"],
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+    assert_eq!(
+        decision,
+        LimitDecision::Allow,
+        "a peer block applies to one site only"
+    );
+}
+
+#[test]
+fn a_peer_block_applies_when_the_sites_limits_are_off() {
+    // The site did not ask for the block — the console did (issue
+    // #437, R11).
+    let (limiter, cfgs) = limiter_with_sites(&["site"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, None);
+
+    let decision = limiter.check(
+        "site",
+        &cfgs["site"],
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+    assert!(
+        matches!(decision, LimitDecision::PeerBlocked { .. }),
+        "a peer block applies even when the site's own limits are off, got {decision:?}"
+    );
+}
+
+#[test]
+fn the_whitelist_outranks_a_peer_block() {
+    // The operator's explicit exemption for an address is stronger
+    // than the fleet's decision (issue #437, R10).
+    let (limiter, cfgs) = limiter_with_sites(&["site"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, None);
+    let mut cfg = cfgs["site"].clone();
+    cfg.whitelist.insert("203.0.113.7").unwrap();
+
+    let decision = limiter.check(
+        "site",
+        &cfg,
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+    assert_eq!(
+        decision,
+        LimitDecision::Allow,
+        "a whitelisted client is served even when it is peer-blocked"
+    );
+}
+
+#[test]
+fn the_known_bot_exemption_does_not_outrank_a_peer_block() {
+    // The bot exemption is an automatic classification, and the
+    // origin node may have overridden it through its own bot-limited
+    // list (issue #437, R10).
+    let (limiter, cfgs) = limiter_with_sites(&["site"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, None);
+
+    let decision = limiter.check(
+        "site",
+        &cfgs["site"],
+        Some(client),
+        Some("googlebot"),
+        Some("/"),
+        ClientGeo::default(),
+    );
+    assert!(
+        matches!(decision, LimitDecision::PeerBlocked { .. }),
+        "a verified known bot is still answered 429, got {decision:?}"
+    );
+}
+
+#[test]
+fn a_peer_block_does_not_move_the_sites_counters() {
+    // The site's counters describe the local limiter's decisions. A
+    // peer block is the fleet's decision, and the request never
+    // reaches the counting steps (issue #437, R12).
+    let (limiter, cfgs) = limiter_with_sites(&["site"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, None);
+
+    limiter.check(
+        "site",
+        &cfgs["site"],
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+
+    let snap = limiter.snapshot_now();
+    let stat = snap
+        .sites
+        .iter()
+        .find(|s| s.site == "site")
+        .expect("the site is in the snapshot");
+    assert_eq!(stat.counted, 0, "the request was not counted");
+    assert_eq!(stat.throttled, 0, "the site's throttled counter stands");
+    assert_eq!(stat.req_over_events, 0);
+}
+
+#[test]
+fn a_peer_blocked_client_is_recorded_with_the_peer_source() {
+    // The operator has to be able to tell a block this node produced
+    // from a block the console handed down (issue #437, R13).
+    let (limiter, cfgs) = limiter_with_sites(&["site"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, None);
+
+    limiter.check(
+        "site",
+        &cfgs["site"],
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+
+    let snap = limiter.snapshot_now();
+    let row = snap
+        .blocked
+        .iter()
+        .find(|c| c.ip == client.to_string())
+        .expect("the client is listed");
+    assert_eq!(row.source, BlockSource::Peer);
+}
+
+#[test]
+fn a_locally_blocked_client_is_recorded_with_the_local_source() {
+    let (limiter, cfg) = limiter_with(policy(1, 0));
+    let client = ip(203, 0, 113, 8);
+    for _ in 0..3 {
+        limiter.check(
+            "site",
+            &cfg,
+            Some(client),
+            None,
+            Some("/"),
+            ClientGeo::default(),
+        );
+    }
+
+    let snap = limiter.snapshot_now();
+    let row = snap
+        .blocked
+        .iter()
+        .find(|c| c.ip == client.to_string())
+        .expect("the client is listed");
+    assert_eq!(row.source, BlockSource::Local);
+}
+
+#[test]
+fn the_report_records_are_per_site() {
+    // The report carries the per-site record, not the merged
+    // cross-site view: the evidence behind a block is a per-site
+    // event, and the merged view names the site that rejected the
+    // client *last* (issue #437, R2).
+    let limiter = RateLimiter::new();
+    let mut configs = HashMap::new();
+    for name in ["a", "b"] {
+        configs.insert(name.to_string(), Arc::new(config(policy(1, 0))));
+    }
+    limiter.reconfigure(&configs);
+    let client = ip(203, 0, 113, 9);
+    for site in ["a", "b"] {
+        let cfg = configs[site].clone();
+        // The first request is counted, the second one trips the
+        // limit: the client is rejected on **both** sites.
+        for _ in 0..2 {
+            limiter.check(
+                site,
+                &cfg,
+                Some(client),
+                None,
+                Some("/"),
+                ClientGeo::default(),
+            );
+        }
+    }
+
+    let records = limiter.local_blocked_records();
+    let mut sites: Vec<&str> = records.iter().map(|r| r.site.as_str()).collect();
+    sites.sort();
+    assert_eq!(sites, vec!["a", "b"], "one record per site: {records:?}");
+}
+
+#[test]
+fn a_peer_block_is_never_reported_back() {
+    // A peer block reported back would be dispatched again, and the
+    // fleet would keep re-blocking a client it has already blocked
+    // (issue #437, R4).
+    let (limiter, cfgs) = limiter_with_sites(&["site"]);
+    let client = ip(203, 0, 113, 7);
+    limiter
+        .peer_blocks()
+        .push(client, "site".into(), lease(600), 429, None);
+    limiter.check(
+        "site",
+        &cfgs["site"],
+        Some(client),
+        None,
+        Some("/"),
+        ClientGeo::default(),
+    );
+
+    // The peer block is not in the report at all: the record
+    // the reporter sends is a local one by construction.
+    let records = limiter.local_blocked_records();
+    assert!(
+        !records.iter().any(|r| r.ip == client),
+        "a peer block is never reported back: {records:?}"
+    );
+}
+
+#[test]
+fn the_report_record_carries_the_sites_own_counters() {
+    let (limiter, cfg) = limiter_with(policy(1, 0));
+    let client = ip(203, 0, 113, 11);
+    for _ in 0..3 {
+        limiter.check(
+            "site",
+            &cfg,
+            Some(client),
+            None,
+            Some("/"),
+            ClientGeo::default(),
+        );
+    }
+
+    let records = limiter.local_blocked_records();
+    let record = records
+        .iter()
+        .find(|r| r.ip == client)
+        .expect("the client is listed");
+    assert_eq!(record.site, "site");
+    assert_eq!(record.status, 429, "the verdict of the last rejection");
+    assert_eq!(record.throttled, 2, "the site's own counter");
+    assert_eq!(record.rule_blocks, 0);
 }

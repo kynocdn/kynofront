@@ -138,6 +138,18 @@ pub fn blocked_rows(app: &Arc<App>, lang: Lang) -> Vec<BlockedRow> {
             user_agent: c.user_agent.clone(),
             rule_blocks: c.rule_blocks,
             throttled: c.throttled,
+            // Where the block came from — the local limiter or a peer
+            // the KynoCDN Console handed down (issue #437). The wording
+            // comes from the catalog, never from Rust.
+            source: match c.source {
+                pangolin_core::ratelimit::BlockSource::Local => {
+                    lang.t("dashboard.blocked.source_local").into_owned()
+                }
+                pangolin_core::ratelimit::BlockSource::Peer => {
+                    lang.t("dashboard.blocked.source_peer").into_owned()
+                }
+            },
+            source_key: c.source.as_str(),
             last_seen: lang.tf("time.seconds_ago", [("n", c.last_seen_secs)]),
         })
         .collect()

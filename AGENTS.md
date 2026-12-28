@@ -25,6 +25,11 @@ Use these terms consistently across code, documentation, and the admin UI.
   gateway. Lives in `crates/tun/`.
 - **tunnel node** — a client registration on a gateway, represented by
   a row in the `tun` table whether the client is online or offline.
+- **peer block** — a block the KynoCDN Console handed down: "this client
+  address is blocked on this site until this moment". A fleet decision,
+  not a local policy. Lives in
+  `crates/pangolin-core/src/peer_blocks.rs`; see
+  [peer blocks](docs/design/peer-blocks.md).
 
 ## Design principles
 
