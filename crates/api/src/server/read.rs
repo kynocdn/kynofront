@@ -9,9 +9,9 @@ use chrono::NaiveDate;
 use super::paging::Page;
 use super::{ApiResponse, Ctx};
 use crate::dto::views::{
-    BadbotsSettingsView, DnsProviderView, InstanceView, ProviderStatusView, ProvidersView,
-    SiteOriginAllowView, SiteProviderView, SiteRateLimitBotsView, SiteRateLimitView, TunView,
-    TunnelNodeView,
+    BadbotsSettingsView, DnsProviderView, InstanceView, PeerBlockView, ProviderStatusView,
+    ProvidersView, SiteOriginAllowView, SiteProviderView, SiteRateLimitBotsView, SiteRateLimitView,
+    TunView, TunnelNodeView,
 };
 use crate::protocol::error::ApiError;
 
@@ -64,6 +64,39 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         capabilities: super::CAPABILITIES.to_vec(),
     };
     ApiResponse::json_of(200, &view)
+}
+
+// ── The peer blocks (issue #437) ────────────────────────────────────────
+
+/// The peer blocks the node holds, as the console reads them back.
+///
+/// The list is the node's own snapshot of what the console pushed: the
+/// console reconciles against it after a reconnect, because the
+/// store is in memory and a restart empties it.
+pub fn peer_block_views(store: &pangolin_core::peer_blocks::PeerBlockList) -> Vec<PeerBlockView> {
+    store
+        .list()
+        .into_iter()
+        .map(|block| PeerBlockView {
+            ip: block.ip.to_string(),
+            site: block.site,
+            expires_at: block.expires_at_wall,
+            status: block.status,
+            source_node: block.source_node.as_ref().map(|n| n.to_string()),
+            reported_at: block.reported_at_wall,
+        })
+        .collect()
+}
+
+/// `GET /api/v1/peer_blocks` — the peer blocks the node holds.
+pub async fn list_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
+    let page = match Page::from_ctx(ctx) {
+        Ok(page) => page,
+        Err(err) => return ApiResponse::error(&err),
+    };
+    let views = peer_block_views(ctx.state.app.rate_limiter.peer_blocks());
+    let items = page.slice(&views);
+    ApiResponse::json_of(200, &items)
 }
 
 // ── The certificates (issue #371) ───────────────────────────────────────

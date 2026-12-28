@@ -8,11 +8,11 @@ pub mod views;
 pub mod write;
 
 pub use views::{
-    BadbotsSettingsView, DnsProviderView, InstanceView, ProviderStatusView, ProvidersView,
-    SiteOriginAllowView, SiteProviderView, SiteRateLimitBotsView, SiteRateLimitView, TunView,
-    TunnelNodeView,
+    BadbotsSettingsView, DnsProviderView, InstanceView, PeerBlockView, ProviderStatusView,
+    ProvidersView, SiteOriginAllowView, SiteProviderView, SiteRateLimitBotsView, SiteRateLimitView,
+    TunView, TunnelNodeView,
 };
 pub use write::{
-    BadbotsConfigDto, Credential, DnsProviderDto, DomainDto, IpRuleDto, Params, RateLimitDto,
-    SiteDto, SiteProviderDto, SystemConfigDto, TunDto, encode_form,
+    BadbotsConfigDto, Credential, DnsProviderDto, DomainDto, IpRuleDto, Params, PeerBlockBatchDto,
+    PeerBlockDto, RateLimitDto, SiteDto, SiteProviderDto, SystemConfigDto, TunDto, encode_form,
 };

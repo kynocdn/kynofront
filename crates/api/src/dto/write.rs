@@ -746,6 +746,46 @@ fn write_credential(p: &mut Params, field: &str, clear_field: &str, value: Optio
     }
 }
 
+// ── Peer blocks (issue #437) ──────────────────────────────────────────────
+
+/// The body of `POST /api/v1/peer_blocks` — a batch upsert.
+///
+/// The dispatch is **incremental**: only the entries in the body are
+/// touched, and an entry the body omits is left alone. The body is
+/// the whole set of *changes*, not the whole set of blocks.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerBlockBatchDto {
+    /// The blocks to store.
+    #[serde(default)]
+    pub blocks: Vec<PeerBlockDto>,
+}
+
+/// One peer block the KynoCDN Console pushes down.
+///
+/// Every field but the two optional ones is read as a **string**, so
+/// a value that does not parse is a `422` naming the offending
+/// entry — not a `400` that names the body as a whole.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerBlockDto {
+    /// The client address.
+    #[serde(default)]
+    pub ip: Option<String>,
+    /// The site the block applies to.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// The end of the lease, RFC-3339.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// The verdict the reporting node gave — informational.
+    #[serde(default)]
+    pub status: Option<u16>,
+    /// The node that reported the block — shown to the operator.
+    #[serde(default)]
+    pub source_node: Option<String>,
+}
+
 /// Encode a parameter map as `application/x-www-form-urlencoded`.
 ///
 /// The admin's parsers read a form-encoded body, so the two parsers

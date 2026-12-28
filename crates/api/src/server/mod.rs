@@ -251,6 +251,14 @@ async fn dispatch(ctx: Ctx<'_>) -> ApiResponse {
             }
         }
 
+        // ── The peer blocks (issue #437) ───────────────────────────
+        // The console dispatches the fleet's decisions down the
+        // channel: a batch upsert, a paged read-back and an
+        // idempotent revoke.
+        ("POST", ["peer_blocks"]) => write::upsert_peer_blocks(&ctx).await,
+        ("GET", ["peer_blocks"]) => read::list_peer_blocks(&ctx).await,
+        ("DELETE", ["peer_blocks", site, ip]) => write::delete_peer_block(&ctx, site, ip).await,
+
         // ── The per-site rate limits ───────────────────────────────
         ("GET", ["site_rate_limits"]) => read::list_site_rate_limits(&ctx).await,
         ("GET", ["site_rate_limits", site]) => read::get_site_rate_limit(&ctx, site).await,
@@ -330,4 +338,5 @@ pub const CAPABILITIES: &[&str] = &[
     "logs",
     "reload",
     "certs",
+    "peer_blocks",
 ];
