@@ -27,6 +27,7 @@ use crate::i18n::Lang;
 use bytes::Bytes;
 use http::{Response, StatusCode};
 use http_body_util::Full;
+use pangolin_core::credential::Secret;
 use pangolin_core::{App, SystemConfig};
 
 use super::helpers::ok_html_no_store;
@@ -149,12 +150,31 @@ async fn render_page(
     // The IP reputation settings (issue #141) live in the database.
     // A read failure must not take the whole settings page down — the
     // card falls back to the documented defaults.
+    //
+    // The keys ride along with the page — but only on the tab that
+    // shows them. The four panels share one HTML document, so a
+    // credential written into every response would ride along in the
+    // page source, in the browser's history and in a screenshot of a
+    // tab that does not show it.
+    let show_keys = tab == TAB_REPUTATION;
+    // The console's credentials follow the same rule: they ride along
+    // with the page only on the tab that shows them. The four panels
+    // share one HTML document, so a credential written into every
+    // response would ride along in the page source, in the browser's
+    // history and in a screenshot of a tab that does not show it.
+    let show_console_keys = tab == TAB_DASHBOARD;
     let badbots = match app.badbots_settings().await {
         Ok(s) => BadbotsSettingsView {
             enabled: s.enabled,
             evidence_policy: s.evidence_policy.as_str(),
-            abuseipdb_key_configured: s.abuseipdb_api_key.is_some(),
-            crowdsec_key_configured: s.crowdsec_api_key.is_some(),
+            abuseipdb_api_key: show_keys
+                .then_some(s.abuseipdb_api_key)
+                .flatten()
+                .map(Secret::new),
+            crowdsec_api_key: show_keys
+                .then_some(s.crowdsec_api_key)
+                .flatten()
+                .map(Secret::new),
             updated_at: s.updated_at.to_rfc3339(),
             revision: s.revision,
             synced_revision: s.synced_revision,
@@ -164,8 +184,8 @@ async fn render_page(
             BadbotsSettingsView {
                 enabled: true,
                 evidence_policy: "lenient",
-                abuseipdb_key_configured: false,
-                crowdsec_key_configured: false,
+                abuseipdb_api_key: None,
+                crowdsec_api_key: None,
                 updated_at: String::new(),
                 revision: 0,
                 synced_revision: 0,
@@ -213,7 +233,7 @@ async fn render_page(
         revision: cfg.revision,
         synced_revision: cfg.synced_revision,
         badbots,
-        dashboard: console_view(console_row.as_ref(), messages.notice),
+        dashboard: console_view(console_row.as_ref(), messages.notice, show_console_keys),
         console_status: console_status(app.console_status(), console_row.as_ref()),
         active_tab: tab,
         error: messages.gateway,
@@ -269,9 +289,15 @@ async fn read_console_row(app: &Arc<App>) -> Option<pangolin_core::db::ApiConfig
 /// A gateway that has never been set up has no row yet — the card
 /// then shows the empty state and the operator has to restart the
 /// gateway once (the row is seeded on the first boot).
+///
+/// `show_credentials` says whether the page shows the credentials at
+/// all: they are written into the response only on the tab that
+/// displays them, and the fields carry an empty value everywhere else
+/// — the same rule the reputation keys follow.
 fn console_view(
     row: Option<&pangolin_core::db::ApiConfigRow>,
     notice: Option<String>,
+    show_credentials: bool,
 ) -> ConsoleApiView {
     // The node id is the machine's hostname, read at runtime
     // (issue #364) — it is not stored anywhere.
@@ -301,9 +327,17 @@ fn console_view(
                 node_id,
                 plaintext_remote: pangolin_core::credential::is_plaintext_remote(&console_api),
                 console_api,
-                node_key: row.node_key.clone(),
+                node_key: Secret::new(if show_credentials {
+                    row.node_key.clone()
+                } else {
+                    String::new()
+                }),
                 has_node_key,
-                access_token: row.access_token.clone(),
+                access_token: Secret::new(if show_credentials {
+                    row.access_token.clone()
+                } else {
+                    String::new()
+                }),
                 can_rotate,
                 // Whether the console manages this node (issue #423).
                 console_enabled: row.console_enabled,
@@ -314,9 +348,9 @@ fn console_view(
             node_id,
             console_api: pangolin_core::db::DEFAULT_CONSOLE_API.to_string(),
             plaintext_remote: false,
-            node_key: String::new(),
+            node_key: Secret::new(String::new()),
             has_node_key: false,
-            access_token: String::new(),
+            access_token: Secret::new(String::new()),
             can_rotate: false,
             console_enabled: false,
             notice,

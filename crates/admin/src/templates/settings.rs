@@ -12,6 +12,7 @@ use askama::Template;
 
 use crate::i18n::Lang;
 use pangolin_core::ChannelState;
+use pangolin_core::credential::Secret;
 
 use crate::routes::provider::ProviderRangeStatus;
 
@@ -182,19 +183,37 @@ pub struct LogDirsView {
 
 /// The IP reputation settings as the settings page renders them.
 ///
-/// The API keys are **not** part of this view: the form shows whether
-/// a key is configured and takes a new one to replace it. The stored
-/// key is never rendered back.
+/// The API keys **are** part of this view: the form shows the stored
+/// key in a masked field the operator can reveal, so a key that was
+/// pasted into the wrong field can be read back instead of being
+/// retyped from the provider's console.
+///
+/// The masking is a **display** concern — the field carries the true
+/// value and submits the true value.
+///
+/// The view carries the keys the page **renders**: the route leaves
+/// them empty on the tabs that do not show them, so a credential never
+/// rides along in a response that does not display it.
+///
+/// The keys are in cleartext, so they are wrapped in
+/// [`Secret`](pangolin_core::credential::Secret): the view can be
+/// logged, and the log carries a placeholder instead of the key. The
+/// type does the redacting — the view needs no `Debug` impl of its own.
 #[derive(Clone, Debug)]
 pub struct BadbotsSettingsView {
     /// Whether the reputation check runs.
     pub enabled: bool,
     /// The evidence policy — `"strict"` or `"lenient"`.
     pub evidence_policy: &'static str,
-    /// Whether an AbuseIPDB key is configured.
-    pub abuseipdb_key_configured: bool,
-    /// Whether a CrowdSec key is configured.
-    pub crowdsec_key_configured: bool,
+    /// The stored AbuseIPDB key, in cleartext — the field masks it.
+    ///
+    /// `None` when the page does not render it: the row carries no key,
+    /// or the page is not the reputation tab.
+    pub abuseipdb_api_key: Option<Secret>,
+    /// The stored CrowdSec key, in cleartext — the field masks it.
+    ///
+    /// `None` when the page does not render it.
+    pub crowdsec_api_key: Option<Secret>,
     /// RFC-3339 timestamp of the last successful update.
     pub updated_at: String,
     /// The node's own version of the reputation configuration
@@ -205,6 +224,26 @@ pub struct BadbotsSettingsView {
     pub synced_revision: i64,
 }
 
+impl BadbotsSettingsView {
+    /// The AbuseIPDB key as the field shows it — empty when the row
+    /// carries none.
+    pub fn abuseipdb_key(&self) -> &str {
+        self.abuseipdb_api_key
+            .as_ref()
+            .map(|k| k.expose_secret())
+            .unwrap_or_default()
+    }
+
+    /// The CrowdSec key as the field shows it — empty when the row
+    /// carries none.
+    pub fn crowdsec_key(&self) -> &str {
+        self.crowdsec_api_key
+            .as_ref()
+            .map(|k| k.expose_secret())
+            .unwrap_or_default()
+    }
+}
+
 /// The KynoCDN Console settings as the settings page renders them
 /// (issue #185, reworked by issue #262, reworked again by issue #364,
 /// issue #366, issue #368 and issue #423).
@@ -213,7 +252,13 @@ pub struct BadbotsSettingsView {
 /// be able to read the node key the gateway generated and the access
 /// token the console handed them. The page that carries them is
 /// served with `Cache-Control: no-store`.
-#[derive(Clone)]
+///
+/// The credentials are wrapped in
+/// [`Secret`](pangolin_core::credential::Secret): the view can be
+/// logged, and the log carries a placeholder instead of the
+/// credential. The type does the redacting — the view needs no `Debug`
+/// impl of its own.
+#[derive(Clone, Debug)]
 pub struct ConsoleApiView {
     /// The id this node is known by in the console: the machine's
     /// hostname, read at runtime.
@@ -231,12 +276,12 @@ pub struct ConsoleApiView {
     /// It is shown as **text**, not as a field: the operator cannot
     /// type a key any more (issue #368) — the gateway generates it,
     /// and the operator may only rotate it.
-    pub node_key: String,
+    pub node_key: Secret,
     /// Whether a node key is configured.
     pub has_node_key: bool,
     /// The organisation's access token, in cleartext — the enrolment
     /// token the KynoCDN Console issued.
-    pub access_token: String,
+    pub access_token: Secret,
     /// Whether the operator may rotate the node key.
     ///
     /// A rotation without an access token would lock the node out of
@@ -263,27 +308,6 @@ pub struct ConsoleApiView {
     /// of a save, a rotation or a manual reconnect travels in the
     /// query string of the redirect, and the panel reads it back.
     pub notice: Option<String>,
-}
-
-/// The view without the credentials.
-///
-/// The node key and the access token are in cleartext in this view, so
-/// a `{:?}` must not put either of them into a log line: every field
-/// but the two credentials is printed, and the credentials are
-/// reported as present or not.
-impl std::fmt::Debug for ConsoleApiView {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConsoleApiView")
-            .field("node_id", &self.node_id)
-            .field("console_api", &self.console_api)
-            .field("node_key", &"<redacted>")
-            .field("has_node_key", &self.has_node_key)
-            .field("access_token", &"<redacted>")
-            .field("can_rotate", &self.can_rotate)
-            .field("plaintext_remote", &self.plaintext_remote)
-            .field("notice", &self.notice)
-            .finish()
-    }
 }
 
 /// The KynoCDN Console channel's connection status, as the status block

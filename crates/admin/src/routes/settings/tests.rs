@@ -769,7 +769,7 @@ async fn the_dashboard_panel_has_a_masked_node_key_field() {
         "the node key field must be masked: {body}"
     );
     assert!(
-        body.contains(r#"data-mask-toggle="dashboard-node-key""#),
+        body.contains(r#"data-toggle-password="dashboard-node-key""#),
         "the node key must carry a reveal toggle: {body}"
     );
     assert!(
@@ -780,6 +780,81 @@ async fn the_dashboard_panel_has_a_masked_node_key_field() {
         body.contains(r#"form="dashboard-rotate-form""#),
         "the rotate button must point at its own form: {body}"
     );
+}
+
+/// The page shows one eye, not two.
+///
+/// The settings page used to carry two implementations of "reveal a
+/// credential": the eye the reputation keys brought and the text button
+/// the console panel had. One handler and one button shape serve every
+/// masked field now — so a page that shows a credential shows the same
+/// eye, and a page-local second implementation cannot creep back in.
+#[tokio::test]
+async fn the_dashboard_credentials_use_the_shared_eye() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+
+    let body = page_of(&app, Some(TAB_DASHBOARD)).await;
+    for id in ["dashboard-access-token", "dashboard-node-key"] {
+        assert!(
+            body.contains(&format!(r#"data-toggle-password="{id}""#)),
+            "the {id} field must carry the shared eye: {body}"
+        );
+    }
+    assert!(
+        body.contains(r#"aria-pressed="false""#),
+        "the eye must say that it is not pressed: {body}"
+    );
+    assert!(
+        body.contains(r#"data-eye-open"#),
+        "the eye must carry the open icon: {body}"
+    );
+    assert!(
+        body.contains(r#"data-eye-closed"#),
+        "the eye must carry the crossed-out icon: {body}"
+    );
+    assert!(
+        !body.contains("data-mask-toggle"),
+        "the page must not carry a second reveal implementation: {body}"
+    );
+}
+
+/// The console's credentials ride along on the console tab only.
+///
+/// The four panels share one HTML document, so a credential written
+/// into every response would ride along in the page source, in the
+/// browser's history and in a screenshot of a tab that does not show
+/// it.
+#[tokio::test]
+async fn the_console_credentials_are_not_rendered_on_the_other_tabs() {
+    let (app, _dir) = start().await;
+    seed_api_config(&app).await;
+    app.with_db_res(|db| {
+        pangolin_core::db::update_api_settings(
+            db,
+            Some("the-operator-node-key"),
+            Some("the-operator-access-token"),
+            Some("https://dash.example.com/"),
+            None,
+        )
+    })
+    .await
+    .expect("the row is written");
+
+    for tab in [
+        None,
+        Some(TAB_GATEWAY),
+        Some(TAB_LOGS),
+        Some(TAB_REPUTATION),
+    ] {
+        let body = page_of(&app, tab).await;
+        for secret in ["the-operator-node-key", "the-operator-access-token"] {
+            assert!(
+                !body.contains(secret),
+                "the {secret} must not be rendered on the {tab:?} tab: {body}"
+            );
+        }
+    }
 }
 
 /// Both credentials are masked, and the mask is a **display** concern:
@@ -2056,5 +2131,182 @@ async fn the_node_identity_explains_why_it_is_locked() {
                 .as_ref()
         ),
         "the identity group must say why it is locked: {identity}"
+    );
+}
+
+// ── The IP reputation panel ─────────────────────────────────────────────
+/// A gateway whose reputation row carries the provider keys.
+async fn start_with_reputation_keys(
+    abuseipdb: Option<&str>,
+    crowdsec: Option<&str>,
+) -> (Arc<App>, tempfile::TempDir) {
+    let (app, dir) = start().await;
+    let cfg = pangolin_core::BadbotsSettings {
+        enabled: true,
+        evidence_policy: pangolin_core::BadbotsEvidencePolicy::Lenient,
+        abuseipdb_api_key: abuseipdb.map(str::to_string),
+        crowdsec_api_key: crowdsec.map(str::to_string),
+        revision: 0,
+        synced_revision: 0,
+        updated_at: chrono::Utc::now(),
+    };
+    app.with_db_res(move |db| {
+        pangolin_core::db::update_badbots_config(db, &cfg, pangolin_core::ConfigWriteSource::Admin)
+    })
+    .await
+    .expect("the row is written");
+    (app, dir)
+}
+
+/// The stored AbuseIPDB key.
+async fn stored_abuseipdb_key(app: &Arc<App>) -> Option<String> {
+    app.badbots_settings()
+        .await
+        .expect("the row is readable")
+        .abuseipdb_api_key
+}
+
+/// The panel shows the stored keys in **masked** fields: the operator
+/// can read them back — the keys belong to providers whose console the
+/// operator may not have open — and the browser does not show them
+/// until the operator asks for it.
+#[tokio::test]
+async fn the_reputation_panel_shows_the_stored_keys_in_masked_fields() {
+    let (app, _dir) =
+        start_with_reputation_keys(Some("the-abuseipdb-key"), Some("the-crowdsec-key")).await;
+
+    let body = page_of(&app, Some(TAB_REPUTATION)).await;
+
+    for (name, id, value) in [
+        (
+            "badbots_abuseipdb_api_key",
+            "badbots-abuseipdb-key",
+            "the-abuseipdb-key",
+        ),
+        (
+            "badbots_crowdsec_api_key",
+            "badbots-crowdsec-key",
+            "the-crowdsec-key",
+        ),
+    ] {
+        assert!(
+            body.contains(&format!(r#"type="password" name="{name}""#)),
+            "the {name} field must be masked: {body}"
+        );
+        assert!(
+            body.contains(&format!(r#"id="{id}""#)),
+            "the {name} field must be on the page: {body}"
+        );
+        assert!(
+            body.contains(&format!(r#"value="{value}""#)),
+            "the {name} field must carry the stored key: {body}"
+        );
+        assert!(
+            body.contains(&format!(r#"data-toggle-password="{id}""#)),
+            "the {name} field must carry the eye that reveals it: {body}"
+        );
+    }
+}
+
+/// The page carries the value the field rendered in a hidden field as
+/// well: the server compares the two, and a field that still holds
+/// what the page rendered is not a change.
+#[tokio::test]
+async fn the_reputation_panel_carries_the_rendered_key_in_a_hidden_field() {
+    let (app, _dir) = start_with_reputation_keys(Some("the-abuseipdb-key"), None).await;
+
+    let body = page_of(&app, Some(TAB_REPUTATION)).await;
+
+    assert!(
+        body.contains(r#"name="badbots_abuseipdb_key_rendered" value="the-abuseipdb-key""#),
+        "the rendered key must travel with the page: {body}"
+    );
+}
+
+/// The keys ride along on the reputation tab only: the four panels
+/// share one HTML document, so a key would ride along in the response
+/// of a tab that does not display it — in the page source, in the
+/// browser's history, in a screenshot of the gateway tab.
+#[tokio::test]
+async fn the_reputation_keys_are_not_rendered_on_the_other_tabs() {
+    let (app, _dir) =
+        start_with_reputation_keys(Some("the-abuseipdb-key"), Some("the-crowdsec-key")).await;
+
+    for tab in [None, Some(TAB_GATEWAY), Some(TAB_LOGS), Some(TAB_DASHBOARD)] {
+        let body = page_of(&app, tab).await;
+        for key in ["the-abuseipdb-key", "the-crowdsec-key"] {
+            assert!(
+                !body.contains(key),
+                "the {key} must not be rendered on the {tab:?} tab: {body}"
+            );
+        }
+    }
+}
+
+/// The field carries the true value, so a save that changes nothing
+/// else posts the key back — and the key survives it.
+#[tokio::test]
+async fn saving_the_reputation_panel_keeps_the_stored_key() {
+    let (app, _dir) = start_with_reputation_keys(Some("the-abuseipdb-key"), None).await;
+
+    let resp = crate::routes::badbots::handle_update_badbots(
+        &app,
+        "csrf",
+        b"badbots_enabled=true&badbots_evidence_policy=lenient\
+          &badbots_abuseipdb_api_key=the-abuseipdb-key\
+          &badbots_abuseipdb_key_rendered=the-abuseipdb-key",
+        Lang::En,
+    )
+    .await
+    .expect("the form is handled");
+
+    assert_eq!(resp.status().as_u16(), 302, "the save redirects");
+    assert_eq!(
+        stored_abuseipdb_key(&app).await.as_deref(),
+        Some("the-abuseipdb-key"),
+        "the key must survive a save that did not touch it"
+    );
+}
+
+/// A page that was rendered before the key was rotated must not write
+/// the old key back: the field still holds what the page rendered, so
+/// the stored key stands.
+#[tokio::test]
+async fn a_stale_reputation_page_does_not_revert_a_rotated_key() {
+    let (app, _dir) = start_with_reputation_keys(Some("the-abuseipdb-key"), None).await;
+
+    // The KynoCDN Console rotates the key while the page is open.
+    app.with_db_res(|db| {
+        let row = pangolin_core::db::get_badbots_config(db).expect("the row is readable");
+        let rotated = pangolin_core::BadbotsSettings {
+            abuseipdb_api_key: Some("the-rotated-key".into()),
+            ..row
+        };
+        pangolin_core::db::update_badbots_config(
+            db,
+            &rotated,
+            pangolin_core::ConfigWriteSource::Dashboard,
+        )
+    })
+    .await
+    .expect("the row is written");
+
+    // The operator saves something else on the stale page.
+    let resp = crate::routes::badbots::handle_update_badbots(
+        &app,
+        "csrf",
+        b"badbots_enabled=false&badbots_evidence_policy=lenient\
+          &badbots_abuseipdb_api_key=the-abuseipdb-key\
+          &badbots_abuseipdb_key_rendered=the-abuseipdb-key",
+        Lang::En,
+    )
+    .await
+    .expect("the form is handled");
+
+    assert_eq!(resp.status().as_u16(), 302, "the save redirects");
+    assert_eq!(
+        stored_abuseipdb_key(&app).await.as_deref(),
+        Some("the-rotated-key"),
+        "the rotated key must survive a save from a stale page"
     );
 }

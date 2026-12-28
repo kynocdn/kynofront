@@ -7,11 +7,22 @@
 //! KynoCDN Console edit the `badbots_config` singleton row, and the
 //! gateway rebuilds the library from it.
 //!
-//! The key fields are write-only. The form shows whether a key is
-//! configured and takes a new one to replace it; the stored key is
-//! never rendered back into the page, and an empty field keeps the
-//! stored key instead of clearing it. Clearing a key is an explicit
-//! action — its own checkbox.
+//! The key fields carry the stored key: the settings page shows it in
+//! a masked field the operator can reveal, so a key can be read back
+//! instead of being retyped from the provider's console. The masking is
+//! a **display** concern — the field submits the true value. An empty
+//! field keeps the stored key instead of clearing it, and clearing a
+//! key is an explicit action — its own checkbox.
+//!
+//! A field that still carries what the page rendered is **not** a change:
+//! the page also carries that value in a hidden field, and the two
+//! together are what tells an untouched field from a typed one. Without
+//! that, a page left open while the key was rotated elsewhere would
+//! write the old key back the moment the operator saved anything else.
+//!
+//! The KynoCDN Console writes the row through the other flavour of the
+//! parser: it never sees a key, so it can only replace one it was given
+//! — and a key it does not mention keeps the stored one.
 
 use std::sync::Arc;
 
@@ -26,7 +37,8 @@ use crate::i18n::Lang;
 /// Parse the form-encoded body of the reputation form.
 ///
 /// `current` is the stored row: a key field that is empty keeps the
-/// stored key, and only the matching "clear" checkbox removes it.
+/// stored key, a key field that still carries what the page rendered
+/// keeps it as well, and only the matching "clear" checkbox removes it.
 /// A field the form does not carry keeps its stored value as well —
 /// this is the **merge** flavour, the one the admin form uses.
 ///
@@ -48,7 +60,9 @@ pub fn parse_badbots_form(
 /// check is on and the evidence bar is `lenient`. The credentials are
 /// the exception: a key the body does not mention **keeps the stored
 /// one**, because the KynoCDN Console only ever sees *whether* a key is
-/// configured and could not restore a key it never read.
+/// configured and could not restore a key it never read. A key the body
+/// does mention replaces the stored one — the console never sends the
+/// "rendered" field, so every key it sends counts as a change.
 pub fn parse_badbots_form_replaced(
     body: &[u8],
     current: &BadbotsSettings,
@@ -65,7 +79,8 @@ pub fn parse_badbots_form_replaced(
 ///
 /// `current` is the stored row. It is the fallback for the
 /// credentials in both flavours: a key the body does not mention
-/// keeps the stored one, because a credential is write-only.
+/// keeps the stored one — the KynoCDN Console never sees a key, and
+/// the admin form's empty field means "keep what is stored".
 fn parse_badbots_form_with(
     body: &[u8],
     current: &BadbotsSettings,
@@ -85,12 +100,14 @@ fn parse_badbots_form_with(
             body,
             "badbots_abuseipdb_api_key",
             "badbots_abuseipdb_clear",
+            "badbots_abuseipdb_key_rendered",
             current.abuseipdb_api_key.clone(),
         ),
         crowdsec_api_key: api_key(
             body,
             "badbots_crowdsec_api_key",
             "badbots_crowdsec_clear",
+            "badbots_crowdsec_key_rendered",
             current.crowdsec_api_key.clone(),
         ),
         revision: 0,
@@ -101,19 +118,32 @@ fn parse_badbots_form_with(
 
 /// The new value of a key field.
 ///
-/// Three rules, in this order:
+/// Four rules, in this order:
 ///
 /// * the "clear" checkbox is ticked → the key is removed;
-/// * the field carries a value → the key is replaced by it;
+/// * the field carries what the page rendered → the stored key is kept;
+/// * the field carries a new value → the key is replaced by it;
 /// * the field is empty → the stored key is kept.
 ///
-/// The stored key is never rendered back into the form, so an empty
-/// field is the normal case after a save — it must not silently
-/// delete the operator's credential. A field that carries nothing but
-/// whitespace counts as empty: it is a stray space in a password
+/// The second rule is what keeps a **stale page** from reverting a key
+/// another writer stored in the meantime. The field is prefilled with
+/// the stored key, so an untouched field posts the key the page
+/// rendered — and a key the operator never touched must not overwrite
+/// one that was rotated since the page was rendered. The hidden
+/// `rendered_field` carries the value the page rendered, and the
+/// comparison is what tells "the operator did not touch it" from "the
+/// operator typed this key".
+///
+/// An empty field counts as empty: it is a stray space in a password
 /// input, not an intent to remove the credential. Only the checkbox
 /// removes a key.
-fn api_key(body: &[u8], field: &str, clear_field: &str, current: Option<String>) -> Option<String> {
+fn api_key(
+    body: &[u8],
+    field: &str,
+    clear_field: &str,
+    rendered_field: &str,
+    current: Option<String>,
+) -> Option<String> {
     if param_bool(body, clear_field, false) {
         return None;
     }
@@ -121,10 +151,15 @@ fn api_key(body: &[u8], field: &str, clear_field: &str, current: Option<String>)
         Some(value) => {
             let trimmed = value.trim();
             if trimmed.is_empty() {
-                current
-            } else {
-                Some(trimmed.to_string())
+                return current;
             }
+            // The field still carries what the page rendered: the
+            // operator did not touch it, so the stored key stands.
+            let rendered = super::helpers::require_param(body, rendered_field).unwrap_or_default();
+            if trimmed == rendered.trim() {
+                return current;
+            }
+            Some(trimmed.to_string())
         }
         None => current,
     }

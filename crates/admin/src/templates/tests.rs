@@ -24,6 +24,7 @@ use crate::i18n::Lang;
 use askama::Template;
 use chrono::{Duration, Utc};
 use pangolin_core::ChannelState;
+use pangolin_core::credential::Secret;
 use pangolin_core::ratelimit::RateLimitPolicy;
 use pangolin_core::types::Domain;
 use pangolin_core::types::HostMode;
@@ -1251,8 +1252,8 @@ fn settings() -> String {
         badbots: BadbotsSettingsView {
             enabled: false,
             evidence_policy: "strict",
-            abuseipdb_key_configured: false,
-            crowdsec_key_configured: false,
+            abuseipdb_api_key: None,
+            crowdsec_api_key: None,
             updated_at: String::new(),
             revision: 0,
             synced_revision: 0,
@@ -1260,9 +1261,9 @@ fn settings() -> String {
         dashboard: ConsoleApiView {
             node_id: String::new(),
             console_api: String::new(),
-            node_key: String::new(),
+            node_key: Secret::new(String::new()),
             has_node_key: false,
-            access_token: String::new(),
+            access_token: Secret::new(String::new()),
             can_rotate: false,
             console_enabled: false,
             plaintext_remote: false,
@@ -1695,6 +1696,43 @@ fn the_not_found_page_is_a_whole_page() {
         html.contains("Site not found"),
         "the not-found page must carry its message: {html}"
     );
+}
+
+/// The settings views hold their credentials in cleartext, so they must
+/// not print them.
+///
+/// The credentials are wrapped in [`Secret`]: the view can be logged,
+/// and the log carries a placeholder instead of the key. The views
+/// carry no `Debug` impl of their own — the type does the redacting.
+#[test]
+fn the_settings_views_do_not_print_their_credentials() {
+    let reputation = BadbotsSettingsView {
+        enabled: true,
+        evidence_policy: "strict",
+        abuseipdb_api_key: Some(Secret::new("the-abuseipdb-key")),
+        crowdsec_api_key: Some(Secret::new("the-crowdsec-key")),
+        updated_at: String::new(),
+        revision: 0,
+        synced_revision: 0,
+    };
+    let printed = format!("{reputation:?}");
+    assert!(!printed.contains("the-abuseipdb-key"), "{printed}");
+    assert!(!printed.contains("the-crowdsec-key"), "{printed}");
+
+    let console = ConsoleApiView {
+        node_id: String::new(),
+        console_api: String::new(),
+        node_key: Secret::new("the-operator-node-key"),
+        has_node_key: true,
+        access_token: Secret::new("the-operator-access-token"),
+        can_rotate: true,
+        console_enabled: true,
+        plaintext_remote: false,
+        notice: None,
+    };
+    let printed = format!("{console:?}");
+    assert!(!printed.contains("the-operator-node-key"), "{printed}");
+    assert!(!printed.contains("the-operator-access-token"), "{printed}");
 }
 
 /// The site's domain page paints no overlay and no dialog.

@@ -14,9 +14,9 @@ fn current() -> BadbotsSettings {
 
 #[test]
 fn an_empty_key_field_keeps_the_stored_key() {
-    // The stored key is never rendered back into the form, so an
-    // empty field is the normal case after a save — it must not
-    // delete the operator's credential.
+    // The other tabs render the field empty — and the KynoCDN Console
+    // never sends a key at all — so an empty field is the normal case
+    // after a save: it must not delete the operator's credential.
     let parsed = parse_badbots_form(
         b"badbots_enabled=true&badbots_evidence_policy=lenient",
         &current(),
@@ -82,6 +82,93 @@ fn the_clear_checkbox_removes_the_stored_key() {
     )
     .expect("the form parses");
     assert_eq!(parsed.abuseipdb_api_key, None);
+}
+
+/// The "remove" checkbox wins over the prefilled field.
+///
+/// The field carries the stored key, so the form posts the key **and**
+/// the checkbox together. The checkbox is read first, or "Remove the
+/// stored key" would be a silent no-op.
+#[test]
+fn the_clear_checkbox_wins_over_a_prefilled_key() {
+    let parsed = parse_badbots_form(
+        b"badbots_enabled=true&badbots_evidence_policy=lenient\
+          &badbots_abuseipdb_api_key=stored-key\
+          &badbots_abuseipdb_key_rendered=stored-key\
+          &badbots_abuseipdb_clear=true",
+        &current(),
+    )
+    .expect("the form parses");
+    assert_eq!(parsed.abuseipdb_api_key, None);
+
+    let parsed = parse_badbots_form(
+        b"badbots_enabled=true&badbots_evidence_policy=lenient\
+          &badbots_crowdsec_api_key=stored-key\
+          &badbots_crowdsec_key_rendered=stored-key\
+          &badbots_crowdsec_clear=true",
+        &current(),
+    )
+    .expect("the form parses");
+    assert_eq!(parsed.crowdsec_api_key, None);
+}
+
+/// An untouched field is not a change.
+///
+/// The field is prefilled with the stored key, and the page carries
+/// that value in a hidden field as well. The two are equal, so the
+/// operator did not touch the key and the stored one stands.
+#[test]
+fn an_untouched_prefilled_key_keeps_the_stored_key() {
+    let parsed = parse_badbots_form(
+        b"badbots_enabled=true&badbots_evidence_policy=lenient\
+          &badbots_abuseipdb_api_key=stored-key\
+          &badbots_abuseipdb_key_rendered=stored-key",
+        &current(),
+    )
+    .expect("the form parses");
+    assert_eq!(parsed.abuseipdb_api_key.as_deref(), Some("stored-key"));
+}
+
+/// A stale page must not revert a key that was rotated elsewhere.
+///
+/// The page was rendered with the old key; the KynoCDN Console stored a
+/// new one in the meantime; the operator saves something else. The
+/// untouched field posts the old key, and the old key must not become
+/// the stored one again.
+#[test]
+fn a_stale_page_does_not_revert_a_rotated_key() {
+    let rotated = BadbotsSettings {
+        abuseipdb_api_key: Some("rotated-key".into()),
+        ..current()
+    };
+    let parsed = parse_badbots_form(
+        b"badbots_enabled=true&badbots_evidence_policy=lenient\
+          &badbots_abuseipdb_api_key=stored-key\
+          &badbots_abuseipdb_key_rendered=stored-key",
+        &rotated,
+    )
+    .expect("the form parses");
+    assert_eq!(
+        parsed.abuseipdb_api_key.as_deref(),
+        Some("rotated-key"),
+        "the rotated key must survive a save that did not touch it"
+    );
+}
+
+/// A key the operator typed replaces the stored one.
+///
+/// The typed value differs from what the page rendered, so it counts as
+/// a change — even when it is the CrowdSec field.
+#[test]
+fn a_typed_key_replaces_the_stored_one_even_next_to_its_rendered_value() {
+    let parsed = parse_badbots_form(
+        b"badbots_enabled=true&badbots_evidence_policy=lenient\
+          &badbots_crowdsec_api_key=new-key\
+          &badbots_crowdsec_key_rendered=stored-key",
+        &current(),
+    )
+    .expect("the form parses");
+    assert_eq!(parsed.crowdsec_api_key.as_deref(), Some("new-key"));
 }
 
 #[test]
