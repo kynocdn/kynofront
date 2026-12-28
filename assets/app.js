@@ -28,7 +28,7 @@
   // page that loads this script extends the base layout, which writes
   // the dictionary into `window.__PANGOLIN_I18N`; the empty object is
   // only a guard for a page that does not.
-  var I18N = window.__PANGOLIN_I18N || {};
+  const I18N = window.__PANGOLIN_I18N || {};
 
   // ── Language switcher ──────────────────────────────────────────────────
   // The switcher's forms carry a hidden `next` field. Filling it with
@@ -37,10 +37,10 @@
   // field stays empty and the server falls back to `/` — the language
   // still changes.
   function fillLangSwitcherNext() {
-    var loc = window.location || {};
-    var next = (loc.pathname || '/') + (loc.search || '');
-    var fields = document.querySelectorAll('input[data-lang-next]');
-    for (var i = 0; i < fields.length; i++) {
+    const loc = window.location || {};
+    const next = (loc.pathname || '/') + (loc.search || '');
+    const fields = document.querySelectorAll('input[data-lang-next]');
+    for (let i = 0; i < fields.length; i++) {
       fields[i].value = next;
     }
   }
@@ -62,7 +62,7 @@
   // whose `aria-expanded` is kept in sync and the one the focus goes
   // back to — a page that carries a second toggle would otherwise
   // report a stale state on the button that was not pressed.
-  var navToggleButton = null;
+  let navToggleButton = null;
 
   function navPanel() {
     return document.querySelector('[data-nav-panel]');
@@ -79,28 +79,28 @@
   function setNavOpen(panel, toggle, open) {
     if (panel) panel.classList.toggle('hidden', !open);
     if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    var backdrop = navBackdrop();
+    const backdrop = navBackdrop();
     if (backdrop) backdrop.classList.toggle('hidden', !open);
   }
 
   function closeNav() {
-    var panel = navPanel();
+    const panel = navPanel();
     if (!panel || panel.classList.contains('hidden')) return;
-    var toggle = navToggleButton || navToggle();
+    const toggle = navToggleButton || navToggle();
     setNavOpen(panel, toggle, false);
     if (toggle && toggle.focus) toggle.focus();
     navToggleButton = null;
   }
 
   document.addEventListener('click', function (e) {
-    var target = e.target;
+    const target = e.target;
     if (target && target.closest && target.closest('[data-nav-backdrop]')) {
       closeNav();
       return;
     }
-    var btn = target && target.closest ? target.closest('[data-nav-toggle]') : null;
+    const btn = target && target.closest ? target.closest('[data-nav-toggle]') : null;
     if (!btn) return;
-    var panel = navPanel();
+    const panel = navPanel();
     if (!panel) return;
     navToggleButton = btn;
     setNavOpen(panel, btn, panel.classList.contains('hidden'));
@@ -120,7 +120,7 @@
   // stays collapsed. Below the breakpoint the overlay drawer is
   // always the full panel: a collapsed drawer would hide the labels
   // the operator opened it to read.
-  var NAV_COLLAPSE_KEY = 'pangolin.nav.collapsed';
+  const NAV_COLLAPSE_KEY = 'pangolin.nav.collapsed';
 
   function navCollapseButton() {
     return document.querySelector('[data-nav-collapse]');
@@ -132,7 +132,7 @@
 
   function readNavCollapsed() {
     try {
-      var stored = window.localStorage.getItem(NAV_COLLAPSE_KEY);
+      const stored = window.localStorage.getItem(NAV_COLLAPSE_KEY);
       // No stored choice: the rail opens collapsed.
       if (stored === null) return true;
       return stored === '1';
@@ -148,34 +148,34 @@
   }
 
   function setNavCollapsed(on) {
-    var panel = navPanel();
+    const panel = navPanel();
     if (!panel) return;
-    var collapsed = !!on && navIsWide();
+    const collapsed = !!on && navIsWide();
     panel.classList.toggle('lg:w-16', collapsed);
     panel.classList.toggle('lg:w-64', !collapsed);
-    var marks = panel.querySelectorAll('[data-nav-label], [data-nav-group]');
-    for (var i = 0; i < marks.length; i++) {
+    const marks = panel.querySelectorAll('[data-nav-label], [data-nav-group]');
+    for (let i = 0; i < marks.length; i++) {
       marks[i].classList.toggle('lg:hidden', collapsed);
     }
-    var items = panel.querySelectorAll('[data-nav-item]');
-    for (var j = 0; j < items.length; j++) {
+    const items = panel.querySelectorAll('[data-nav-item]');
+    for (let j = 0; j < items.length; j++) {
       items[j].classList.toggle('lg:justify-center', collapsed);
     }
-    var btn = navCollapseButton();
+    const btn = navCollapseButton();
     if (btn) {
       btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      var label = collapsed
+      const label = collapsed
         ? btn.getAttribute('data-label-expand')
         : btn.getAttribute('data-label-collapse');
       if (label) btn.setAttribute('aria-label', label);
-      var text = btn.querySelector('[data-nav-label]');
+      const text = btn.querySelector('[data-nav-label]');
       if (text && label) text.textContent = label;
       // The control sits on the divider: collapsed the rail is
       // 64 pixels, expanded it is 256, and the chevron points
       // toward the action.
       btn.classList.toggle('left-16', collapsed);
       btn.classList.toggle('left-64', !collapsed);
-      var icon = btn.querySelector('[data-nav-collapse-icon]');
+      const icon = btn.querySelector('[data-nav-collapse-icon]');
       if (icon) icon.classList.toggle('rotate-180', !collapsed);
     }
     syncNavSections(collapsed);
@@ -185,33 +185,33 @@
   // stays open and the icons stay reachable. An expanded rail keeps
   // one section open: the one that holds the current page.
   function syncNavSections(collapsed) {
-    var panel = navPanel();
+    const panel = navPanel();
     if (!panel || !panel.querySelectorAll) return;
-    var sections = panel.querySelectorAll('[data-nav-section]');
+    const sections = panel.querySelectorAll('[data-nav-section]');
     if (!sections.length) return;
     if (collapsed) {
-      for (var i = 0; i < sections.length; i++) sections[i].open = true;
+      for (let i = 0; i < sections.length; i++) sections[i].open = true;
       return;
     }
-    var current = panel.querySelector('[aria-current="page"]');
-    for (var j = 0; j < sections.length; j++) {
-      var owns = !!(current && sections[j].contains && sections[j].contains(current));
+    const current = panel.querySelector('[aria-current="page"]');
+    for (let j = 0; j < sections.length; j++) {
+      const owns = !!(current && sections[j].contains && sections[j].contains(current));
       sections[j].open = owns;
     }
   }
 
   document.addEventListener('toggle', function (e) {
-    var section = e.target;
+    const section = e.target;
     if (!section || !section.getAttribute || section.getAttribute('data-nav-section') === null) return;
-    var panel = navPanel();
-    var collapsed = !!(panel && panel.classList.contains('lg:w-16') && navIsWide());
+    const panel = navPanel();
+    const collapsed = !!(panel && panel.classList.contains('lg:w-16') && navIsWide());
     if (collapsed) {
       section.open = true;
       return;
     }
     if (!section.open || !panel || !panel.querySelectorAll) return;
-    var sections = panel.querySelectorAll('[data-nav-section]');
-    for (var i = 0; i < sections.length; i++) {
+    const sections = panel.querySelectorAll('[data-nav-section]');
+    for (let i = 0; i < sections.length; i++) {
       if (sections[i] !== section) sections[i].open = false;
     }
   }, true);
@@ -219,10 +219,10 @@
   setNavCollapsed(readNavCollapsed());
 
   document.addEventListener('click', function (e) {
-    var target = e.target;
-    var btn = target && target.closest ? target.closest('[data-nav-collapse]') : null;
+    const target = e.target;
+    const btn = target && target.closest ? target.closest('[data-nav-collapse]') : null;
     if (!btn) return;
-    var next = !readNavCollapsed();
+    const next = !readNavCollapsed();
     writeNavCollapsed(next);
     setNavCollapsed(next);
   });
@@ -236,8 +236,8 @@
   // Change `theme.screens.lg` in tailwind.config.js and this number
   // together.
   if (window.matchMedia) {
-    var wide = window.matchMedia('(min-width: 1024px)');
-    var onWidthChange = function () {
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const onWidthChange = function () {
       if (wide.matches) closeNav();
       setNavCollapsed(readNavCollapsed());
     };
@@ -247,12 +247,12 @@
 
   // ── DNS kind radiogroup sync ──────────────────────────────────────────
   function syncKindPanels() {
-    var group = document.querySelector('[data-kind-group]');
+    const group = document.querySelector('[data-kind-group]');
     if (!group) return;
-    var cur = group.querySelector('input[name="kind"]:checked');
-    var v = cur ? cur.value : null;
+    const cur = group.querySelector('input[name="kind"]:checked');
+    const v = cur ? cur.value : null;
     document.querySelectorAll('[data-kind-panel]').forEach(function (p) {
-      var isActive = p.dataset.kindPanel === v;
+      const isActive = p.dataset.kindPanel === v;
       p.classList.toggle('hidden', !isActive);
       // Disable inputs in inactive panels so:
       //   (1) browsers don't block submit with `required` fields the user
@@ -281,9 +281,9 @@
   // console is enabled: a node with the console off does not dial at
   // all (crates/ngx/src/console_client.rs).
   function syncConsoleControls() {
-    var toggle = document.querySelector('[data-console-toggle]');
+    const toggle = document.querySelector('[data-console-toggle]');
     if (!toggle) return;
-    var enabled = toggle.checked;
+    const enabled = toggle.checked;
     document.querySelectorAll('[data-console-off]').forEach(function (el) {
       // The control's own reason to be disabled has to survive the
       // switch: the rotate button is disabled when the stored access
@@ -300,13 +300,13 @@
       }
       el.disabled = !enabled || el.dataset.consoleOriginalDisabled === '1';
     });
-    var group = document.querySelector('[data-console-identity]');
+    const group = document.querySelector('[data-console-identity]');
     if (group) group.classList.toggle('opacity-60', !enabled);
-    var hint = document.querySelector('[data-console-locked-hint]');
+    const hint = document.querySelector('[data-console-locked-hint]');
     if (hint) hint.hidden = enabled;
   }
   document.addEventListener('change', function (e) {
-    var target = e.target;
+    const target = e.target;
     if (target && target.matches && target.matches('[data-console-toggle]')) {
       syncConsoleControls();
     }
@@ -315,41 +315,67 @@
 
   // ── Secret-field show/hide ────────────────────────────────────────────
   // The button is the eye of a masked field: it flips the field between
-  // `password` and `text`. A field that carries the two eye icons says
-  // which state it is in — the open eye while the value is hidden, the
-  // crossed-out eye while it is readable. The pair is optional: a
-  // button that carries one icon keeps it.
-  document.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-toggle-password]');
+  // `password` and `text`. The eye carries the two icons that say which
+  // state it is in — the open eye while the value is hidden, the
+  // crossed-out eye while it is readable. The eye is one component
+  // (`components/_secret_field.html`), so every masked field in the
+  // admin UI wears the same one, and this handler is the only place
+  // that moves it.
+  function setSecretVisible(input, visible) {
+    input.type = visible ? 'text' : 'password';
+    const btn = document.querySelector(
+      '[data-toggle-password="' + input.id + '"]'
+    );
     if (!btn) return;
-    var el = document.getElementById(btn.dataset.togglePassword);
+    btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+    const open = btn.querySelector('[data-eye-open]');
+    const closed = btn.querySelector('[data-eye-closed]');
+    if (open) open.classList.toggle('hidden', visible);
+    if (closed) closed.classList.toggle('hidden', !visible);
+  }
+
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-toggle-password]');
+    if (!btn) return;
+    const el = document.getElementById(btn.dataset.togglePassword);
     if (!el) return;
-    var hidden = el.type === 'password';
-    el.type = hidden ? 'text' : 'password';
-    btn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
-    var open = btn.querySelector('[data-eye-open]');
-    var closed = btn.querySelector('[data-eye-closed]');
-    if (open && closed) {
-      open.classList.toggle('hidden', hidden);
-      closed.classList.toggle('hidden', !hidden);
+    setSecretVisible(el, el.type === 'password');
+  });
+
+  // ── Secret-field: typing replaces the value ──────────────────────────
+  // A prefilled secret is easy to damage: a click into the field puts
+  // the caret at the end, and the next keystroke appends to the stored
+  // key instead of replacing it. The field selects its content when it
+  // takes the focus, so typing replaces the key — and a click that
+  // selects the whole value is what an operator copies from anyway.
+  document.addEventListener('focusin', function (e) {
+    const el = e.target;
+    if (el && el.matches && el.matches('[data-secret-field]')) {
+      el.select();
     }
   });
 
   // ── Secret-field mask ↔ replace toggle ────────────────────────────────
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-show-replace]')) {
-      var mask = e.target.closest('[data-secret-mask]');
+      const mask = e.target.closest('[data-secret-mask]');
       if (!mask) return;
       mask.querySelector('[data-mask-view]').classList.add('hidden');
       mask.querySelector('[data-replace-view]').classList.remove('hidden');
     }
     if (e.target.closest('[data-show-mask]')) {
-      var mask2 = e.target.closest('[data-secret-mask]');
+      const mask2 = e.target.closest('[data-secret-mask]');
       if (!mask2) return;
       mask2.querySelector('[data-mask-view]').classList.remove('hidden');
       mask2.querySelector('[data-replace-view]').classList.add('hidden');
-      var input = mask2.querySelector('input[name]');
-      if (input) input.value = '';
+      const input = mask2.querySelector('input[name]');
+      if (input) {
+        input.value = '';
+        // The field goes back to the mask view: it must be masked
+        // again, or the eye keeps claiming that it reveals a value
+        // that is not there any more.
+        setSecretVisible(input, false);
+      }
     }
   });
 
@@ -360,7 +386,7 @@
   // markup.
   function setTestResult(resultEl, kind, msg) {
     if (!resultEl) return;
-    var box = document.createElement('div');
+    const box = document.createElement('div');
     box.className =
       kind === 'ok'
         ? 'rounded-lg border-l-4 border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20 px-4 py-2 text-sm text-emerald-900 dark:text-emerald-100'
@@ -372,7 +398,7 @@
   }
 
   document.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-test-connection]');
+    const btn = e.target.closest('[data-test-connection]');
     if (!btn) return;
     e.preventDefault();
     // The Test button lives in the page's title row (issue #422), outside
@@ -381,15 +407,15 @@
     // same <main> as the DNS provider's form, and the verdict it writes
     // has to be in that <main> too. The fallback to `document` covers a
     // page that has no <main> at all.
-    var scope = btn.closest('main') || document;
-    var form = scope.querySelector('form[data-dns-form]');
+    const scope = btn.closest('main') || document;
+    const form = scope.querySelector('form[data-dns-form]');
     if (!form) return;
     // Encode the form as application/x-www-form-urlencoded so the
     // server's URL-encoded CSRF/body parser can read _csrf. A raw FormData
     // would force `Content-Type: multipart/form-data; boundary=…` and
     // `query_param_opt` (which splits on `&`) would silently see no fields.
-    var params = new URLSearchParams(new FormData(form));
-    var resultEl = scope.querySelector('[data-test-target]');
+    const params = new URLSearchParams(new FormData(form));
+    const resultEl = scope.querySelector('[data-test-target]');
     if (resultEl) {
       resultEl.replaceChildren(
         Object.assign(document.createElement('span'), {
@@ -420,15 +446,15 @@
           });
       })
       .then(function (resp) {
-        var body = resp.body || {};
+        const body = resp.body || {};
         // Backfill `status` from the HTTP code when the server didn't echo
         // it. The body itself never gets rendered as HTML, only its text
         // fields via setTestResult's textContent path.
-        var httpStatus = body.status != null ? body.status : resp.status;
+        const httpStatus = body.status != null ? body.status : resp.status;
         if (resp.ok && body.ok) {
           setTestResult(resultEl, 'ok', I18N['js.credentials_verified']);
         } else {
-          var msg = body.error || ('HTTP ' + (httpStatus != null ? httpStatus : 'error'));
+          const msg = body.error || ('HTTP ' + (httpStatus != null ? httpStatus : 'error'));
           setTestResult(resultEl, 'err', msg);
         }
       })
@@ -453,40 +479,40 @@
 
   // ── Site form backend mode toggle ─────────────────────────────────────
   function initBackendForm() {
-    var form = document.querySelector('[data-backend-form]');
+    const form = document.querySelector('[data-backend-form]');
     if (!form) return;
 
-    var directFields = document.getElementById('backend-direct-fields');
-    var tunnelFields = document.getElementById('backend-tunnel-fields');
-    var hidden = document.getElementById('site-backend-hidden');
-    var directProto = document.getElementById('site-backend-direct-protocol');
-    var directInput = document.getElementById('site-backend-direct');
-    var tunnelSelect = document.getElementById('site-backend-tunnel');
-    var protocolSelect = document.getElementById('site-backend-protocol');
-    var hostInput = document.getElementById('site-backend-host');
-    var preview = document.getElementById('backend-preview');
+    const directFields = document.getElementById('backend-direct-fields');
+    const tunnelFields = document.getElementById('backend-tunnel-fields');
+    const hidden = document.getElementById('site-backend-hidden');
+    const directProto = document.getElementById('site-backend-direct-protocol');
+    const directInput = document.getElementById('site-backend-direct');
+    const tunnelSelect = document.getElementById('site-backend-tunnel');
+    const protocolSelect = document.getElementById('site-backend-protocol');
+    const hostInput = document.getElementById('site-backend-host');
+    const preview = document.getElementById('backend-preview');
 
     function assembleUrl(scheme, host) {
       if (scheme === 'file') {
-        var path = host.replace(/^\/+/, '');
+        const path = host.replace(/^\/+/, '');
         return 'file:///' + path;
       }
       return scheme + '://' + host;
     }
 
     function updateHidden() {
-      var modeRadio = document.querySelector('input[name="route_mode"]:checked');
+      const modeRadio = document.querySelector('input[name="route_mode"]:checked');
       if (!modeRadio || !hidden) return;
-      var modeValue = modeRadio.value;
-      var value = '';
+      const modeValue = modeRadio.value;
+      let value = '';
       if (modeValue === 'direct') {
-        var proto = directProto ? directProto.value : 'http';
-        var host = directInput ? directInput.value.trim() : '';
+        const proto = directProto ? directProto.value : 'http';
+        const host = directInput ? directInput.value.trim() : '';
         value = assembleUrl(proto, host);
       } else {
-        var tun = tunnelSelect ? tunnelSelect.value : '';
-        var proto2 = protocolSelect ? protocolSelect.value : 'http';
-        var host2 = hostInput ? hostInput.value.trim() : '';
+        const tun = tunnelSelect ? tunnelSelect.value : '';
+        const proto2 = protocolSelect ? protocolSelect.value : 'http';
+        const host2 = hostInput ? hostInput.value.trim() : '';
         value = tun + ':' + assembleUrl(proto2, host2);
         if (preview) preview.textContent = value || I18N['js.empty'];
       }
@@ -494,9 +520,9 @@
     }
 
     function toggleBackendMode() {
-      var modeRadio = document.querySelector('input[name="route_mode"]:checked');
+      const modeRadio = document.querySelector('input[name="route_mode"]:checked');
       if (!modeRadio || !directFields || !tunnelFields) return;
-      var mode = modeRadio.value;
+      const mode = modeRadio.value;
       if (mode === 'direct') {
         directFields.classList.remove('hidden');
         tunnelFields.classList.add('hidden');
@@ -508,8 +534,8 @@
     }
 
     function toggleHostCustom() {
-      var mode = document.getElementById('host-mode');
-      var wrapper = document.getElementById('host-custom-wrapper');
+      const mode = document.getElementById('host-mode');
+      const wrapper = document.getElementById('host-custom-wrapper');
       if (!mode || !wrapper) return;
       if (mode.value === 'custom') {
         wrapper.classList.remove('hidden');
@@ -519,7 +545,7 @@
     }
 
     function showBackendError(msg) {
-      var summary = document.getElementById('form-error-summary');
+      let summary = document.getElementById('form-error-summary');
       if (!summary) {
         summary = document.createElement('div');
         summary.id = 'form-error-summary';
@@ -590,12 +616,12 @@
   // filter hides is still submitted — the list the server keeps does
   // not depend on what the operator has typed into the filter.
   function initBotList() {
-    var list = document.querySelector('[data-bot-list]');
+    const list = document.querySelector('[data-bot-list]');
     if (!list) return;
 
-    var filter = list.querySelector('[data-bot-filter]');
-    var counter = list.querySelector('[data-bot-counter]');
-    var empty = list.querySelector('[data-bot-empty]');
+    const filter = list.querySelector('[data-bot-filter]');
+    const counter = list.querySelector('[data-bot-counter]');
+    const empty = list.querySelector('[data-bot-empty]');
 
     function rows() {
       return Array.prototype.slice.call(
@@ -612,10 +638,10 @@
     // show.
     function refreshCount() {
       if (!counter) return;
-      var format = counter.getAttribute('data-count-format') || '';
-      var checked = list.querySelectorAll('input[type=checkbox]:checked')
+      const format = counter.getAttribute('data-count-format') || '';
+      const checked = list.querySelectorAll('input[type=checkbox]:checked')
         .length;
-      var total = rows().length;
+      const total = rows().length;
       counter.textContent = format
         .replace('{n}', String(checked))
         .replace('{total}', String(total));
@@ -623,7 +649,7 @@
 
     function refreshEmptyState() {
       if (!empty) return;
-      var visible = rows().filter(isVisible).length;
+      const visible = rows().filter(isVisible).length;
       if (visible === 0) {
         empty.classList.remove('hidden');
       } else {
@@ -632,9 +658,9 @@
     }
 
     function applyFilter() {
-      var term = filter ? (filter.value || '').toLowerCase().trim() : '';
+      const term = filter ? (filter.value || '').toLowerCase().trim() : '';
       rows().forEach(function (row) {
-        var haystack = (row.getAttribute('data-bot-search') || '').toLowerCase();
+        const haystack = (row.getAttribute('data-bot-search') || '').toLowerCase();
         if (!term || haystack.indexOf(term) !== -1) {
           row.classList.remove('hidden');
         } else {
@@ -651,7 +677,7 @@
     function setVisible(checked) {
       rows().forEach(function (row) {
         if (!isVisible(row)) return;
-        var box = row.querySelector('input[type=checkbox]');
+        const box = row.querySelector('input[type=checkbox]');
         if (box) box.checked = checked;
       });
       refreshCount();
@@ -673,18 +699,18 @@
     });
 
     list.addEventListener('change', function (e) {
-      var target = e.target;
+      const target = e.target;
       if (!target || !target.matches) return;
       if (!target.matches('input[type=checkbox]')) return;
       refreshCount();
     });
 
     list.addEventListener('click', function (e) {
-      var target = e.target;
+      const target = e.target;
       if (!target || !target.closest) return;
       // The button may grow an icon inside it, so the click lands on
       // the icon, not on the button.
-      var btn = target.closest('[data-bot-select], [data-bot-clear]');
+      const btn = target.closest('[data-bot-select], [data-bot-clear]');
       if (!btn) return;
       if (btn.getAttribute('data-bot-select') !== null) {
         setVisible(true);
@@ -721,10 +747,10 @@
   // The two class sets a tab link wears. The templates render them the
   // same way (see views/<resource>/_form_fields.html), so the selected
   // tab keeps its accent underline when the script switches the panel.
-  var TAB_ACTIVE_CLASSES = ['border-accent-500', 'text-accent-600', 'dark:text-accent-400'];
-  var TAB_INACTIVE_CLASSES = ['border-transparent', 'text-slate-500', 'dark:text-slate-400'];
+  const TAB_ACTIVE_CLASSES = ['border-accent-500', 'text-accent-600', 'dark:text-accent-400'];
+  const TAB_INACTIVE_CLASSES = ['border-transparent', 'text-slate-500', 'dark:text-slate-400'];
   // Only an unselected tab changes its colour on hover.
-  var TAB_HOVER_CLASSES = ['hover:text-slate-700', 'dark:hover:text-slate-200'];
+  const TAB_HOVER_CLASSES = ['hover:text-slate-700', 'dark:hover:text-slate-200'];
 
   // Show or hide `el`.
   function setHidden(el, hidden) {
@@ -737,7 +763,7 @@
 
   // Put the tab link's classes in the state the given tab wears.
   function setTabClasses(link, active) {
-    var i;
+    let i;
     for (i = 0; i < TAB_ACTIVE_CLASSES.length; i++) {
       if (active) link.classList.add(TAB_ACTIVE_CLASSES[i]);
       else link.classList.remove(TAB_ACTIVE_CLASSES[i]);
@@ -759,12 +785,12 @@
   // `tab` field are looked up inside it, so a panel of another form on
   // the same page is left alone.
   function activateTab(scope, id, links) {
-    var panels = scope.querySelectorAll('[data-tab-panel]');
-    for (var i = 0; i < panels.length; i++) {
+    const panels = scope.querySelectorAll('[data-tab-panel]');
+    for (let i = 0; i < panels.length; i++) {
       setHidden(panels[i], panels[i].getAttribute('data-tab-panel') !== id);
     }
-    for (var l = 0; l < links.length; l++) {
-      var selected = links[l].getAttribute('data-tab-link') === id;
+    for (let l = 0; l < links.length; l++) {
+      const selected = links[l].getAttribute('data-tab-link') === id;
       links[l].setAttribute('aria-selected', selected ? 'true' : 'false');
       // The roving tabindex: only the open tab is in the tab order,
       // the arrow keys move between them.
@@ -775,7 +801,7 @@
     // fails comes back to the panel the operator was on. The field
     // travels in the body, which the server reads before the query
     // string, so it wins over the tab the action was rendered with.
-    var field = scope.querySelector('input[name="tab"]');
+    const field = scope.querySelector('input[name="tab"]');
     if (field) field.value = id;
   }
 
@@ -787,24 +813,24 @@
   // current one, so it replaces it.
   function pushTabUrl(link, id, replace) {
     if (!window.history) return;
-    var href = link.getAttribute('href');
+    const href = link.getAttribute('href');
     if (!href) return;
-    var method = replace ? 'replaceState' : 'pushState';
+    const method = replace ? 'replaceState' : 'pushState';
     if (typeof window.history[method] !== 'function') return;
     window.history[method]({ tab: id }, '', href);
   }
 
   // The tab the address bar names, or null.
   function tabFromLocation() {
-    var loc = window.location || {};
-    var search = loc.search || '';
-    var match = /[?&]tab=([^&]*)/.exec(search);
+    const loc = window.location || {};
+    const search = loc.search || '';
+    const match = /[?&]tab=([^&]*)/.exec(search);
     return match ? decodeURIComponent(match[1]) : null;
   }
 
   // The index of `link` in `links`, or -1.
   function indexOfLink(links, link) {
-    for (var i = 0; i < links.length; i++) {
+    for (let i = 0; i < links.length; i++) {
       if (links[i] === link) return i;
     }
     return -1;
@@ -813,7 +839,7 @@
   // Bind one tab link.
   function bindTabLink(link, links, scope) {
     link.addEventListener('click', function (e) {
-      var id = link.getAttribute('data-tab-link');
+      const id = link.getAttribute('data-tab-link');
       if (!id) return;
       // The link is a real link: without JavaScript it is a plain GET
       // to the same page with the tab in the query string. With
@@ -825,9 +851,9 @@
     });
 
     link.addEventListener('keydown', function (e) {
-      var index = indexOfLink(links, link);
+      const index = indexOfLink(links, link);
       if (index < 0) return;
-      var next = -1;
+      let next = -1;
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         next = (index + 1) % links.length;
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
@@ -840,8 +866,8 @@
         return;
       }
       e.preventDefault();
-      var target = links[next];
-      var id = target.getAttribute('data-tab-link');
+      const target = links[next];
+      const id = target.getAttribute('data-tab-link');
       activateTab(scope, id, links);
       pushTabUrl(target, id, true);
       if (target.focus) target.focus();
@@ -849,15 +875,15 @@
   }
 
   function initTabs() {
-    var strips = document.querySelectorAll('[data-tab-strip]');
-    var bound = [];
-    for (var s = 0; s < strips.length; s++) {
+    const strips = document.querySelectorAll('[data-tab-strip]');
+    const bound = [];
+    for (let s = 0; s < strips.length; s++) {
       // The strip and the panels live in the same form.
-      var scope = strips[s].closest ? strips[s].closest('form') : null;
+      let scope = strips[s].closest ? strips[s].closest('form') : null;
       if (!scope) scope = document;
-      var links = strips[s].querySelectorAll('[data-tab-link]');
+      const links = strips[s].querySelectorAll('[data-tab-link]');
       if (!links.length) continue;
-      for (var l = 0; l < links.length; l++) {
+      for (let l = 0; l < links.length; l++) {
         bindTabLink(links[l], links, scope);
       }
       bound.push({ scope: scope, links: links });
@@ -867,9 +893,9 @@
     // so the panel follows it.
     if (window.addEventListener) {
       window.addEventListener('popstate', function () {
-        var id = tabFromLocation();
+        const id = tabFromLocation();
         if (!id) return;
-        for (var b = 0; b < bound.length; b++) {
+        for (let b = 0; b < bound.length; b++) {
           activateTab(bound[b].scope, id, bound[b].links);
         }
       });
@@ -896,20 +922,20 @@
   // code below only writes text into the placeholders and toggles
   // their visibility.
 
-  var ASN_CACHE_KEY = 'pangolin-asn-cache-v1';
+  const ASN_CACHE_KEY = 'pangolin-asn-cache-v1';
   // A successful answer is reused for a day.
-  var ASN_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  const ASN_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
   // A failure is remembered for five minutes. The entry is *not* a
   // block: the button promises "click to retry", so a click always
   // looks the address up again. The window only decides how long the
   // failed state is remembered — after it, the button is back to its
   // default self.
-  var ASN_FAIL_TTL_MS = 5 * 60 * 1000;
+  const ASN_FAIL_TTL_MS = 5 * 60 * 1000;
   // Every provider gets its own budget: a hanging provider must not
   // eat the next one's.
-  var ASN_TIMEOUT_MS = 6000;
+  const ASN_TIMEOUT_MS = 6000;
 
-  var ASN_PROVIDERS = [
+  const ASN_PROVIDERS = [
     {
       name: 'ipwhois.app',
       url: function (ip) {
@@ -934,7 +960,7 @@
   }
 
   function asnText(value) {
-    var s = value == null ? '' : String(value).trim();
+    const s = value == null ? '' : String(value).trim();
     if (!s) return '';
     // The ASN is shown as "AS15169" — the provider may leave the "AS"
     // prefix out. A value that is neither a number nor an "AS<number>"
@@ -963,10 +989,10 @@
   // country *code* and `org` is "AS15169 Google LLC".
   function normalizeIpinfo(body) {
     if (!body) return null;
-    var org = body.org == null ? '' : String(body.org).trim();
-    var asn = '';
-    var name = '';
-    var cut = org.indexOf(' ');
+    const org = body.org == null ? '' : String(body.org).trim();
+    let asn = '';
+    let name = '';
+    const cut = org.indexOf(' ');
     // The organisation is split on its first space — but only when
     // the first token really is an ASN. An organisation without one
     // ("Google LLC") must not be read as the ASN "ASGoogle".
@@ -1002,9 +1028,9 @@
   }
 
   function fetchJson(url) {
-    var controller =
+    const controller =
       typeof AbortController === 'function' ? new AbortController() : null;
-    var timer = controller
+    const timer = controller
       ? window.setTimeout(function () {
           controller.abort();
         }, ASN_TIMEOUT_MS)
@@ -1024,9 +1050,9 @@
   // caching.
   function readCache() {
     try {
-      var raw = window.localStorage.getItem(ASN_CACHE_KEY);
+      const raw = window.localStorage.getItem(ASN_CACHE_KEY);
       if (!raw) return {};
-      var parsed = JSON.parse(raw);
+      const parsed = JSON.parse(raw);
       return parsed && typeof parsed === 'object' ? parsed : {};
     } catch (e) {
       return {};
@@ -1051,22 +1077,22 @@
   // the cache — so a pass over many rows parses the cache only once.
   function liveEntry(entry) {
     if (!entry || typeof entry !== 'object') return null;
-    var age = Date.now() - (entry.ts || 0);
-    var ttl = entry.failed ? ASN_FAIL_TTL_MS : ASN_CACHE_TTL_MS;
+    const age = Date.now() - (entry.ts || 0);
+    const ttl = entry.failed ? ASN_FAIL_TTL_MS : ASN_CACHE_TTL_MS;
     return age < ttl ? entry : null;
   }
 
   // The providers are tried in order; the first usable answer wins.
   function lookupAsn(ip) {
-    var providers = ASN_PROVIDERS.slice();
+    const providers = ASN_PROVIDERS.slice();
     function attempt() {
       if (!providers.length) {
         return Promise.reject(new Error('no provider answered'));
       }
-      var provider = providers.shift();
+      const provider = providers.shift();
       return fetchJson(provider.url(ip))
         .then(function (body) {
-          var data = provider.normalize(body);
+          const data = provider.normalize(body);
           if (!data || !isUsable(data)) {
             throw new Error('no usable answer');
           }
@@ -1084,12 +1110,12 @@
 
   // Fill the two result lines and hide the button.
   function renderAsnResult(cell, data) {
-    var geo = [data.city, data.region, data.countryName || data.countryCode]
+    const geo = [data.city, data.region, data.countryName || data.countryCode]
       .filter(Boolean)
       .join(', ');
-    var asn = [data.asn, data.org].filter(Boolean).join(' ');
-    var geoEl = cell.querySelector('[data-asn-geo]');
-    var asnEl = cell.querySelector('[data-asn-asn]');
+    const asn = [data.asn, data.org].filter(Boolean).join(' ');
+    const geoEl = cell.querySelector('[data-asn-geo]');
+    const asnEl = cell.querySelector('[data-asn-asn]');
     if (geoEl) {
       geoEl.textContent = geo;
       geoEl.classList.toggle('hidden', !geo);
@@ -1101,33 +1127,33 @@
       // which one answered.
       asnEl.title = data.provider ? 'answered by ' + data.provider : '';
     }
-    var btn = cell.querySelector('[data-asn-trigger]');
+    const btn = cell.querySelector('[data-asn-trigger]');
     if (btn) btn.classList.add('hidden');
   }
 
   // Swap the magnifier for the spinner while the lookup runs.
   function setAsnBusy(cell, busy) {
-    var btn = cell.querySelector('[data-asn-trigger]');
+    const btn = cell.querySelector('[data-asn-trigger]');
     if (!btn) return;
     btn.disabled = busy;
-    var icon = btn.querySelector('[data-asn-icon]');
-    var spinner = btn.querySelector('[data-asn-spinner]');
+    const icon = btn.querySelector('[data-asn-icon]');
+    const spinner = btn.querySelector('[data-asn-spinner]');
     if (icon) icon.classList.toggle('hidden', busy);
     if (spinner) spinner.classList.toggle('hidden', !busy);
   }
 
   document.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest ? e.target.closest('[data-asn-trigger]') : null;
+    const btn = e.target && e.target.closest ? e.target.closest('[data-asn-trigger]') : null;
     if (!btn) return;
     e.preventDefault();
     if (btn.disabled) return;
-    var cell = btn.closest('[data-asn-ip]');
+    const cell = btn.closest('[data-asn-ip]');
     if (!cell) return;
-    var ip = cell.dataset.asnIp;
+    const ip = cell.dataset.asnIp;
     if (!ip) return;
 
     // A cached answer is rendered right away — no network request.
-    var cached = cacheEntry(ip);
+    const cached = cacheEntry(ip);
     if (cached && !cached.failed) {
       renderAsnResult(cell, cached);
       return;
@@ -1136,7 +1162,7 @@
     setAsnBusy(cell, true);
     lookupAsn(ip)
       .then(function (data) {
-        var cache = readCache();
+        const cache = readCache();
         cache[ip] = data;
         writeCache(cache);
         renderAsnResult(cell, data);
@@ -1144,7 +1170,7 @@
       .catch(function () {
         // Every provider failed: no result lines are rendered, the
         // button stays and the operator can try again.
-        var cache = readCache();
+        const cache = readCache();
         cache[ip] = { failed: true, ts: Date.now() };
         writeCache(cache);
         btn.title = 'lookup failed — click to retry';
@@ -1160,16 +1186,16 @@
   // on the first paint — so the answer survives the refresh without
   // another lookup.
   function rehydrateAsnCells() {
-    var cells = document.querySelectorAll('[data-asn-ip]');
+    const cells = document.querySelectorAll('[data-asn-ip]');
     if (!cells.length) return;
     // The cache is read once for the whole pass — every row looks at
     // the same map, and the table is re-rendered every two seconds.
-    var cache = readCache();
-    for (var i = 0; i < cells.length; i++) {
-      var cell = cells[i];
-      var ip = cell.dataset.asnIp;
+    const cache = readCache();
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      const ip = cell.dataset.asnIp;
       if (!ip) continue;
-      var cached = liveEntry(cache[ip]);
+      const cached = liveEntry(cache[ip]);
       // A cached failure leaves the button in place — the operator can
       // click it again.
       if (!cached || cached.failed) continue;
@@ -1215,8 +1241,8 @@
   // at is no longer in the document. The address is what stays
   // true — the menu keeps showing the address of the row that
   // opened it.
-  var ipMenuButton = null;
-  var ipMenuIp = null;
+  let ipMenuButton = null;
+  let ipMenuIp = null;
 
   function ipMenuPanel() {
     return document.querySelector('[data-ip-menu-panel]');
@@ -1230,7 +1256,7 @@
   }
 
   function closeIpMenu() {
-    var panel = ipMenuPanel();
+    const panel = ipMenuPanel();
     if (panel) {
       panel.classList.add('hidden');
       panel.removeAttribute('data-ip');
@@ -1243,7 +1269,7 @@
   }
 
   function openIpMenu(button, ip) {
-    var panel = ipMenuPanel();
+    const panel = ipMenuPanel();
     if (!panel) return;
     // Only one menu is open: the caret that opened the previous
     // one is marked as closed again.
@@ -1255,11 +1281,11 @@
     // `ipPath` keeps the colons of an IPv6 address — but the
     // encoding is done anyway, so a stray character can never break
     // the URL.
-    var entries = panel.querySelectorAll('[data-ip-site]');
-    for (var i = 0; i < entries.length; i++) {
-      var entry = entries[i];
-      var template = entry.getAttribute('data-url-template') || '';
-      var href = template.replace('{ip}', ipPath(ip));
+    const entries = panel.querySelectorAll('[data-ip-site]');
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const template = entry.getAttribute('data-url-template') || '';
+      const href = template.replace('{ip}', ipPath(ip));
       // The template is a constant of the markup, but the `href`
       // still has to be an `https://` URL: anything else
       // (`javascript:`, `data:`, a protocol-relative `//host`)
@@ -1277,19 +1303,19 @@
     // from the caret's viewport rectangle plus the page scroll
     // offset. A `fixed` panel would stay behind when the page
     // scrolls, and the table clips its own overflow.
-    var rect = button.getBoundingClientRect();
-    var scrollX = window.scrollX || 0;
-    var scrollY = window.scrollY || 0;
-    var left = rect.left + scrollX;
-    var top = rect.bottom + scrollY;
+    const rect = button.getBoundingClientRect();
+    const scrollX = window.scrollX || 0;
+    const scrollY = window.scrollY || 0;
+    let left = rect.left + scrollX;
+    const top = rect.bottom + scrollY;
     // The panel has to be visible before it can be measured.
     panel.classList.remove('hidden');
     // Keep the panel on the screen: the tables scroll sideways, so
     // a caret can sit near the right edge.
-    var width = panel.offsetWidth || 0;
-    var viewport = window.innerWidth || 0;
+    const width = panel.offsetWidth || 0;
+    const viewport = window.innerWidth || 0;
     if (width > 0 && viewport > 0) {
-      var maxLeft = viewport + scrollX - width - 8;
+      const maxLeft = viewport + scrollX - width - 8;
       if (left > maxLeft) left = Math.max(scrollX + 8, maxLeft);
     }
     panel.style.left = Math.round(left) + 'px';
@@ -1300,23 +1326,23 @@
   }
 
   document.addEventListener('click', function (e) {
-    var target = e.target;
+    const target = e.target;
     // An entry opens its site in a new tab — the menu has done its
     // job, so it goes away.
     if (target && target.closest && target.closest('[data-ip-site]')) {
       closeIpMenu();
       return;
     }
-    var toggle =
+    const toggle =
       target && target.closest ? target.closest('[data-ip-menu-toggle]') : null;
     if (toggle) {
-      var ip = toggle.getAttribute('data-ip');
+      const ip = toggle.getAttribute('data-ip');
       if (!ip) return;
       // The same caret closes the menu it opened. After a refresh
       // the caret is a *new* node — the menu is still open for that
       // address, so the address decides then.
-      var sameCaret = ipMenuButton === toggle;
-      var staleCaret = ipMenuButton !== null && !isConnected(ipMenuButton);
+      const sameCaret = ipMenuButton === toggle;
+      const staleCaret = ipMenuButton !== null && !isConnected(ipMenuButton);
       if (ipMenuIp === ip && (sameCaret || staleCaret)) {
         closeIpMenu();
         return;
@@ -1326,8 +1352,8 @@
     }
     // A click outside the menu closes it.
     if (!ipMenuButton) return;
-    var panel = ipMenuPanel();
-    var inPanel =
+    const panel = ipMenuPanel();
+    const inPanel =
       panel && target && target.closest
         ? target.closest('[data-ip-menu-panel]')
         : null;
