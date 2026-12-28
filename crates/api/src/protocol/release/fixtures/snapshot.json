@@ -1,0 +1,47 @@
+{
+  "contract": "managed_release/1",
+  "epoch": 3,
+  "current_version": "2026-12-28.1",
+  "resources": [
+    {
+      "kind": "site",
+      "key": "example",
+      "resource": {
+        "backend": "http://127.0.0.1:3000",
+        "host_mode": "backend",
+        "host_custom": null,
+        "enabled": true,
+        "rate_limit_bots": [],
+        "route_mode": null,
+        "direct_protocol": null,
+        "direct_host": null,
+        "tun_name": null,
+        "tunnel_protocol": null,
+        "tunnel_host": null
+      },
+      "has_secrets": {}
+    },
+    {
+      "kind": "dns_provider",
+      "key": "cloudflare-main",
+      "resource": {
+        "kind": "cloudflare",
+        "enabled": true
+      },
+      "has_secrets": {
+        "api_token": true
+      }
+    },
+    {
+      "kind": "tun",
+      "key": "edge-1",
+      "resource": {
+        "enabled": true,
+        "expires_at": "2027-01-01T00:00"
+      },
+      "has_secrets": {
+        "token": true
+      }
+    }
+  ]
+}

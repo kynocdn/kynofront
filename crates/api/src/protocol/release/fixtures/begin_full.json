@@ -1,0 +1,83 @@
+{
+  "contract": "managed_release/1",
+  "epoch": 1,
+  "release_id": "r-full-1",
+  "target_version": "2026-12-28.1",
+  "base_version": null,
+  "chunk_count": 1,
+  "payload_bytes": 2555,
+  "payload_digest": "sha256:c5771c3193d099cbfc036ccbe729b097876bb7107d01ad8d110f68833837146b",
+  "manifest": [
+    {
+      "kind": "site",
+      "key": "example",
+      "op": "set",
+      "digest": "sha256:ceb1b728c19bc9259750e4b343266de9bd9dab6e469495c1c414428b9925ce0f"
+    },
+    {
+      "kind": "domain",
+      "key": "example.com",
+      "op": "set",
+      "digest": "sha256:407ac90a1214fe6a4c9db29c70b7998ac755be2b6967e743e9a5fd29737d13d3"
+    },
+    {
+      "kind": "dns_provider",
+      "key": "cloudflare-main",
+      "op": "set",
+      "digest": "sha256:34f48072557293239a18e53c5297b62dcad394e5c3b6df505b2e21a00eac1f21"
+    },
+    {
+      "kind": "tun",
+      "key": "edge-1",
+      "op": "set",
+      "digest": "sha256:2ec888efdd87f8f1a7852b6018e5909c2bc215022f21cfab29efeff7edef486c"
+    },
+    {
+      "kind": "ip_rule",
+      "key": "example|whitelist|192.0.2.0/24",
+      "op": "set",
+      "digest": "sha256:c4cbe2a76425099a2e73349eae20bd8bfd7289da6fd5e1b763221aa93beb7cd8"
+    },
+    {
+      "kind": "site_rate_limit",
+      "key": "example",
+      "op": "set",
+      "digest": "sha256:869d1ce247d913ef2fc8b26fd8fa77efb2e7e20fa5bb79ff645a357f7f3c0974"
+    },
+    {
+      "kind": "site_rate_limit_bot",
+      "key": "example",
+      "op": "set",
+      "digest": "sha256:6dffaccf0793e3ee90b44a5b28a064e7173eab375c19cef5b3f8dc42c15e583f"
+    },
+    {
+      "kind": "site_provider",
+      "key": "example",
+      "op": "set",
+      "digest": "sha256:82cc2b1591324357b79f25fdaa8f36ad5354f1f47656da5d77820c8dddf465b9"
+    },
+    {
+      "kind": "site_origin_allow",
+      "key": "example",
+      "op": "set",
+      "digest": "sha256:f16ea358296c09da6a4ad65cb0dd5b80b6408c54e53f778cf54b5581dc83e9b7"
+    },
+    {
+      "kind": "system_config",
+      "key": "system",
+      "op": "set",
+      "digest": "sha256:124b8cdd1c6d15ecbd657b17bcc191461c0bb6a4b2170333e9e9095ca4780e79"
+    },
+    {
+      "kind": "badbots_config",
+      "key": "badbots",
+      "op": "set",
+      "digest": "sha256:6e554bb172b4714417b40810fd8994508c8c446b41a8130221d86147531af91c"
+    }
+  ],
+  "timeouts": {
+    "chunk_idle_secs": 300,
+    "apply_secs": 30,
+    "verify_secs": 60
+  }
+}

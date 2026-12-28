@@ -52,3 +52,4 @@ verified bot logs, per-site rate limits, and tunnels to private backends.
 - [Shared certificates](design/cert-central.md): issuance permits and certificate distribution in cluster mode.
 - [SSE reconnection](design/sse-reconnect.md): behavior when a server-sent event stream disconnects.
 - [KynoCDN Console connection](design/dashboard-channel.md): outbound connection, node key rotation, and reconnect behavior.
+- [Managed release](design/managed-release.md): the KynoCDN Console takes a node over and publishes a version onto it — the managed scope, the phases, the limits and the recovery.

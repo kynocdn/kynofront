@@ -1,0 +1,167 @@
+{
+  "contract": "managed_release/1",
+  "entries": [
+    {
+      "kind": "site",
+      "key": "example",
+      "op": "set",
+      "resource": {
+        "backend": "http://127.0.0.1:3000",
+        "host_mode": "backend",
+        "host_custom": null,
+        "enabled": true,
+        "rate_limit": {
+          "enabled": true,
+          "req_limit": 100,
+          "req_window_secs": 60,
+          "page_limit": 100,
+          "page_window_secs": 3600,
+          "ip_capacity": 16384,
+          "throttle_capacity": 65536,
+          "throttle_secs": 600,
+          "custom_429_body": null,
+          "custom_403_body": null
+        },
+        "rate_limit_bots": [],
+        "provider": {
+          "provider": null,
+          "client_ip_header": null,
+          "country_header": null,
+          "region_header": null,
+          "origin_guard": "inherit",
+          "origin_allow": []
+        },
+        "route_mode": null,
+        "direct_protocol": null,
+        "direct_host": null,
+        "tun_name": null,
+        "tunnel_protocol": null,
+        "tunnel_host": null
+      }
+    },
+    {
+      "kind": "domain",
+      "key": "example.com",
+      "op": "set",
+      "resource": {
+        "site_name": "example",
+        "enabled": true,
+        "auto_issue": false,
+        "dns_provider": "cloudflare-main",
+        "challenge_kind": "auto"
+      }
+    },
+    {
+      "kind": "dns_provider",
+      "key": "cloudflare-main",
+      "op": "set",
+      "resource": {
+        "kind": "cloudflare",
+        "enabled": true
+      },
+      "secrets": {
+        "api_token": "keep"
+      }
+    },
+    {
+      "kind": "tun",
+      "key": "edge-1",
+      "op": "set",
+      "resource": {
+        "enabled": true,
+        "expires_at": "2027-01-01T00:00"
+      },
+      "secrets": {
+        "token": "keep"
+      }
+    },
+    {
+      "kind": "ip_rule",
+      "key": "example|whitelist|192.0.2.0/24",
+      "op": "set",
+      "resource": {
+        "scope": "example",
+        "kind": "whitelist",
+        "cidr": "192.0.2.0/24",
+        "note": "a placeholder rule"
+      }
+    },
+    {
+      "kind": "site_rate_limit",
+      "key": "example",
+      "op": "set",
+      "resource": {
+        "enabled": true,
+        "req_limit": 100,
+        "req_window_secs": 60,
+        "page_limit": 100,
+        "page_window_secs": 3600,
+        "ip_capacity": 16384,
+        "throttle_capacity": 65536,
+        "throttle_secs": 600,
+        "custom_429_body": null,
+        "custom_403_body": null
+      }
+    },
+    {
+      "kind": "site_rate_limit_bot",
+      "key": "example",
+      "op": "set",
+      "resource": {
+        "bots": ["placeholder-bot"]
+      }
+    },
+    {
+      "kind": "site_provider",
+      "key": "example",
+      "op": "set",
+      "resource": {
+        "provider": "cloudflare",
+        "client_ip_header": "CF-Connecting-IP",
+        "country_header": "CF-IPCountry",
+        "region_header": null,
+        "origin_guard": "off",
+        "origin_allow": []
+      }
+    },
+    {
+      "kind": "site_origin_allow",
+      "key": "example",
+      "op": "set",
+      "resource": {
+        "cidrs": ["192.0.2.0/24"]
+      }
+    },
+    {
+      "kind": "system_config",
+      "key": "system",
+      "op": "set",
+      "resource": {
+        "provider": "cloudflare",
+        "pgl_headers_enabled": true,
+        "client_ip_header": "CF-Connecting-IP",
+        "client_country_header": "CF-IPCountry",
+        "client_region_header": null,
+        "origin_guard_enabled": false,
+        "log_access_retention_days": 7,
+        "log_bot_retention_days": 7,
+        "log_referer_retention_days": 7,
+        "log_process_retention_days": 7,
+        "log_cleanup_interval_secs": 3600
+      }
+    },
+    {
+      "kind": "badbots_config",
+      "key": "badbots",
+      "op": "set",
+      "resource": {
+        "enabled": true,
+        "evidence_policy": "strict"
+      },
+      "secrets": {
+        "abuseipdb_api_key": "keep",
+        "crowdsec_api_key": "keep"
+      }
+    }
+  ]
+}

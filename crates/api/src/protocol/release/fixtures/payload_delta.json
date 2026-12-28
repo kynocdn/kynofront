@@ -1,0 +1,19 @@
+{
+  "contract": "managed_release/1",
+  "entries": [
+    {
+      "kind": "site",
+      "key": "example",
+      "op": "set",
+      "resource": {
+        "backend": "http://127.0.0.1:3001",
+        "enabled": true
+      }
+    },
+    {
+      "kind": "ip_rule",
+      "key": "example|whitelist|192.0.2.0/24",
+      "op": "delete"
+    }
+  ]
+}

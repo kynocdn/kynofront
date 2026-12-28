@@ -1,0 +1,29 @@
+{
+  "contract": "managed_release/1",
+  "epoch": 1,
+  "release_id": "r-delta-2",
+  "target_version": "2026-12-28.2",
+  "base_version": "2026-12-28.1",
+  "chunk_count": 1,
+  "payload_bytes": 221,
+  "payload_digest": "sha256:3828f2f128d216edead49002ced495baeea761e491004889cef7ee3f75fadd07",
+  "manifest": [
+    {
+      "kind": "site",
+      "key": "example",
+      "op": "set",
+      "digest": "sha256:c4ec18f4841ba12d8a0a1a83541d255821774da3932c47d4203a3c93d541e554"
+    },
+    {
+      "kind": "ip_rule",
+      "key": "example|whitelist|192.0.2.0/24",
+      "op": "delete",
+      "digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    }
+  ],
+  "timeouts": {
+    "chunk_idle_secs": 300,
+    "apply_secs": 30,
+    "verify_secs": 60
+  }
+}

@@ -43,6 +43,7 @@ endpoints on the admin listener.
 - [The error envelope](#the-error-envelope)
 - [The endpoints](#the-endpoints)
 - [The peer blocks](#the-peer-blocks)
+- [The managed release](#the-managed-release)
 - [The resources](#the-resources)
 - [The certificate extension](#the-certificate-extension)
 - [The write semantics](#the-write-semantics)
@@ -616,6 +617,322 @@ endpoints on the node, one new endpoint on the console side and one
 new resource. No existing endpoint changes shape, no existing field
 changes type or meaning, and the canonical prefix stays
 `PANGOLIN-API-V4`. The protocol version does not move.
+
+## The managed release
+
+The **managed release** is the takeover: the KynoCDN Console publishes a
+version onto the node, and the node applies it as a whole instead of
+writing the live resources one by one. The **model** — who decides what,
+which phases a release goes through, what happens when one of them fails
+— is in [the managed-release design
+document](../design/managed-release.md). This section is the **wire
+contract**.
+
+The feature is **additive**: the release endpoints below
+`/api/v1/`, one capability and one contract version. The canonical string, the
+signature, the handshake, the command frames, the result frames and the
+error envelope do not move. The protocol version stays at **v4**.
+
+### The capability and the contract
+
+| | |
+| --- | --- |
+| the capability | `managed_release` |
+| the contract version | `managed_release/1` |
+| the header | `X-Pangolin-Dashboard-Capabilities` |
+
+The console declares what it has in the **response headers** of the
+connect request:
+
+```http
+X-Pangolin-Dashboard-Capabilities: managed_release/1
+```
+
+The value is a comma-separated list of `name/version` entries. A
+missing header, an unreadable header and a header that names another
+version of the capability all mean the same thing: **the peer does not
+have it**.
+
+**Both sides have to have it.** The node refuses every release frame
+with `409 peer_capability_missing`, and the console does not publish to
+a node that did not declare the capability. A node without it is not
+"the old protocol" — it is a peer that cannot be published to.
+
+The header is **not** covered by the Ed25519 signature: the signature
+covers the canonical string of the connect request, and the header
+rides on the response's headers. It carries the trust of the channel —
+the same trust the command frames carry — so a production deployment
+has to use HTTPS (see [the channel](#the-channel)). **Stripping the
+header only closes the release management; it opens nothing.** This
+document does not claim that the header is signed.
+
+The node declares its own capabilities in `instance.capabilities`
+(issue #446).
+
+### The endpoints
+
+They are all **additions** below `/api/v1/`, and all of them are
+targets of the command frames the console pushes down the subscription.
+The node's router does not answer them yet (issue #442).
+
+| method | path | what it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/release` | the **status query** — the only authoritative answer about the node |
+| `POST` | `/api/v1/release/bind` | the takeover: the node allocates a new binding epoch |
+| `GET` | `/api/v1/release/snapshot` | pins a snapshot and answers its chunk list |
+| `GET` | `/api/v1/release/snapshot?snapshot=<id>&chunk=<k>` | one chunk of the snapshot |
+| `POST` | `/api/v1/release/candidates` | starts a release — a full one or a delta |
+| `PUT` | `/api/v1/release/candidates/{id}/chunks/{index}` | one chunk of the release payload |
+| `POST` | `/api/v1/release/candidates/{id}/authorize` | the authorization of the release |
+| `DELETE` | `/api/v1/release/candidates/{id}` | cancels a release that has not taken effect |
+
+The **release of the binding** is a **local** action — the operator on
+the node (issue #447). The channel offers no endpoint for it; the
+consequences of a local release are in the boundary table below.
+
+### The status query
+
+`GET /api/v1/release` is the **only authoritative answer** about the
+node. It has to be answerable in **every** phase — while a release is
+being switched in as well — and it has to stay far below 1 MiB: a
+fixed-size object and a bounded array.
+
+```json
+{
+  "contract": "managed_release/1",
+  "binding": { "epoch": 3, "state": "bound" },
+  "peer": { "contract": "managed_release/1" },
+  "limits": { "max_frame_bytes": 1048576, "max_chunk_bytes": 524288,
+              "max_release_bytes": 67108864, "max_chunk_count": 4096 },
+  "current_version": "2026-12-28.1",
+  "last_known_good_version": "2026-12-27.4",
+  "candidate": { "release_id": "r-9", "target_version": "2026-12-28.2",
+                 "base_version": "2026-12-28.1", "phase": "staging",
+                 "chunk_count": 4, "chunks_received": 2, "missing_chunks": [1, 3],
+                 "authorized": false },
+  "error": { "code": "chunk_digest_mismatch", "message": "…", "field": "chunks[1]" }
+}
+```
+
+| field | meaning |
+| --- | --- |
+| `contract` | the contract the node speaks |
+| `binding.epoch` | the node's own, persisted counter for the binding. The binding and the release of the binding each advance it by one; only the epoch the node is at is accepted. |
+| `binding.state` | `bound` or `unbound` |
+| `peer.contract` | the contract the peer declared — `null` when it declared none |
+| `limits` | the limits the node advertises. The console splits the payload according to these. |
+| `current_version` | the version in force — `null` before the first release |
+| `last_known_good_version` | the last version that applied and verified |
+| `candidate` | the release the node is holding, if any |
+| `error` | the failure the node ran into |
+
+The `target_version` is an **opaque string**: the node compares it for
+equality and never orders it. Its length and its character set are
+bounded.
+
+The `missing_chunks` array is a list of **indices**. Its length is
+bounded by `max_chunk_count`, and that bound is what keeps the answer
+below 1 MiB.
+
+### The frames
+
+Every frame carries the `contract` and the `epoch` it was issued
+under.
+
+**The bind** — `POST /api/v1/release/bind`:
+
+```json
+{ "contract": "managed_release/1", "epoch": 2 }
+```
+
+The node allocates the **new** binding epoch and answers with it. A
+console that binds with an epoch the node does not hold is refused with
+`409 binding_epoch_mismatch`.
+
+**The begin** — `POST /api/v1/release/candidates`:
+
+```json
+{ "contract": "managed_release/1", "epoch": 3,
+  "release_id": "r-9", "target_version": "2026-12-28.2",
+  "base_version": "2026-12-28.1",
+  "chunk_count": 4, "payload_bytes": 1048576, "payload_digest": "sha256:…",
+  "manifest": [ { "kind": "site", "key": "example", "op": "set", "digest": "sha256:…" } ],
+  "timeouts": { "chunk_idle_secs": 300, "apply_secs": 30, "verify_secs": 60 } }
+```
+
+| field | meaning |
+| --- | --- |
+| `epoch` | the binding epoch the frame was issued under |
+| `release_id` | the console's id for this release |
+| `target_version` | the version the release publishes — opaque |
+| `base_version` | the version the release builds on. **Absent means a full release.** |
+| `chunk_count` | the number of chunks the payload is split into |
+| `payload_bytes` | the size of the assembled payload |
+| `payload_digest` | the digest of the assembled payload |
+| `manifest` | the resources the release carries |
+| `timeouts` | what the console proposes. The node clamps it silently. |
+
+A manifest entry's `op` is `set` or `delete`. **A full release only
+allows `set`** — a resource the full release does not name is removed
+by the switch — while a delta may carry both.
+
+**The chunk** — `PUT /api/v1/release/candidates/{id}/chunks/{index}`:
+
+```json
+{ "contract": "managed_release/1", "epoch": 3, "release_id": "r-9",
+  "index": 1, "chunk_count": 4, "digest": "sha256:…", "payload": "…" }
+```
+
+The `payload` is **base64** — the bytes of the payload are arbitrary,
+and the frame is UTF-8. The chunks are assembled as a **set**: they may
+arrive in any order, and the same chunk may arrive twice. The `index`
+is in `[0, chunk_count)`.
+
+**The authorization** — `POST /api/v1/release/candidates/{id}/authorize`:
+
+```json
+{ "contract": "managed_release/1", "epoch": 3, "release_id": "r-9",
+  "target_version": "2026-12-28.2", "manifest_digest": "sha256:…",
+  "issued_at": 1796000000, "expires_at": 1796003600 }
+```
+
+The authorization **binds the manifest and the version**: an
+authorization that names another one does not apply. The frame answers
+with the facts at once — the phase is `applying` — and the terminal
+state is observed through the status query: the command frames run one
+after another, and the switch does not fit into an answer. A resend of
+the same authorization is a **fact query**: it never publishes a second
+time.
+
+**The cancel** — `DELETE /api/v1/release/candidates/{id}`:
+
+```json
+{ "contract": "managed_release/1", "epoch": 3 }
+```
+
+The cancel is idempotent, and it is refused with
+`409 release_not_cancellable` for a release that is already being
+switched in.
+
+### The payload
+
+The chunks carry the **canonical JSON** of the payload document:
+
+```json
+{
+  "contract": "managed_release/1",
+  "entries": [
+    { "kind": "site", "key": "example", "op": "set",
+      "resource": { "backend": "http://127.0.0.1:3000", "enabled": true },
+      "secrets": { "api_token": "keep" } }
+  ]
+}
+```
+
+The `resource` is the **configuration** of the resource — its own
+shape, without the runtime state, without the node's timestamps and
+without ids. The `secrets` map carries the credentials: `keep` (the
+default), `null` (clear it) or a value (replace it).
+
+### The digests
+
+There are **two levels**, and they cover different things:
+
+| digest | covers | where |
+| --- | --- | --- |
+| the **transport digest** | the bytes that arrived | the `digest` of a chunk |
+| the **manifest digest** | the canonical JSON of a resource | the `digest` of a manifest entry |
+
+The **canonical JSON** is the JSON whose keys are sorted by code point,
+without whitespace, in UTF-8. The managed resources carry no number
+with a fraction, so the spelling of a number is unambiguous.
+
+A digest is `sha256:` and the lower-case hex of the SHA-256 — `64
+characters. The digest of a whole manifest is the digest of the
+canonical JSON of the manifest array; the authorization binds it.
+
+The digest of the **assembled payload** covers the whole payload, the
+credentials included. The digest of a **resource** covers its
+configuration only — the credentials travel beside it, and a snapshot
+reports only whether a credential is configured (`has_*`).
+
+After the assembly the node checks the payload against the manifest:
+the size, the payload digest, the digest of every resource, the shape
+of every resource and the references of every resource. A payload that
+does not check out **rejects** the candidate — the version in force is
+not touched.
+
+### The snapshot
+
+`GET /api/v1/release/snapshot` pins a snapshot: the node computes the
+**digest of the whole snapshot** and answers the chunk list. The
+snapshot is the node's current managed configuration **without the
+credentials** — a credential is a `has_*` boolean and never a value.
+
+The node recomputes the snapshot on demand and keeps **nothing**: a
+restart is safe, and a snapshot id that is not the current one is
+refused with `409 snapshot_stale` — the console pins a new one.
+
+### The managed scope
+
+The eleven managed kinds and the four states of a field — omitted,
+`null`, a value, and the `secrets` directive — are in [the
+managed-release design
+document](../design/managed-release.md#the-managed-scope). The
+certificates, the peer blocks, the provider registry, the logs, the
+channel credentials, the process configuration, the sessions and the
+statistics are **not** managed.
+
+### The boundary behaviour
+
+| situation | the node answers |
+| --- | --- |
+| the same `release_id` with the same manifest, again | the facts — a resend never publishes twice |
+| the same `release_id` with another manifest or another version | `409 release_id_conflict` |
+| a chunk twice, the same one | accepted — the chunks are a set |
+| a chunk at an index that holds another one | `409 chunk_conflict`, the candidate does not move |
+| a chunk is missing | the candidate does not reach `staged`; the status reports the missing indices; the staging window runs out and the candidate `expired` |
+| the epoch is stale or ahead | `409 binding_epoch_mismatch`, nothing changes |
+| the node is not bound | `409 not_bound` |
+| a delta without a baseline | `409 delta_without_baseline` |
+| a delta on another version | `409 base_mismatch` |
+| a release while one is going on | `409 release_in_progress` |
+| an unknown `release_id` | `404 release_unknown` |
+| the authorization is expired, or binds another manifest or version | `409 authorization_expired` / `409 authorization_mismatch` — the release does not execute |
+| the last chunk is there and the authorization is valid | **it applies itself** — no local approval, no second confirmation |
+| a cancel while the release is applying | `409 release_not_cancellable`; a chunk that arrives afterwards is `409 release_cancelled` |
+| a missing reference, an unknown kind of resource, an illegal field | `422 missing_reference` / `unknown_resource_kind` / `candidate_invalid`, the candidate is `rejected` |
+| the switch or the verification fails | the candidate is `failed` and the version in force falls back to the last known good one |
+| the connection drops and no new frame arrives | the binding and the candidate do not move; the console reads the status and continues with the missing chunks |
+| the peer does not declare the capability | `409 peer_capability_missing` for every release frame; a candidate that is already authorized and complete carries on |
+| an ordinary resource write on a bound node | `409 takeover_bound` — the release is the only way in |
+| the operator releases the binding locally | the epoch moves on, the node is `unbound`, the candidate is void, the last working business stays |
+
+The limits, the over-limit answers and the timeouts are in [the
+managed-release design
+document](../design/managed-release.md#the-limits).
+
+### The error codes
+
+The **envelope does not change**: it is still
+`{ "error": { "code", "message", "field" } }`, and it carries **no**
+`category` key. The categories below are a table in this document: the
+console decides what to do by the category, and the `code` is stable
+and machine-readable.
+
+| category | the codes |
+| --- | --- |
+| rebind | `not_bound`, `binding_epoch_mismatch` |
+| start the release again | `release_in_progress`, `release_cancelled`, `release_unknown`, `release_not_cancellable`, `release_id_conflict`, `snapshot_stale`, `base_mismatch`, `delta_without_baseline` |
+| authorize again | `authorization_expired`, `authorization_mismatch` |
+| resend the same frame | `step_timeout` |
+| contract error — do not retry | `contract_unsupported`, `chunk_digest_mismatch`, `payload_digest_mismatch`, `manifest_digest_mismatch`, `chunk_conflict`, `chunk_index_out_of_range`, `chunk_count_mismatch`, `chunk_too_large`, `release_too_large`, `manifest_incomplete`, `unknown_resource_kind`, `missing_reference`, `candidate_invalid` |
+| the peer does not have it | `peer_capability_missing` |
+| the node is taken over | `takeover_bound` |
+
+The `message` is **safe**: it carries no secret, no path and no
+configuration value. The `field` names the offending piece — a chunk
+(`chunks[1]`) or a resource (`site:example.provider`).
 
 ## The resources
 
@@ -1861,6 +2178,15 @@ The certificate extension (issue #371) is additive: five endpoints
 KynoCDN Console's side. The canonical string, the signature and the
 handshake did not move — the new endpoints are ordinary requests on
 the ordinary channel.
+
+**The managed release is additive (issue #441).** It adds the release
+endpoints below `/api/v1/`, one capability
+(`managed_release`) and one contract version
+(`managed_release/1`) on the node's side.
+The canonical string, the signature, the handshake, the command frames,
+the result frames and the error envelope are untouched, so the version
+stays at **v4**: a KynoCDN Console that does not know the capability
+simply never publishes a release.
 
 **`TunView` gained four keys (issue #285).** `last_error`,
 `last_error_kind`, `last_error_at` and `last_error_transport` are

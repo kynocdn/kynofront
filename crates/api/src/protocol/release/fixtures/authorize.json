@@ -1,0 +1,9 @@
+{
+  "contract": "managed_release/1",
+  "epoch": 1,
+  "release_id": "r-full-1",
+  "target_version": "2026-12-28.1",
+  "manifest_digest": "sha256:ff16ee3c1dec2715d3113019b842f23e0f8a42fac6e1f6fbff0e54b6b7b455d3",
+  "issued_at": 1796000000,
+  "expires_at": 1796003600
+}

@@ -25,6 +25,8 @@ request forwarding (invariant 6).
 | **access token** | The organization's enrollment token, issued by the KynoCDN Console and sent only on the connect request. |
 | **handshake** | The KynoCDN Console's answer to the connect request: the signature over the canonical string, the echo of the node's nonce, and a timestamp. All three must pass. |
 | **state** | Where the channel is: `Connecting`, `Online` or `Offline`. |
+| **peer capabilities** | What the KynoCDN Console declares in the `X-Pangolin-Dashboard-Capabilities` header of the connect request — a comma-separated list of `name/version` entries. The header is not covered by the signature; it carries the trust of the channel, so a production deployment has to use HTTPS. It is the gate of the managed release: a peer that does not declare `managed_release/1` is a peer the node refuses to publish to. See [the managed release](managed-release.md) and [the API](../apis/dash.md#the-capability-and-the-contract). |
+| **binding epoch** | The node's own, persisted counter for the takeover. Every bind and every release of the binding advances it by one, and only the epoch the node is at is accepted. It is not the `console_enabled` setting: that one says whether the node intends to be managed, and turning it off stops the dialing without releasing the binding. See [the managed release](managed-release.md#the-takeover). |
 
 ## The node key belongs to the gateway
 

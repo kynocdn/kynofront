@@ -40,6 +40,10 @@ admin = { path = "../admin" }
 
 serde = { workspace = true }
 serde_json.workspace = true
+
+# The release chunks travel base64-encoded, and the digests are
+# computed over the decoded bytes.
+base64 = { workspace = true }
 tokio.workspace = true
 log.workspace = true
 chrono.workspace = true

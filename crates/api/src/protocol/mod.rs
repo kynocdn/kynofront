@@ -19,6 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod canonical;
 pub mod error;
+pub mod release;
 pub mod signature;
 
 /// The current Unix time, in seconds.

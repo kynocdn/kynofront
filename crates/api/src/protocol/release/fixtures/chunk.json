@@ -1,0 +1,9 @@
+{
+  "contract": "managed_release/1",
+  "epoch": 1,
+  "release_id": "r-delta-2",
+  "index": 0,
+  "chunk_count": 1,
+  "digest": "sha256:3828f2f128d216edead49002ced495baeea761e491004889cef7ee3f75fadd07",
+  "payload": "eyJjb250cmFjdCI6Im1hbmFnZWRfcmVsZWFzZS8xIiwiZW50cmllcyI6W3sia2V5IjoiZXhhbXBsZSIsImtpbmQiOiJzaXRlIiwib3AiOiJzZXQiLCJyZXNvdXJjZSI6eyJiYWNrZW5kIjoiaHR0cDovLzEyNy4wLjAuMTozMDAxIiwiZW5hYmxlZCI6dHJ1ZX19LHsia2V5IjoiZXhhbXBsZXx3aGl0ZWxpc3R8MTkyLjAuMi4wLzI0Iiwia2luZCI6ImlwX3J1bGUiLCJvcCI6ImRlbGV0ZSJ9XX0="
+}
