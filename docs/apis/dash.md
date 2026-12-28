@@ -491,10 +491,18 @@ for the next one.
 | `401`, `403` | **permanent** — the credentials are refused; the reporter stops and says so once |
 | `408`, `429`, `5xx` | transient — the report is retried after a backoff |
 | a network failure | transient — the report is retried after a backoff |
+| any other `4xx` | the console refused **this** batch. It is offered again after a backoff — the evidence of the episode is not lost |
 
 A console that does not implement the endpoint is a permanent
 failure: the reporter stops reporting and writes **one** line naming
-the refusal. Nothing else changes — the gateway keeps serving.
+the refusal. Nothing else changes — the gateway keeps serving. The
+stop is permanent **for that credential**: a rotated node key is a new
+credential, and the reporter tries again with it.
+
+A local misconfiguration — a console address or a node key the node
+cannot use — is not a permanent failure. The operator can fix it in the
+settings while the gateway runs, and the reporter picks the fix up on
+the next tick.
 
 ### The dispatch (console → node)
 
@@ -523,6 +531,9 @@ The validation:
 - An `ip` that does not parse refuses the **whole batch** with
   `422 peer_block_invalid`, and the error envelope's `field` names
   the offending entry (`blocks[0].ip`).
+- A body with more than **4096** entries is refused with the same
+  error, and its `field` is `blocks`: one frame must not be able to
+  ask the node to allocate an unbounded amount of memory.
 - An `expires_at` in the past is accepted and stored as already
   expired — it never applies.
 - An `expires_at` more than 3600 s in the future is clamped to
@@ -534,7 +545,11 @@ The validation:
 
 #### `GET /api/v1/peer_blocks` — the read-back
 
-The node's current peer blocks, paged like the other list endpoints.
+The node's current peer blocks, paged like the other list endpoints and
+**ordered by site and address**. The order is stable: the console
+reconciles against this list after a reconnect, and a list whose order
+shifted when a block expired would make the console see duplicates and
+misses.
 
 #### `DELETE /api/v1/peer_blocks/{site}/{ip}` — the revoke
 
@@ -557,6 +572,10 @@ expired block as absent even between two sweeps.
 The store is **in memory**: a restart empties it, and the console has
 to re-push the blocks after the node reconnects. `GET /api/v1/peer_blocks`
 is the reconciliation point.
+
+The lease bounds how long a block lives, not how many there are, so the
+store is bounded too: it keeps at most **20 000** blocks, and the ones
+that go first are the ones whose lease ends first.
 
 ### What a peer block does on the node
 

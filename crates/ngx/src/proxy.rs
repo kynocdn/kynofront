@@ -930,10 +930,7 @@ impl ProxyHttp for AppProxy {
                     // The site's own page wins; otherwise the
                     // built-in default page is served — the same page
                     // a local throttle is answered with.
-                    let body = match limit_cfg.pages.custom_429.as_ref() {
-                        Some(custom) => custom.clone(),
-                        None => pangolin_core::ratelimit::default_429_page_bytes(retry_after),
-                    };
+                    let body = site_429_body(&limit_cfg, retry_after);
                     respond_rejection(
                         session,
                         429,
@@ -1018,10 +1015,7 @@ impl ProxyHttp for AppProxy {
                     // built-in default page is served. The page was
                     // built with the routing revision, so a rejection
                     // does not copy it (issue #338).
-                    let body = match limit_cfg.pages.custom_429.as_ref() {
-                        Some(custom) => custom.clone(),
-                        None => pangolin_core::ratelimit::default_429_page_bytes(retry_after),
-                    };
+                    let body = site_429_body(&limit_cfg, retry_after);
                     respond_rejection(
                         session,
                         429,
@@ -2472,6 +2466,21 @@ fn site_custom_403_body(limit_cfg: Option<&pangolin_core::ratelimit::SiteLimitCo
     limit_cfg
         .and_then(|c| c.pages.custom_403.as_ref())
         .unwrap_or(&pangolin_core::ratelimit::DEFAULT_403_PAGE_BYTES)
+}
+
+/// The body of a `429` the gateway itself produces for this site.
+///
+/// The site's own page when it has one, the built-in default page
+/// otherwise — the default carries the number of seconds the client
+/// has to wait. Used for **every** gateway-produced 429: the local
+/// throttle and the peer block the KynoCDN Console handed down
+/// (issue #437). The two answers must not drift apart, so both pick
+/// the page here.
+fn site_429_body(limit_cfg: &pangolin_core::ratelimit::SiteLimitConfig, retry_after: u64) -> Bytes {
+    match limit_cfg.pages.custom_429.as_ref() {
+        Some(custom) => custom.clone(),
+        None => pangolin_core::ratelimit::default_429_page_bytes(retry_after),
+    }
 }
 
 /// Answer a request the gateway itself rejected.

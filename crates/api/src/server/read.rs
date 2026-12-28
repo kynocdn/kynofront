@@ -94,7 +94,13 @@ pub async fn list_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
         Ok(page) => page,
         Err(err) => return ApiResponse::error(&err),
     };
-    let views = peer_block_views(ctx.state.app.rate_limiter.peer_blocks());
+    let mut views = peer_block_views(ctx.state.app.rate_limiter.peer_blocks());
+    // The map has no order of its own — a page needs one (see
+    // the_per_site_lists_are_ordered_by_site_name). The console
+    // reconciles against this list after a reconnect, so the order has
+    // to be stable: a block that expires between two pages must not
+    // shift the rest of the list.
+    views.sort_by(|a, b| a.site.cmp(&b.site).then_with(|| a.ip.cmp(&b.ip)));
     let items = page.slice(&views);
     ApiResponse::json_of(200, &items)
 }

@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use api::client::NodeClient;
-use pangolin_core::ratelimit::{BlockSource, BlockedRecord};
+use pangolin_core::ratelimit::BlockedRecord;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
@@ -119,8 +119,12 @@ enum Failure {
     /// endpoint, or it refuses the node's credentials. The reporter
     /// stops and says so once.
     Permanent(anyhow::Error),
-    /// The console refused **this** report. The batch is dropped and
-    /// the reporter goes on with the next one.
+    /// The console refused **this** report.
+    ///
+    /// The batch is **not** marked as reported: a console that rejects
+    /// a body today may accept it after an upgrade, and the evidence
+    /// of the episode must not be lost in the meantime. The reporter
+    /// waits and offers the batch again.
     Refused(anyhow::Error),
     /// The report could not be sent. It is retried after a backoff.
     Transient(anyhow::Error),
@@ -153,7 +157,11 @@ impl ConsoleBlockService {
     async fn run_reporter(&self, shutdown: CancellationToken) {
         let mut backoff = Backoff::default();
         let mut reported: Reported = Reported::new();
-        let mut stopped = false;
+        // The node key the reporter stopped on. None means the
+        // reporter is running. A permanent refusal is permanent **for
+        // that credential**: a rotated node key is a new credential,
+        // and the reporter tries again with it.
+        let mut stopped: Option<String> = None;
         let mut ticker = tokio::time::interval(REPORT_TICK);
         // A tick that was missed must not fire a burst of reports
         // when the task wakes up again.
@@ -163,10 +171,22 @@ impl ConsoleBlockService {
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {}
             }
-            if stopped {
+            // The settings are read every tick: the operator can fix
+            // the console's address or rotate the node key while the
+            // gateway runs, and the reporter picks the change up on
+            // the next tick.
+            let Some(target) = self.target().await else {
+                // The node is not managed by the console: it never
+                // dials (the console has no fleet to share the report
+                // with).
+                continue;
+            };
+            if stopped.as_deref() == Some(target.node_key.as_str()) {
+                // The console refused this credential, and it will
+                // refuse the same credential again.
                 continue;
             }
-            match self.report_once(&mut reported).await {
+            match self.report_once(&target, &mut reported).await {
                 Ok(()) => backoff.reset(),
                 Err(Failure::Permanent(e)) => {
                     // The console does not implement the endpoint, or
@@ -174,21 +194,23 @@ impl ConsoleBlockService {
                     // change on its own: the reporter stops and says
                     // so **once**, and the node keeps serving.
                     log::warn!("console: the block report is refused — the reporter stops: {e}");
-                    stopped = true;
+                    stopped = Some(target.node_key.clone());
                 }
                 Err(Failure::Refused(e)) => {
-                    // The console refused this batch. It will refuse
-                    // the next one too, but the reporter goes on: the
-                    // refusal is about the batch, not about the
-                    // endpoint.
+                    // The console refused **this** batch. The refusal
+                    // is about the batch, not about the endpoint, so
+                    // the reporter goes on — and the batch is not
+                    // marked as reported, so the evidence survives a
+                    // console that is upgraded later.
                     log::warn!("console: a block report was refused: {e}");
+                    if wait(&shutdown, backoff.next()).await {
+                        break;
+                    }
                 }
                 Err(Failure::Transient(e)) => {
                     log::warn!("console: a block report could not be sent: {e}");
-                    let delay = backoff.next();
-                    tokio::select! {
-                        _ = shutdown.cancelled() => break,
-                        _ = tokio::time::sleep(delay) => {}
+                    if wait(&shutdown, backoff.next()).await {
+                        break;
                     }
                 }
             }
@@ -196,14 +218,12 @@ impl ConsoleBlockService {
     }
 
     /// One tick: collect the records and send them.
-    async fn report_once(&self, reported: &mut Reported) -> Result<(), Failure> {
-        let Some(target) = self.target().await else {
-            // The node is not managed by the console: it never dials
-            // (the console has no fleet to share the report with).
-            return Ok(());
-        };
-
-        let records = self.app.rate_limiter.blocked_records();
+    async fn report_once(
+        &self,
+        target: &ReportTarget,
+        reported: &mut Reported,
+    ) -> Result<(), Failure> {
+        let records = self.app.rate_limiter.local_blocked_records();
         // The episodes the node knows about right now. A record that
         // is gone has ended its episode, and a client rejected again
         // afterwards is reported once more.
@@ -215,7 +235,6 @@ impl ConsoleBlockService {
 
         let pending: Vec<&BlockedRecord> = records
             .iter()
-            .filter(|record| record.source == BlockSource::Local)
             .filter(|record| {
                 reported
                     .get(&(record.site.clone(), record.ip))
@@ -231,26 +250,17 @@ impl ConsoleBlockService {
             blocks: batch.iter().map(|record| entry_of(record)).collect(),
         };
 
-        match self.post(&target, &report).await {
-            Ok(()) => {
-                // The batch is reported: the episodes are remembered,
-                // and the next rejection of the same client is not
-                // reported again.
-                for record in &batch {
-                    reported.insert((record.site.clone(), record.ip), record.episode);
-                }
-                Ok(())
-            }
-            Err(Failure::Refused(e)) => {
-                // The batch is dropped: it is marked as reported, so
-                // the reporter does not send it again for ever.
-                for record in &batch {
-                    reported.insert((record.site.clone(), record.ip), record.episode);
-                }
-                Err(Failure::Refused(e))
-            }
-            Err(e) => Err(e),
+        // A refused batch is **not** marked as reported: the
+        // evidence of the episode survives, and the reporter offers
+        // it again after the backoff.
+        self.post(target, &report).await?;
+
+        // The batch is reported: the episodes are remembered, and the
+        // next rejection of the same client is not reported again.
+        for record in &batch {
+            reported.insert((record.site.clone(), record.ip), record.episode);
         }
+        Ok(())
     }
 
     /// The settings the reporter dials with.
@@ -278,13 +288,18 @@ impl ConsoleBlockService {
 
     /// Post one report to the console.
     async fn post(&self, target: &ReportTarget, report: &BlockReport) -> Result<(), Failure> {
+        // A **local** misconfiguration is not a refusal of the
+        // endpoint: the operator can fix the console's address or the
+        // node key while the gateway runs, and the reporter picks the
+        // fix up on the next tick. It is therefore transient, not
+        // permanent.
         let endpoint = endpoint(&target.console_api, BLOCK_REPORT_PATH).map_err(|e| {
-            Failure::Permanent(anyhow::anyhow!("the console API is not usable: {e}"))
+            Failure::Transient(anyhow::anyhow!("the console API is not usable: {e}"))
         })?;
         let body = serde_json::to_vec(report)
             .map_err(|e| Failure::Permanent(anyhow::anyhow!("the report is not JSON: {e}")))?;
         let client = NodeClient::new(target.node_key.clone())
-            .map_err(|e| Failure::Permanent(anyhow::anyhow!("the node key is not usable: {e}")))?;
+            .map_err(|e| Failure::Transient(anyhow::anyhow!("the node key is not usable: {e}")))?;
         let request = client.post(&endpoint.target, &body);
 
         // The report carries the three credentials and nothing else:
@@ -305,6 +320,16 @@ impl ConsoleBlockService {
             ))
         })?;
         classify(response.status())
+    }
+}
+
+/// Wait for the delay, or until the shutdown is cancelled.
+///
+/// true when the shutdown fired — the caller stops.
+async fn wait(shutdown: &CancellationToken, delay: Duration) -> bool {
+    tokio::select! {
+        _ = shutdown.cancelled() => true,
+        _ = tokio::time::sleep(delay) => false,
     }
 }
 

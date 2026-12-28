@@ -80,9 +80,12 @@ service next to the console channel. Every 5 s it:
 2. drops the entries whose episode ended — the client's row aged out of
    the blocked-clients table — so a later rejection of the same client is
    reported again;
-3. skips the entries whose source is `peer`;
-4. posts one batch of at most 200 entries; the rest wait for the next
+3. posts one batch of at most 200 entries; the rest wait for the next
    tick.
+
+The records it reads are the **local** ones: a block enforced because a
+peer said so is not a record of this node's own limiter, and it is
+never reported back.
 
 The report carries the **per-site** record, not the merged cross-site
 view: the evidence behind a block is a per-site event, and the merged
@@ -105,10 +108,17 @@ such identity.
 | `401`, `403` | **permanent** — the credentials are refused; the reporter stops and logs one line |
 | `408`, `429`, `5xx` | transient — the report is retried after a backoff (1 s, doubling to 60 s, jittered) |
 | a network failure | transient — the report is retried after a backoff |
+| any other `4xx` | the console refused **this** batch. It is offered again after a backoff: a console that rejects a body today may accept it after an upgrade, so the evidence of the episode is not lost |
 
-A permanent failure is permanent for the life of the process: the
-reporter stops, and the node keeps serving. Nothing on the report path
-touches the forwarding path (invariant 6).
+A permanent failure is permanent **for that credential**: the reporter
+stops, and the node keeps serving. A rotated node key is a new
+credential, and the reporter tries again with it. Nothing on the report
+path touches the forwarding path (invariant 6).
+
+A local misconfiguration — a console address or a node key the node
+cannot use — is **not** a permanent failure: the operator can fix it in
+the settings while the gateway runs, and the reporter picks the fix up
+on the next tick.
 
 The reporter only runs when the console **manages** the node: a node
 whose console switch is off, or that has no node key, never dials.
@@ -154,12 +164,19 @@ pub struct PeerBlockList {
   and a hash lookup, no lock.
 - A **write** clones the map and swaps it. Writes happen when the console
   pushes, which is rare.
+- The **writers are serialised**. The store has three of them — the
+  console's push, the console's revoke and the publisher's sweep — and
+  a read-modify-write that is not atomic between them loses an update:
+  a block the console just pushed disappears, and a block the console
+  just revoked comes back for the rest of its lease. The read path
+  never takes the write lock: that path is the request path.
 - The expiry is compared against a monotonic `Instant`, so a clock
   change cannot extend or shorten a lease.
 - The limiter's publisher thread (1 s tick) sweeps the expired entries
   out of the map. The request path additionally treats an expired entry
   as absent, so a block stops applying at its expiry even between two
-  sweeps.
+  sweeps. The sweep only copies the map when something has actually
+  expired.
 
 The map is keyed by **site first, address second**. A flat
 `(site, address)` key would have to be built for every lookup, and
@@ -167,6 +184,19 @@ building it allocates — the request path cannot afford a heap allocation
 per request for a lookup that almost always misses. Two levels let the
 request path borrow the site's name straight out of the routing revision
 and hash it.
+
+### The store is bounded
+
+The lease bounds how **long** a block lives, not how many there are, so
+the store needs a count bound of its own: without one a console could
+grow it without limit inside a single lease window. The store keeps at
+most 20 000 blocks, and the ones that go first are the ones whose
+lease ends first — they are the least valuable, because they stop
+applying on their own in a moment.
+
+A single dispatch carries at most 4096 entries; a larger body is
+refused with `422 peer_block_invalid`, so one frame cannot ask the
+node to allocate an unbounded amount of memory.
 
 ### The lease is clamped
 
@@ -261,6 +291,8 @@ already blocked.
 | The node is not managed by the console | The reporter never dials, the node holds no peer blocks, and the local rate limiter behaves exactly as before. |
 | The node restarts | The peer blocks are gone — they are in memory. The console re-pushes them after the node reconnects. |
 | A client is blocked locally and the console is down | The local block stands; the report waits in the reporter's retry loop. |
+| A site is flooded from more than 1024 distinct addresses | The limiter remembers the first 1024 per site. The others are rejected but not remembered, so they are not reported — the report carries the blocked-clients table, and that table is capped (see [rate limiting](rate-limit.md)). |
+| The console refuses a batch with a `4xx` that is neither `401` nor `403` | The batch is offered again after a backoff, not dropped: the evidence of the episode survives a console that is upgraded later. |
 | A client is blocked by a peer and the console is down | The peer block stands until its lease expires. |
 
 ## References

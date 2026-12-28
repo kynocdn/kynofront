@@ -14,6 +14,7 @@ use std::sync::Arc;
 use pangolin_core::{App, CertManager};
 
 use crate::protocol::signature::dashboard_key;
+use crate::server::write::MAX_PEER_BLOCK_BATCH;
 use crate::server::{ApiRequest, ApiState};
 
 /// A gateway behind the router, on a temporary database.
@@ -822,5 +823,82 @@ async fn the_instance_advertises_the_peer_blocks_capability() {
     assert!(
         capabilities.iter().any(|c| c == "peer_blocks"),
         "the capability is advertised: {json}"
+    );
+}
+
+/// A dispatch that carries more entries than the node accepts is
+/// refused — one frame must not be able to ask the node to allocate
+/// an unbounded amount of memory.
+#[tokio::test]
+async fn a_peer_block_batch_over_the_cap_is_refused() {
+    let server = start_api().await;
+
+    let entries: Vec<String> = (0..=MAX_PEER_BLOCK_BATCH)
+        .map(|i| {
+            format!(
+                r#"{{"ip":"203.0.113.{}","site":"example","expires_at":"2026-12-28T01:35:00Z"}}"#,
+                i % 200
+            )
+        })
+        .collect();
+    let body = format!(r#"{{"blocks":[{}]}}"#, entries.join(","));
+
+    let (status, json) = server
+        .call("POST", "/api/v1/peer_blocks", body.as_bytes())
+        .await;
+    assert_eq!(status, 422, "{json}");
+    assert_eq!(error_code(&json), "peer_block_invalid", "{json}");
+    assert_eq!(
+        json["error"]["field"], "blocks",
+        "the error names the body: {json}"
+    );
+    assert_eq!(
+        server.app.rate_limiter.peer_blocks().len(),
+        0,
+        "no entry of a refused batch is applied"
+    );
+}
+
+/// The read-back has a **stable order**: the console reconciles against
+/// it after a reconnect, and a list whose order shifts when a block
+/// expires would make the console see duplicates and misses.
+#[tokio::test]
+async fn the_peer_block_read_has_a_stable_order() {
+    let server = start_api().await;
+
+    for (ip, site) in [
+        ("203.0.113.9", "b"),
+        ("203.0.113.2", "a"),
+        ("203.0.113.1", "b"),
+        ("203.0.113.1", "a"),
+    ] {
+        let (status, json) = server
+            .call(
+                "POST",
+                "/api/v1/peer_blocks",
+                &peer_block_body(ip, site, 600),
+            )
+            .await;
+        assert_eq!(status, 200, "{json}");
+    }
+
+    let (status, json) = server.call("GET", "/api/v1/peer_blocks", b"").await;
+    assert_eq!(status, 200, "{json}");
+    let order: Vec<(String, String)> = json
+        .as_array()
+        .expect("the blocks")
+        .iter()
+        .map(|b| {
+            (
+                b["site"].as_str().expect("the site").to_string(),
+                b["ip"].as_str().expect("the address").to_string(),
+            )
+        })
+        .collect();
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(
+        order, sorted,
+        "the list is ordered by site and address: {json}"
     );
 }

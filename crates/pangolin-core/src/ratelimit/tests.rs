@@ -2996,7 +2996,7 @@ fn the_report_records_are_per_site() {
         }
     }
 
-    let records = limiter.blocked_records();
+    let records = limiter.local_blocked_records();
     let mut sites: Vec<&str> = records.iter().map(|r| r.site.as_str()).collect();
     sites.sort();
     assert_eq!(sites, vec!["a", "b"], "one record per site: {records:?}");
@@ -3021,12 +3021,13 @@ fn a_peer_block_is_never_reported_back() {
         ClientGeo::default(),
     );
 
-    let records = limiter.blocked_records();
-    let record = records
-        .iter()
-        .find(|r| r.ip == client)
-        .expect("the client is listed");
-    assert_eq!(record.source, BlockSource::Peer);
+    // The peer block is not in the report at all: the record
+    // the reporter sends is a local one by construction.
+    let records = limiter.local_blocked_records();
+    assert!(
+        !records.iter().any(|r| r.ip == client),
+        "a peer block is never reported back: {records:?}"
+    );
 }
 
 #[test]
@@ -3044,7 +3045,7 @@ fn the_report_record_carries_the_sites_own_counters() {
         );
     }
 
-    let records = limiter.blocked_records();
+    let records = limiter.local_blocked_records();
     let record = records
         .iter()
         .find(|r| r.ip == client)

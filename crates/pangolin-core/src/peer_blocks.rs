@@ -25,8 +25,13 @@
 //! * The request path **reads** with `ArcSwap::load()` — an atomic
 //!   load and a hash lookup, no lock.
 //! * A **write** clones the map and swaps it. Writes happen when the
-//!   console pushes, which is rare, so the copy is worth the
-//!   simplicity.
+//!   console pushes and when the publisher sweeps, which are both
+//!   rare compared to the reads.
+//! * The **writers are serialised** by a write lock. There are three
+//!   of them — the console's push, the console's revoke and the
+//!   publisher's sweep — and a read-modify-write that is not atomic
+//!   between them loses an update. The read path never takes the
+//!   lock.
 //!
 //! The expiry is compared against a monotonic [`Instant`], so a
 //! change of the wall clock can neither extend nor shorten a lease.
@@ -39,6 +44,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
+use parking_lot::Mutex;
 
 /// The longest lease a peer block may carry.
 ///
@@ -46,6 +52,15 @@ use arc_swap::ArcSwap;
 /// picks a longer TTL silently gets the clamp — it has to renew
 /// before the clamp bites.
 pub const MAX_PEER_BLOCK_LEASE: Duration = Duration::from_secs(3600);
+
+/// The most peer blocks the store holds.
+///
+/// The lease bounds how **long** a block lives, not how many there
+/// are: without a count bound a console could grow the store without
+/// limit inside a single lease window. The blocks that go first are
+/// the ones whose lease ends first — they are the least valuable,
+/// because they stop applying on their own in a moment.
+pub const MAX_PEER_BLOCKS: usize = 20_000;
 
 /// One peer block: "this client address is blocked on this site until
 /// this moment".
@@ -82,6 +97,35 @@ pub struct PeerBlock {
     pub reported_at_wall: chrono::DateTime<chrono::Utc>,
 }
 
+impl PeerBlock {
+    /// Build a block from what the console pushed, clamping its lease.
+    ///
+    /// The lease is clamped to at most [`MAX_PEER_BLOCK_LEASE`] from
+    /// now — the moment the node received the block. An expiry in the
+    /// past is kept as it is: the block is stored, and it never
+    /// applies.
+    pub fn new(
+        ip: IpAddr,
+        site: String,
+        expires_at: chrono::DateTime<chrono::Utc>,
+        status: u16,
+        source_node: Option<String>,
+    ) -> Self {
+        let now = Instant::now();
+        let now_wall = chrono::Utc::now();
+        Self {
+            ip,
+            site,
+            expires_at: lease_deadline(now, now_wall, expires_at),
+            expires_at_wall: clamp_lease(now_wall, expires_at),
+            source_node: source_node.map(Arc::from),
+            status,
+            reported_at: now,
+            reported_at_wall: now_wall,
+        }
+    }
+}
+
 /// The peer blocks the KynoCDN Console handed down.
 ///
 /// The store is shared: the request path reads it, the API writes it
@@ -93,6 +137,18 @@ pub struct PeerBlockList {
     /// Two levels, so the request path can look a site up by borrowed
     /// name — see the module's documentation.
     inner: ArcSwap<HashMap<String, HashMap<IpAddr, PeerBlock>>>,
+    /// The write guard.
+    ///
+    /// The store has **three** writers — the console's push, the
+    /// console's revoke and the publisher's sweep — and a
+    /// read-modify-write that is not atomic between them loses an
+    /// update: a block the console just pushed disappears, and a
+    /// block the console just revoked comes back for the rest of its
+    /// lease. The guard serialises the writers.
+    ///
+    /// The **read** path never takes it: that path is the request
+    /// path, and it must not queue behind a writer.
+    write: Mutex<()>,
 }
 
 impl std::fmt::Debug for PeerBlockList {
@@ -112,6 +168,7 @@ impl PeerBlockList {
     pub fn new() -> Self {
         Self {
             inner: ArcSwap::from_pointee(HashMap::new()),
+            write: Mutex::new(()),
         }
     }
 
@@ -131,11 +188,6 @@ impl PeerBlockList {
 
     /// Store a block the console pushed, clamping its lease.
     ///
-    /// The lease is clamped to at most [`MAX_PEER_BLOCK_LEASE`] from
-    /// now — the moment the node received the block. An expiry in the
-    /// past is stored as it is: the block is kept, and it never
-    /// applies.
-    ///
     /// The push is an **upsert**: the second push of the same address
     /// on the same site overwrites the first one.
     pub fn push(
@@ -146,29 +198,39 @@ impl PeerBlockList {
         status: u16,
         source_node: Option<String>,
     ) -> PeerBlock {
-        let now = Instant::now();
-        let now_wall = chrono::Utc::now();
-        let block = PeerBlock {
-            ip,
-            site: site.clone(),
-            expires_at: lease_deadline(now, now_wall, expires_at),
-            expires_at_wall: clamp_lease(now_wall, expires_at),
-            source_node: source_node.map(Arc::from),
-            status,
-            reported_at: now,
-            reported_at_wall: now_wall,
-        };
-        self.upsert(block.clone());
+        let block = PeerBlock::new(ip, site, expires_at, status, source_node);
+        self.extend(std::iter::once(block.clone()));
         block
     }
 
     /// Put a block into the store, replacing the one it shares a key
     /// with.
     pub fn upsert(&self, block: PeerBlock) {
+        self.extend(std::iter::once(block));
+    }
+
+    /// Put a batch of blocks into the store.
+    ///
+    /// The whole batch is **one** write: the map is cloned once and
+    /// swapped once, so a batch of N blocks costs one copy of the map
+    /// and not N. A batch is what the console sends, and a batch that
+    /// copied the whole store per entry would make the dispatch
+    /// quadratic — exactly the shape of the traffic the feature is
+    /// built for.
+    pub fn extend<I>(&self, blocks: I)
+    where
+        I: IntoIterator<Item = PeerBlock>,
+    {
+        // The writers are serialised: a read-modify-write that is not
+        // atomic between them loses an update.
+        let _guard = self.write.lock();
         let mut map = (*self.inner.load_full()).clone();
-        map.entry(block.site.clone())
-            .or_default()
-            .insert(block.ip, block);
+        for block in blocks {
+            map.entry(block.site.clone())
+                .or_default()
+                .insert(block.ip, block);
+        }
+        enforce_capacity(&mut map);
         self.inner.store(Arc::new(map));
     }
 
@@ -203,7 +265,10 @@ impl PeerBlockList {
     ///
     /// The same read as [`PeerBlockList::retry_after`] with the
     /// clock handed in — the tests move the clock forward instead of
-    /// waiting for it.
+    /// waiting for it. The production path reads the clock itself,
+    /// and only when a block is there, so this variant is not part of
+    /// the store's public surface.
+    #[cfg(test)]
     pub fn retry_after_at(&self, site: &str, ip: IpAddr, now: Instant) -> Option<u64> {
         let map = self.inner.load();
         let block = map.get(site)?.get(&ip)?;
@@ -216,6 +281,9 @@ impl PeerBlockList {
     /// revoking a block the node does not hold changes nothing and
     /// answers `false`.
     pub fn remove(&self, site: &str, ip: IpAddr) -> bool {
+        // The writers are serialised: a read-modify-write that is not
+        // atomic between them loses an update.
+        let _guard = self.write.lock();
         let mut map = (*self.inner.load_full()).clone();
         let removed = map
             .get_mut(site)
@@ -237,6 +305,22 @@ impl PeerBlockList {
     ///
     /// Returns the number of blocks that were dropped.
     pub fn sweep(&self, now: Instant) -> usize {
+        // The common case is that nothing expired. The scan is cheap;
+        // the copy of the map is not — a store with thousands of
+        // blocks would be deep-copied every second for nothing — so
+        // the copy only happens when there is something to drop.
+        let expired = self
+            .inner
+            .load()
+            .values()
+            .any(|blocks| blocks.values().any(|block| block.expires_at <= now));
+        if !expired {
+            return 0;
+        }
+
+        // The writers are serialised: a read-modify-write that is not
+        // atomic between them loses an update.
+        let _guard = self.write.lock();
         let mut map = (*self.inner.load_full()).clone();
         let mut dropped = 0;
         for blocks in map.values_mut() {
@@ -262,6 +346,42 @@ impl PeerBlockList {
             .flat_map(|blocks| blocks.values().cloned())
             .collect()
     }
+}
+
+/// Drop the blocks that do not fit, the ones whose lease ends
+/// first going first.
+///
+/// The lease bounds how long a block lives, not how many there are, so
+/// the store needs a count bound of its own: without one a console
+/// could grow it without limit inside a single lease window. The
+/// blocks that go are the ones whose lease ends first — they are the
+/// least valuable, because they stop applying on their own in a
+/// moment.
+fn enforce_capacity(map: &mut HashMap<String, HashMap<IpAddr, PeerBlock>>) {
+    let mut total = map.values().map(|site| site.len()).sum::<usize>();
+    if total <= MAX_PEER_BLOCKS {
+        return;
+    }
+    let mut by_expiry: Vec<(String, IpAddr, Instant)> = map
+        .iter()
+        .flat_map(|(site, blocks)| {
+            blocks
+                .iter()
+                .map(move |(ip, block)| (site.clone(), *ip, block.expires_at))
+        })
+        .collect();
+    by_expiry.sort_by_key(|(_, _, expiry)| *expiry);
+    for (site, ip, _) in by_expiry {
+        if total <= MAX_PEER_BLOCKS {
+            break;
+        }
+        if let Some(blocks) = map.get_mut(&site)
+            && blocks.remove(&ip).is_some()
+        {
+            total -= 1;
+        }
+    }
+    map.retain(|_, blocks| !blocks.is_empty());
 }
 
 /// The seconds a client has to wait, if the block is still in force.

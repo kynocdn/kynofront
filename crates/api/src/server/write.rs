@@ -1332,6 +1332,14 @@ pub async fn delete_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
 
 // ── The peer blocks (issue #437) ────────────────────────────────────────
 
+/// The most peer blocks one dispatch may carry.
+///
+/// The body is the console's set of *changes*, so a batch is normally
+/// small — the reporter sends at most 200 entries per batch. The cap
+/// is what keeps a single frame from asking the node to allocate an
+/// unbounded amount of memory.
+const MAX_PEER_BLOCK_BATCH: usize = 4096;
+
 /// The error code of a refused peer block.
 ///
 /// The batch is refused **whole**: a body with one malformed address
@@ -1353,6 +1361,16 @@ pub async fn upsert_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
         Ok(d) => d,
         Err(e) => return ApiResponse::error(&e),
     };
+
+    if dto.blocks.len() > MAX_PEER_BLOCK_BATCH {
+        return ApiResponse::error(&peer_block_invalid(
+            "blocks",
+            format!(
+                "a dispatch carries at most {MAX_PEER_BLOCK_BATCH} peer blocks, got {}",
+                dto.blocks.len()
+            ),
+        ));
+    }
 
     // The whole batch is validated **before** any of it is applied: a
     // body with one malformed address must not leave the store half
@@ -1414,17 +1432,22 @@ pub async fn upsert_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
     }
 
     let store = ctx.state.app.rate_limiter.peer_blocks();
-    for request in parsed {
-        // The lease is clamped by the store: a console must not be
-        // able to pin a client address on a node for ever.
-        store.push(
+    // The whole batch is **one** write: the store copies its map once
+    // and swaps it once, so a dispatch of N blocks costs one copy of
+    // the map and not N.
+    //
+    // The lease is clamped by the store: a console must not be able
+    // to pin a client address on a node for ever.
+    let blocks = parsed.into_iter().map(|request| {
+        pangolin_core::peer_blocks::PeerBlock::new(
             request.ip,
             request.site,
             request.expires_at,
             request.status,
             request.source_node,
-        );
-    }
+        )
+    });
+    store.extend(blocks);
     ApiResponse::json_of(200, &read::peer_block_views(store))
 }
 

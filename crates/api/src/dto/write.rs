@@ -763,9 +763,11 @@ pub struct PeerBlockBatchDto {
 
 /// One peer block the KynoCDN Console pushes down.
 ///
-/// Every field but the two optional ones is read as a **string**, so
-/// a value that does not parse is a `422` naming the offending
-/// entry — not a `400` that names the body as a whole.
+/// Every field is optional here and **validated by the handler**,
+/// so a value that does not parse is a `422` naming the offending
+/// entry (`blocks[<i>].<field>`) — not a `400` that names the
+/// body as a whole. The handler requires the address and the end of
+/// the lease; the verdict and the source node are informational.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerBlockDto {

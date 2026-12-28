@@ -1464,12 +1464,17 @@ impl SiteRuntime {
         let now = Instant::now();
         // `or_insert_with`, not `or_insert`: the wall clock is only
         // read when the record is created.
+        // The source and the status of the rejection are decided
+        // **once**, here: the row describes the last thing that
+        // happened to the client (issue #437).
+        let source = kind.source();
+        let last_status = kind.status();
         let stat = blocked.entry(ip).or_insert_with(|| BlockedIpStat {
             rule_blocks: 0,
             throttled: 0,
             total: 0,
-            source: kind.source(),
-            last_status: kind.status(),
+            source,
+            last_status,
             first_seen: now,
             first_seen_at: chrono::Utc::now(),
             country: None,
@@ -1493,10 +1498,9 @@ impl SiteRuntime {
         stat.total = stat.total.saturating_add(1);
         stat.last_seen = now;
         // The source of the **most recent** rejection wins, and so
-        // does its status: the row describes the last thing that
-        // happened to the client (issue #437).
-        stat.source = kind.source();
-        stat.last_status = kind.status();
+        // does its status.
+        stat.source = source;
+        stat.last_status = last_status;
         // The country and the region are **one observation** of the
         // client. A later rejection may fill an empty field, but the
         // region is only taken from an observation of the *same*
@@ -1984,6 +1988,11 @@ pub struct BlockedClient {
 /// `b` produces two records, each with that site's own counters. The
 /// merged cross-site view names the site that rejected the client
 /// *last*, and a report built from it would blame the wrong site.
+///
+/// The record is a **local** one by construction: a block enforced
+/// because a peer said so is never reported back to the console — it
+/// would be dispatched again, and the fleet would keep re-blocking a
+/// client it has already blocked.
 #[derive(Debug, Clone)]
 pub struct BlockedRecord {
     /// The site whose limiter rejected the client.
@@ -2008,13 +2017,6 @@ pub struct BlockedRecord {
     pub bot_name: Option<String>,
     /// The user agent of the most recent rejection that carried one.
     pub user_agent: Option<String>,
-    /// Where the block came from — the local limiter or a peer.
-    ///
-    /// A row whose source is `peer` is **never** reported back to
-    /// the console: a peer block reported back would be dispatched
-    /// again, and the fleet would keep re-blocking a client it has
-    /// already blocked.
-    pub source: BlockSource,
     /// The identity of the episode — the moment the row was created.
     ///
     /// The row is created again once it has aged out, and a new
@@ -2272,7 +2274,8 @@ impl RateLimiter {
         &self.peer_blocks
     }
 
-    /// The per-site records of the clients the limiter rejected.
+    /// The per-site records of the clients the **local** limiter
+    /// rejected.
     ///
     /// The reporter sends these to the console (issue #437). They are
     /// the **per-site** records, not the merged cross-site view of the
@@ -2280,15 +2283,35 @@ impl RateLimiter {
     /// a report that named the site that rejected the client *last*
     /// would blame the wrong site.
     ///
+    /// Only the **locally-produced** blocks are in the list. A block
+    /// enforced because a peer said so is never reported back: it
+    /// would be dispatched again, and the fleet would keep
+    /// re-blocking a client it has already blocked.
+    ///
     /// The list is not truncated: the reporter needs every record it
     /// has not reported yet, and the snapshot's cut (the most recent
     /// 200 clients) is a view for the operator, not a limit on what
     /// the node knows.
-    pub fn blocked_records(&self) -> Vec<BlockedRecord> {
-        let sites = self.sites.read();
+    pub fn local_blocked_records(&self) -> Vec<BlockedRecord> {
+        // The rows are copied out of the sites' runtimes first, so
+        // the sites' lock is not held while the records are built —
+        // the reporter runs this every few seconds, and a reload
+        // waits for the same lock.
+        let rows: Vec<(String, Vec<(IpAddr, BlockedIpStat)>)> = {
+            let sites = self.sites.read();
+            sites
+                .iter()
+                .map(|(name, entry)| (name.clone(), entry.runtime.blocked_snapshot()))
+                .collect()
+        };
         let mut out = Vec::new();
-        for (name, entry) in sites.iter() {
-            for (ip, stat) in entry.runtime.blocked_snapshot() {
+        for (name, stats) in rows {
+            for (ip, stat) in stats {
+                // A peer block is never reported back, and it is not
+                // even built: the strings are the expensive part.
+                if stat.source != BlockSource::Local {
+                    continue;
+                }
                 out.push(BlockedRecord {
                     site: name.clone(),
                     ip,
@@ -2300,7 +2323,6 @@ impl RateLimiter {
                     region: stat.region.as_ref().map(|r| r.to_string()),
                     bot_name: stat.bot_name.as_ref().map(|b| b.to_string()),
                     user_agent: stat.user_agent.as_ref().map(|u| u.to_string()),
-                    source: stat.source,
                     // The identity of the episode: the row is created
                     // again after it aged out, and a new episode means
                     // a new report.

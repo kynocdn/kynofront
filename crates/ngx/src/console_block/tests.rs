@@ -208,16 +208,17 @@ fn a_console_that_is_busy_is_a_transient_failure() {
 }
 
 #[test]
-fn another_refusal_only_drops_the_batch() {
+fn another_refusal_is_not_a_failure_of_the_endpoint() {
     // A console that refuses the **batch** is not a refusal of the
-    // endpoint: the reporter goes on with the next one.
+    // endpoint: the reporter goes on, and the batch is offered again
+    // rather than dropped for ever.
     for status in [
         reqwest::StatusCode::BAD_REQUEST,
         reqwest::StatusCode::PAYLOAD_TOO_LARGE,
     ] {
         assert!(
             matches!(classify(status), Err(Failure::Refused(_))),
-            "{status} only drops the batch"
+            "{status} only refuses the batch"
         );
     }
 }
@@ -307,6 +308,88 @@ async fn a_node_the_console_does_not_manage_never_dials() {
         requests.load(Ordering::SeqCst),
         0,
         "a node the console does not manage never dials"
+    );
+
+    shutdown.cancel();
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn a_refused_batch_is_offered_again() {
+    // A console that refuses the batch — a schema drift, a field it
+    // rejects — is refusing **this** body, not the endpoint. The
+    // evidence of the episode must survive it: a console that is
+    // upgraded accepts the body afterwards, and the reporter has to
+    // offer it again.
+    let (console_api, requests) = start_console(400).await;
+    let (app, _dir) = node_with_a_blocked_client(&console_api, true).await;
+
+    let service = ConsoleBlockService::new(app.clone()).expect("the reporter");
+    let shutdown = CancellationToken::new();
+    let handle = {
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move { service.run_reporter(shutdown).await })
+    };
+
+    assert!(
+        wait_for_requests(&requests, 2, Duration::from_secs(40)).await,
+        "the reporter offers the refused batch again"
+    );
+
+    shutdown.cancel();
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn a_rotated_node_key_restarts_a_stopped_reporter() {
+    // A console that refuses the credentials stops the reporter — but
+    // a **rotated** node key is a new credential, and the reporter has
+    // to try again with it.
+    let (console_api, requests) = start_console(403).await;
+    let (app, _dir) = node_with_a_blocked_client(&console_api, true).await;
+
+    let service = ConsoleBlockService::new(app.clone()).expect("the reporter");
+    let shutdown = CancellationToken::new();
+    let handle = {
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move { service.run_reporter(shutdown).await })
+    };
+
+    assert!(
+        wait_for_requests(&requests, 1, Duration::from_secs(20)).await,
+        "the reporter sends the report"
+    );
+    // The console refuses the credentials: the reporter stops.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "the reporter stops after a permanent refusal"
+    );
+
+    // The operator rotates the node key. The console still refuses it
+    // — the test console answers 403 to everything — but the reporter
+    // has to try again with the new credential.
+    let console_api = console_api.to_string();
+    app.with_db_res(move |db| {
+        pangolin_core::db::upsert_api_config(
+            db,
+            &pangolin_core::db::ApiConfigRow {
+                id: 1,
+                node_key: "a-rotated-node-key".into(),
+                access_token: String::new(),
+                console_api: console_api.clone(),
+                console_enabled: true,
+                updated_at: chrono::Utc::now().to_rfc3339(),
+            },
+        )
+    })
+    .await
+    .expect("the key is rotated");
+
+    assert!(
+        wait_for_requests(&requests, 2, Duration::from_secs(20)).await,
+        "the reporter tries again with the rotated key"
     );
 
     shutdown.cancel();

@@ -206,3 +206,107 @@ fn the_store_reads_without_a_lock() {
         assert!(list.retry_after_at("other", client(), now).is_none());
     }
 }
+
+#[test]
+fn a_concurrent_writer_never_loses_another_writers_update() {
+    // The console's push and the publisher's sweep are two writers of
+    // the same map. A read-modify-write that is not atomic between
+    // the writers loses an update: a block the console just pushed
+    // disappears, and a block the console just revoked comes back.
+    //
+    // The client the node then fails to enforce is exactly the client
+    // the fleet decided to block, so the writers must be serialised.
+    let list = std::sync::Arc::new(PeerBlockList::new());
+    const PER_WRITER: usize = 150;
+
+    let push = |site: &'static str, seed: u8| {
+        let list = std::sync::Arc::clone(&list);
+        std::thread::spawn(move || {
+            for i in 0..PER_WRITER {
+                let ip = IpAddr::from([10, seed, (i >> 8) as u8, (i & 0xff) as u8]);
+                list.push(ip, site.into(), lease(600), 429, None);
+            }
+        })
+    };
+
+    // The third writer is the publisher's sweep. It gives itself
+    // something to drop, so it really clones the map and swaps it.
+    let sweeper = {
+        let list = std::sync::Arc::clone(&list);
+        std::thread::spawn(move || {
+            for i in 0..PER_WRITER {
+                let ip = IpAddr::from([10, 3, (i >> 8) as u8, (i & 0xff) as u8]);
+                list.push(ip, "sweep".into(), lease(-600), 429, None);
+                list.sweep(Instant::now());
+            }
+        })
+    };
+
+    let a = push("a", 1);
+    let b = push("b", 2);
+    a.join().expect("the first writer");
+    b.join().expect("the second writer");
+    sweeper.join().expect("the sweeper");
+
+    let mut missing = Vec::new();
+    for (site, seed) in [("a", 1u8), ("b", 2u8)] {
+        for i in 0..PER_WRITER {
+            let ip = IpAddr::from([10, seed, (i >> 8) as u8, (i & 0xff) as u8]);
+            if list.get(site, ip).is_none() {
+                missing.push(format!("{site} {ip}"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} of the pushed blocks were lost to a concurrent writer: {missing:?}",
+        missing.len()
+    );
+}
+
+#[test]
+fn the_store_does_not_grow_without_a_bound() {
+    // The lease bounds how **long** a block lives, not how many there
+    // are: without a count bound a console could grow the store
+    // without limit inside a single lease window.
+    let list = PeerBlockList::new();
+    let blocks: Vec<PeerBlock> = (0..MAX_PEER_BLOCKS)
+        .map(|i| {
+            PeerBlock::new(
+                IpAddr::from([10, 0, (i >> 8) as u8, (i & 0xff) as u8]),
+                "example".into(),
+                lease(600),
+                429,
+                None,
+            )
+        })
+        .collect();
+    list.extend(blocks);
+    assert_eq!(
+        list.len(),
+        MAX_PEER_BLOCKS,
+        "the store holds the whole batch"
+    );
+
+    // One block more, and the store drops the one that ends first —
+    // it is the least valuable, because it stops applying on its own
+    // in a moment.
+    let short = PeerBlock::new(
+        IpAddr::from([10, 1, 0, 1]),
+        "example".into(),
+        lease(1),
+        429,
+        None,
+    );
+    let short_ip = short.ip;
+    list.extend([short]);
+    assert_eq!(
+        list.len(),
+        MAX_PEER_BLOCKS,
+        "the store does not grow past its bound"
+    );
+    assert!(
+        list.get("example", short_ip).is_none(),
+        "the block whose lease ends first is the one that goes"
+    );
+}
