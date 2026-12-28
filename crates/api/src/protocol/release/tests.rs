@@ -264,6 +264,8 @@ fn release_contract_round_trips_full_delta_and_status() {
         state.candidate.as_ref().map(|c| c.phase),
         Some(Phase::Applying)
     );
+    // Only a candidate that is being verified may complete.
+    let state = begin_verify(&state);
     let state = complete(&state);
     assert_eq!(state.current_version.as_deref(), Some("2026-12-28.2"));
     assert_eq!(
@@ -1089,4 +1091,545 @@ fn release_contract_fixtures_parse_and_round_trip() {
             );
         }
     }
+}
+
+// ── The findings of the review ──────────────────────────────────────────
+
+#[test]
+fn release_contract_refuses_a_resend_that_replans_the_release() {
+    let limits = Limits::default();
+    let state = bound_state();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+    let state = begin(&state, &request, &peer(), &limits, NOW).state;
+
+    // The same release id with another plan: the node keeps the plan
+    // it has, so the console has to hear about the conflict instead
+    // of a resend.
+    let mut replanned = request.clone();
+    replanned.chunk_count = 4;
+    let outcome = begin(&state, &replanned, &peer(), &limits, NOW);
+    assert_eq!(code_of(&outcome), Some(codes::RELEASE_ID_CONFLICT));
+    assert_eq!(
+        outcome.state.candidate.as_ref().map(|c| c.chunk_count),
+        Some(1),
+        "the candidate keeps its plan"
+    );
+
+    // The same frame again is the facts.
+    let outcome = begin(&state, &request, &peer(), &limits, NOW);
+    assert!(outcome.error.is_none(), "the same release is accepted");
+}
+
+#[test]
+fn release_contract_expires_a_candidate_whose_staging_window_ran_out() {
+    let limits = Limits::default();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+    let chunks = chunks_of(PAYLOAD_FULL, "r-full-1", 1, 1);
+    let late = NOW + request.timeouts.chunk_idle_secs as i64 + 1;
+
+    // A chunk that arrives after the window does not revive the
+    // release.
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let outcome = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), late);
+    assert_eq!(code_of(&outcome), Some(codes::STEP_TIMEOUT));
+    assert_eq!(
+        outcome.state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Expired)
+    );
+
+    // A candidate that is staged and not authorized waits for the
+    // window to run out.
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let state = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Staged)
+    );
+
+    // An authorization that arrives after the window does not apply.
+    let authorization: ReleaseAuthorization =
+        serde_json::from_str(AUTHORIZE).expect("the authorization fixture parses");
+    let outcome = authorize(&state, &authorization, &peer(), late);
+    assert_eq!(code_of(&outcome), Some(codes::STEP_TIMEOUT));
+    assert_eq!(
+        outcome.state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Expired)
+    );
+
+    // And the expired candidate does not refuse the next release.
+    let mut next = request.clone();
+    next.release_id = "r-full-2".to_string();
+    let outcome = begin(&outcome.state, &next, &peer(), &limits, late);
+    assert!(outcome.error.is_none(), "the next release starts");
+
+    // A candidate that no frame has touched since its window ran out
+    // is expired as well: the status is the authority, and it does
+    // not refuse the next release either.
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let answer = status(&state, &peer(), &limits, late);
+    assert_eq!(
+        answer.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Expired),
+        "the status says the candidate is expired"
+    );
+    let mut next = request.clone();
+    next.release_id = "r-full-3".to_string();
+    let outcome = begin(&state, &next, &peer(), &limits, late);
+    assert!(outcome.error.is_none(), "the next release starts");
+}
+
+#[test]
+fn release_contract_refuses_a_delta_that_points_at_a_deleted_resource() {
+    let limits = Limits::default();
+    let mut state = bound_state();
+    state.current_version = Some("2026-12-28.1".to_string());
+
+    // A delta that removes a site and sets the rate limit of that
+    // very site: the reference points at nothing after the switch.
+    let payload = ReleasePayload {
+        contract: CONTRACT.to_string(),
+        entries: vec![
+            PayloadEntry {
+                kind: "site".to_string(),
+                key: "example".to_string(),
+                op: Op::Delete,
+                resource: None,
+                secrets: BTreeMap::new(),
+            },
+            PayloadEntry {
+                kind: "site_rate_limit".to_string(),
+                key: "example".to_string(),
+                op: Op::Set,
+                resource: Some(serde_json::json!({ "enabled": true })),
+                secrets: BTreeMap::new(),
+            },
+        ],
+    };
+    let request = begin_for(
+        &payload,
+        "r-delta-1",
+        "2026-12-28.2",
+        Some("2026-12-28.1"),
+        1,
+    );
+    let state = begin(&state, &request, &peer(), &limits, NOW).state;
+    let bytes = canonical_payload_value(&payload);
+    let chunk = ReleaseChunk {
+        contract: CONTRACT.to_string(),
+        epoch: 1,
+        release_id: "r-delta-1".to_string(),
+        index: 0,
+        chunk_count: 1,
+        digest: digest_of(&bytes),
+        payload: BASE64.encode(&bytes),
+    };
+    let outcome = accept_chunk(&state, &chunk, &peer(), &limits, &inventory(), NOW);
+    assert_eq!(code_of(&outcome), Some(codes::MISSING_REFERENCE));
+    assert_eq!(
+        outcome.state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Rejected),
+        "the candidate is rejected"
+    );
+    assert_eq!(
+        outcome.state.current_version.as_deref(),
+        Some("2026-12-28.1"),
+        "the version in force is not touched"
+    );
+}
+
+#[test]
+fn release_contract_does_not_complete_a_release_that_never_applied() {
+    let limits = Limits::default();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+
+    // A candidate that is still staging never publishes a version.
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let state = complete(&state);
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Staging),
+        "the candidate does not move"
+    );
+    assert_eq!(state.current_version, None, "no version is published");
+
+    // A candidate that was refused does not either.
+    let mut broken = request.clone();
+    broken.manifest[0].digest = digest_of(b"something else");
+    let state = begin(&bound_state(), &broken, &peer(), &limits, NOW).state;
+    let chunks = chunks_of(PAYLOAD_FULL, "r-full-1", 1, 1);
+    let state = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Rejected)
+    );
+    let state = complete(&state);
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Rejected),
+        "the candidate does not move"
+    );
+    assert_eq!(state.current_version, None, "no version is published");
+}
+
+#[test]
+fn release_contract_voids_the_candidate_when_the_node_is_taken_over() {
+    let limits = Limits::default();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let chunks = chunks_of(PAYLOAD_FULL, "r-full-1", 1, 1);
+    let state = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    let authorization: ReleaseAuthorization =
+        serde_json::from_str(AUTHORIZE).expect("the authorization fixture parses");
+    let state = authorize(&state, &authorization, &peer(), NOW).state;
+
+    // A takeover voids the candidate of the takeover before it: its
+    // authorization belongs to the old epoch.
+    let takeover = BindRequest {
+        contract: CONTRACT.to_string(),
+        epoch: 1,
+    };
+    let outcome = bind(&state, &takeover, &peer());
+    assert!(outcome.error.is_none(), "the takeover is accepted");
+    assert_eq!(outcome.state.candidate, None, "the candidate is void");
+    assert_eq!(outcome.state.binding.epoch, 2, "the epoch moved on");
+    assert_eq!(
+        outcome.state.binding.state,
+        BindingState::Bound,
+        "the node is bound"
+    );
+}
+
+#[test]
+fn release_contract_does_not_apply_without_a_valid_authorization() {
+    let limits = Limits::default();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let chunks = chunks_of(PAYLOAD_FULL, "r-full-1", 1, 1);
+    let state = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Staged)
+    );
+
+    // A candidate without an authorization does not go in.
+    let state = begin_apply(&state, NOW);
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Staged),
+        "the candidate waits for an authorization"
+    );
+    assert_eq!(state.current_version, None, "no version is published");
+
+    // An authorization that ran out does not go in either.
+    let mut state = state;
+    let authorization = ReleaseAuthorization {
+        contract: CONTRACT.to_string(),
+        epoch: 1,
+        release_id: "r-full-1".to_string(),
+        target_version: "2026-12-28.1".to_string(),
+        manifest_digest: "sha256:ff16ee3c1dec2715d3113019b842f23e0f8a42fac6e1f6fbff0e54b6b7b455d3"
+            .to_string(),
+        issued_at: NOW - 7200,
+        expires_at: NOW - 3600,
+    };
+    if let Some(candidate) = state.candidate.as_mut() {
+        candidate.authorization = Some(authorization);
+    }
+    let state = begin_apply(&state, NOW);
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Staged),
+        "the expired authorization does not apply"
+    );
+    assert_eq!(state.current_version, None, "no version is published");
+}
+
+#[test]
+fn release_contract_reports_the_terminal_phases() {
+    let limits = Limits::default();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+    let chunks = chunks_of(PAYLOAD_FULL, "r-full-1", 1, 1);
+    let authorization: ReleaseAuthorization =
+        serde_json::from_str(AUTHORIZE).expect("the authorization fixture parses");
+
+    // A release that is in force says so.
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let state = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    let state = authorize(&state, &authorization, &peer(), NOW).state;
+    let state = complete(&begin_verify(&state));
+    let outcome = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW);
+    assert_eq!(code_of(&outcome), Some(codes::RELEASE_APPLIED));
+
+    // A release that was refused says so.
+    let mut broken = request.clone();
+    broken.manifest[0].digest = digest_of(b"something else");
+    let rejected = begin(&bound_state(), &broken, &peer(), &limits, NOW).state;
+    let rejected = accept_chunk(&rejected, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    assert_eq!(
+        rejected.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Rejected)
+    );
+    let outcome = accept_chunk(&rejected, &chunks[0], &peer(), &limits, &inventory(), NOW);
+    assert_eq!(code_of(&outcome), Some(codes::RELEASE_REJECTED));
+    let outcome = authorize(&rejected, &authorization, &peer(), NOW);
+    assert_eq!(code_of(&outcome), Some(codes::RELEASE_REJECTED));
+
+    // A release that failed says so.
+    let applying = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let applying = accept_chunk(&applying, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    let applying = authorize(&applying, &authorization, &peer(), NOW).state;
+    let failed = fail(
+        &applying,
+        StatusError {
+            code: "apply_failed".to_string(),
+            message: "the switch failed".to_string(),
+            field: None,
+        },
+    );
+    assert_eq!(
+        failed.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Failed)
+    );
+    let outcome = accept_chunk(&failed, &chunks[0], &peer(), &limits, &inventory(), NOW);
+    assert_eq!(code_of(&outcome), Some(codes::RELEASE_FAILED));
+    let outcome = authorize(&failed, &authorization, &peer(), NOW);
+    assert_eq!(code_of(&outcome), Some(codes::RELEASE_FAILED));
+}
+
+#[test]
+fn release_contract_rolls_back_to_the_last_known_good_version() {
+    let limits = Limits::default();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+    let chunks = chunks_of(PAYLOAD_FULL, "r-full-1", 1, 1);
+    let authorization: ReleaseAuthorization =
+        serde_json::from_str(AUTHORIZE).expect("the authorization fixture parses");
+
+    // The first release goes through.
+    let state = begin(&bound_state(), &request, &peer(), &limits, NOW).state;
+    let state = accept_chunk(&state, &chunks[0], &peer(), &limits, &inventory(), NOW).state;
+    let state = authorize(&state, &authorization, &peer(), NOW).state;
+    assert_eq!(
+        state.current_version.as_deref(),
+        Some("2026-12-28.1"),
+        "the version that is being put in force is reported"
+    );
+    let state = complete(&begin_verify(&state));
+    assert_eq!(
+        state.last_known_good_version.as_deref(),
+        Some("2026-12-28.1")
+    );
+
+    // The second release fails: the version in force falls back to
+    // the last known good one.
+    let mut second = request.clone();
+    second.release_id = "r-full-2".to_string();
+    second.target_version = "2026-12-28.2".to_string();
+    second.base_version = Some("2026-12-28.1".to_string());
+    let second_chunks = chunks_of(PAYLOAD_FULL, "r-full-2", 1, 1);
+    let second_authorization = ReleaseAuthorization {
+        release_id: "r-full-2".to_string(),
+        target_version: "2026-12-28.2".to_string(),
+        ..authorization.clone()
+    };
+    let state = begin(&state, &second, &peer(), &limits, NOW).state;
+    let state = accept_chunk(
+        &state,
+        &second_chunks[0],
+        &peer(),
+        &limits,
+        &inventory(),
+        NOW,
+    )
+    .state;
+    let state = authorize(&state, &second_authorization, &peer(), NOW).state;
+    assert_eq!(
+        state.current_version.as_deref(),
+        Some("2026-12-28.2"),
+        "the version that is being put in force is reported"
+    );
+    let state = fail(
+        &begin_verify(&state),
+        StatusError {
+            code: "verify_failed".to_string(),
+            message: "the verification failed".to_string(),
+            field: None,
+        },
+    );
+    assert_eq!(
+        state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Failed)
+    );
+    assert_eq!(
+        state.current_version.as_deref(),
+        Some("2026-12-28.1"),
+        "the version in force fell back to the last known good one"
+    );
+    assert_eq!(
+        state.last_known_good_version.as_deref(),
+        Some("2026-12-28.1")
+    );
+}
+
+#[test]
+fn release_contract_can_set_a_credential_to_keep() {
+    // The bare string "keep" is the directive to keep the node's own
+    // material, so a value that reads "keep" needs the object form.
+    let directive: SecretDirective =
+        serde_json::from_str("{\"replace\": \"keep\"}").expect("the directive parses");
+    assert_eq!(directive, SecretDirective::Replace("keep".to_string()));
+
+    // And it survives the round trip.
+    let text = serde_json::to_string(&directive).expect("the directive is a value");
+    let again: SecretDirective = serde_json::from_str(&text).expect("the directive comes back");
+    assert_eq!(again, directive);
+
+    // The plain forms still mean what they mean.
+    let keep: SecretDirective = serde_json::from_str("\"keep\"").expect("the directive parses");
+    assert_eq!(keep, SecretDirective::Keep);
+    let clear: SecretDirective = serde_json::from_str("null").expect("the directive parses");
+    assert_eq!(clear, SecretDirective::Clear);
+    let value: SecretDirective = serde_json::from_str("\"s3cr3t\"").expect("the directive parses");
+    assert_eq!(value, SecretDirective::Replace("s3cr3t".to_string()));
+}
+
+#[test]
+fn release_contract_bounds_the_ids_of_a_release() {
+    let limits = Limits::default();
+    let state = bound_state();
+    let request: BeginRelease = serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+
+    // A release id that is too long for the status answer.
+    let mut long = request.clone();
+    long.release_id = "r".repeat(MAX_ID_LEN + 1);
+    let outcome = begin(&state, &long, &peer(), &limits, NOW);
+    assert_eq!(code_of(&outcome), Some(codes::CANDIDATE_INVALID));
+
+    // A version that carries a control character.
+    let mut control = request.clone();
+    control.target_version = "2026-12-28.1\n".to_string();
+    let outcome = begin(&state, &control, &peer(), &limits, NOW);
+    assert_eq!(code_of(&outcome), Some(codes::CANDIDATE_INVALID));
+
+    // The longest id the node accepts still leaves the status answer
+    // under a megabyte.
+    let mut longest = request.clone();
+    longest.release_id = "r".repeat(MAX_ID_LEN);
+    longest.target_version = "v".repeat(MAX_ID_LEN);
+    let outcome = begin(&state, &longest, &peer(), &limits, NOW);
+    assert!(outcome.error.is_none(), "the longest id is accepted");
+    let answer = status(&outcome.state, &peer(), &limits, NOW);
+    assert!(
+        answer.size_in_bytes() < MAX_STATUS_BYTES,
+        "the status answer is {} bytes",
+        answer.size_in_bytes()
+    );
+}
+
+#[test]
+fn release_contract_refuses_a_release_without_chunks() {
+    let limits = Limits::default();
+    let state = bound_state();
+    let mut request: BeginRelease =
+        serde_json::from_str(BEGIN_FULL).expect("the begin fixture parses");
+
+    // A release of no chunks would sit in the staging window and
+    // refuse every other release.
+    request.chunk_count = 0;
+    let outcome = begin(&state, &request, &peer(), &limits, NOW);
+    assert_eq!(code_of(&outcome), Some(codes::CANDIDATE_INVALID));
+    assert_eq!(outcome.state.candidate, None, "no candidate was started");
+
+    // And a payload that does not fit the chunks it declares.
+    let mut too_much = request.clone();
+    too_much.chunk_count = 1;
+    too_much.payload_bytes = limits.max_chunk_bytes + 1;
+    let outcome = begin(&state, &too_much, &peer(), &limits, NOW);
+    assert_eq!(code_of(&outcome), Some(codes::CHUNK_COUNT_MISMATCH));
+}
+
+#[test]
+fn release_contract_refuses_a_snapshot_chunk_size_of_zero() {
+    let limits = Limits::default();
+    let snapshot: Snapshot = serde_json::from_str(SNAPSHOT).expect("the snapshot fixture parses");
+
+    // A chunk of zero is a pin the console can never fetch.
+    let outcome = pin_snapshot(&snapshot, 0, &limits);
+    assert!(outcome.is_err(), "the pin is refused");
+
+    // A chunk bigger than the node accepts is clamped to the size the
+    // node advertises.
+    let (pin, chunks) = pin_snapshot(&snapshot, limits.max_chunk_bytes * 2, &limits)
+        .expect("the snapshot is pinned");
+    assert_eq!(pin.chunk_count as usize, chunks.len());
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| chunk.len() as u64 <= limits.max_chunk_bytes),
+        "every chunk fits the limit the node advertises"
+    );
+}
+
+#[test]
+fn release_contract_reads_the_contract_version_from_the_contract() {
+    // The version the node compares against is the one of the
+    // contract, not a literal beside it.
+    assert_eq!(contract_version(), "1");
+    assert_eq!(CONTRACT, format!("{CAPABILITY}/{}", contract_version()));
+
+    // A peer that declares the contract has it.
+    let peer = peer_from_header(Some(CONTRACT));
+    assert!(peer.supports_managed_release());
+    // A peer that declares another version of it does not.
+    let other = peer_from_header(Some("managed_release/2"));
+    assert!(!other.supports_managed_release());
+}
+
+#[test]
+fn release_contract_checks_a_release_with_many_resources() {
+    let limits = Limits::default();
+    let mut state = bound_state();
+    state.current_version = Some("2026-12-28.1".to_string());
+
+    // A release of many resources: the manifest is looked up by key
+    // and not scanned.
+    let entries: Vec<PayloadEntry> = (0..300)
+        .map(|index| PayloadEntry {
+            kind: "site".to_string(),
+            key: format!("site-{index}"),
+            op: Op::Set,
+            resource: Some(serde_json::json!({
+                "backend": "http://127.0.0.1:3000",
+                "enabled": true
+            })),
+            secrets: BTreeMap::new(),
+        })
+        .collect();
+    let payload = ReleasePayload {
+        contract: CONTRACT.to_string(),
+        entries,
+    };
+    let request = begin_for(
+        &payload,
+        "r-many-1",
+        "2026-12-28.2",
+        Some("2026-12-28.1"),
+        1,
+    );
+    let state = begin(&state, &request, &peer(), &limits, NOW).state;
+    let bytes = canonical_payload_value(&payload);
+    let chunk = ReleaseChunk {
+        contract: CONTRACT.to_string(),
+        epoch: 1,
+        release_id: "r-many-1".to_string(),
+        index: 0,
+        chunk_count: 1,
+        digest: digest_of(&bytes),
+        payload: BASE64.encode(&bytes),
+    };
+    let outcome = accept_chunk(&state, &chunk, &peer(), &limits, &inventory(), NOW);
+    assert!(outcome.error.is_none(), "the release checks out");
+    assert_eq!(
+        outcome.state.candidate.as_ref().map(|c| c.phase),
+        Some(Phase::Staged)
+    );
 }

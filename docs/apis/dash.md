@@ -772,6 +772,11 @@ console that binds with an epoch the node does not hold is refused with
 | `manifest` | the resources the release carries |
 | `timeouts` | what the console proposes. The node clamps it silently. |
 
+The ids of the release — `release_id`, `target_version` and
+`base_version` — are at most **256 bytes** long, are not empty
+and carry no control character. A release that breaks the rule is
+refused with `422 candidate_invalid`.
+
 A manifest entry's `op` is `set` or `delete`. **A full release only
 allows `set`** — a resource the full release does not name is removed
 by the switch — while a delta may carry both.
@@ -834,6 +839,11 @@ shape, without the runtime state, without the node's timestamps and
 without ids. The `secrets` map carries the credentials: `keep` (the
 default), `null` (clear it) or a value (replace it).
 
+A value that reads `keep` itself needs the unambiguous spelling:
+`{"replace": "keep"}`. The bare string `keep` is the directive to
+keep the node's own material, and the node always writes a value as
+the object.
+
 ### The digests
 
 There are **two levels**, and they cover different things:
@@ -873,6 +883,10 @@ The node recomputes the snapshot on demand and keeps **nothing**: a
 restart is safe, and a snapshot id that is not the current one is
 refused with `409 snapshot_stale` — the console pins a new one.
 
+The node splits the snapshot into chunks of at most
+`max_chunk_bytes` — the size it advertises. A chunk size of zero
+is refused: it would be a pin the console can never fetch.
+
 ### The managed scope
 
 The eleven managed kinds and the four states of a field — omitted,
@@ -887,11 +901,13 @@ statistics are **not** managed.
 
 | situation | the node answers |
 | --- | --- |
-| the same `release_id` with the same manifest, again | the facts — a resend never publishes twice |
-| the same `release_id` with another manifest or another version | `409 release_id_conflict` |
+| the same `release_id` with the same manifest and the same plan, again | the facts — a resend never publishes twice |
+| the same `release_id` with another manifest, another version or another plan | `409 release_id_conflict` |
 | a chunk twice, the same one | accepted — the chunks are a set |
 | a chunk at an index that holds another one | `409 chunk_conflict`, the candidate does not move |
 | a chunk is missing | the candidate does not reach `staged`; the status reports the missing indices; the staging window runs out and the candidate `expired` |
+| the staging window runs out | the candidate `expired` — a chunk or an authorization that arrives afterwards is `409 step_timeout` |
+| a release of no chunks, or a payload that does not fit the chunks it declares | `422 candidate_invalid` / `422 chunk_count_mismatch` — the begin frame is refused |
 | the epoch is stale or ahead | `409 binding_epoch_mismatch`, nothing changes |
 | the node is not bound | `409 not_bound` |
 | a delta without a baseline | `409 delta_without_baseline` |
@@ -900,7 +916,9 @@ statistics are **not** managed.
 | an unknown `release_id` | `404 release_unknown` |
 | the authorization is expired, or binds another manifest or version | `409 authorization_expired` / `409 authorization_mismatch` — the release does not execute |
 | the last chunk is there and the authorization is valid | **it applies itself** — no local approval, no second confirmation |
-| a cancel while the release is applying | `409 release_not_cancellable`; a chunk that arrives afterwards is `409 release_cancelled` |
+| a cancel while the release is applying | `409 release_not_cancellable`; the release carries on |
+| a cancel that was accepted | the candidate is `cancelled`; a chunk that arrives afterwards is `409 release_cancelled` |
+| a chunk or an authorization for a release that is in force, refused or failed | `409 release_applied` / `release_rejected` / `release_failed` |
 | a missing reference, an unknown kind of resource, an illegal field | `422 missing_reference` / `unknown_resource_kind` / `candidate_invalid`, the candidate is `rejected` |
 | the switch or the verification fails | the candidate is `failed` and the version in force falls back to the last known good one |
 | the connection drops and no new frame arrives | the binding and the candidate do not move; the console reads the status and continues with the missing chunks |
@@ -924,6 +942,7 @@ and machine-readable.
 | --- | --- |
 | rebind | `not_bound`, `binding_epoch_mismatch` |
 | start the release again | `release_in_progress`, `release_cancelled`, `release_unknown`, `release_not_cancellable`, `release_id_conflict`, `snapshot_stale`, `base_mismatch`, `delta_without_baseline` |
+| the release is over | `release_applied`, `release_rejected`, `release_failed` |
 | authorize again | `authorization_expired`, `authorization_mismatch` |
 | resend the same frame | `step_timeout` |
 | contract error — do not retry | `contract_unsupported`, `chunk_digest_mismatch`, `payload_digest_mismatch`, `manifest_digest_mismatch`, `chunk_conflict`, `chunk_index_out_of_range`, `chunk_count_mismatch`, `chunk_too_large`, `release_too_large`, `manifest_incomplete`, `unknown_resource_kind`, `missing_reference`, `candidate_invalid` |

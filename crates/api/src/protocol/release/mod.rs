@@ -46,8 +46,17 @@
 //! recovery — is in the managed-release design document
 //! (docs/design/managed-release.md); the **wire protocol** is in the
 //! API reference (docs/apis/dash.md).
+//!
+//! ## What is not here
+//!
+//! The **apply** and **verify** timeouts are clamped here and
+//! enforced by the applier (issue #442) — the switch and the
+//! verification are the applier's work. The **storage** of the state
+//! is issue #444. Nothing here opens a port, reads a clock or talks
+//! to the console.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -118,6 +127,14 @@ pub const DEFAULT_MAX_CHUNK_COUNT: u32 = 4096;
 /// is what the answer has to stay under.
 pub const MAX_STATUS_BYTES: usize = 1024 * 1024;
 
+/// The longest id the node accepts, in bytes.
+///
+/// The ids of a release — the release id, the target version and the
+/// baseline — are echoed in the status answer, and the answer has to
+/// stay under [MAX_STATUS_BYTES]. The bound keeps a handful of ids
+/// from eating it.
+pub const MAX_ID_LEN: usize = 256;
+
 // ── The timeouts ────────────────────────────────────────────────────────
 
 /// The shortest staging window the node accepts, in seconds.
@@ -164,6 +181,12 @@ pub mod codes {
     pub const RELEASE_IN_PROGRESS: &str = "release_in_progress";
     /// The release was cancelled.
     pub const RELEASE_CANCELLED: &str = "release_cancelled";
+    /// The release is in force.
+    pub const RELEASE_APPLIED: &str = "release_applied";
+    /// The candidate did not pass the checks.
+    pub const RELEASE_REJECTED: &str = "release_rejected";
+    /// The switch or the verification failed.
+    pub const RELEASE_FAILED: &str = "release_failed";
     /// The release is not known to the node.
     pub const RELEASE_UNKNOWN: &str = "release_unknown";
     /// The release cannot be cancelled any more.
@@ -546,6 +569,17 @@ pub fn parse_capabilities(header: &str) -> Vec<Capability> {
     out
 }
 
+/// The version of the contract.
+///
+/// The version is read out of CONTRACT itself: a contract that moves
+/// to /2 must not keep matching a peer that declares /1.
+pub fn contract_version() -> &'static str {
+    match CONTRACT.split_once('/') {
+        Some((_, version)) => version,
+        None => CONTRACT,
+    }
+}
+
 /// The peer as the node sees it, from the capabilities header.
 ///
 /// A missing header, an unreadable header and a header that declares
@@ -557,7 +591,7 @@ pub fn peer_from_header(header: Option<&str>) -> Peer {
     };
     let declared = parse_capabilities(header)
         .into_iter()
-        .find(|c| c.name == CAPABILITY && c.version == "1");
+        .find(|c| c.name == CAPABILITY && c.version == contract_version());
     Peer {
         contract: declared.map(|_| CONTRACT.to_string()),
     }
@@ -798,7 +832,14 @@ impl Serialize for SecretDirective {
         match self {
             SecretDirective::Keep => serializer.serialize_str("keep"),
             SecretDirective::Clear => serializer.serialize_none(),
-            SecretDirective::Replace(value) => serializer.serialize_str(value),
+            // A value is written as an object: the bare string "keep"
+            // is the directive to keep, so a value that reads "keep"
+            // needs a spelling of its own.
+            SecretDirective::Replace(value) => {
+                let mut object = serde_json::Map::new();
+                object.insert("replace".to_string(), Value::String(value.clone()));
+                Value::Object(object).serialize(serializer)
+            }
         }
     }
 }
@@ -817,9 +858,24 @@ impl<'de> Deserialize<'de> for SecretDirective {
             Value::Null => SecretDirective::Clear,
             Value::String(s) if s == "keep" => SecretDirective::Keep,
             Value::String(s) => SecretDirective::Replace(s),
+            // The unambiguous spelling of a value — the one that may
+            // carry the string "keep" itself.
+            Value::Object(mut object) if object.len() == 1 => {
+                let Some(replacement) = object.remove("replace") else {
+                    return Err(serde::de::Error::custom(
+                        "a secret directive is \"keep\", null, a value or {\"replace\": ..}",
+                    ));
+                };
+                let Some(replacement) = replacement.as_str() else {
+                    return Err(serde::de::Error::custom(
+                        "the \"replace\" of a secret directive is a string",
+                    ));
+                };
+                SecretDirective::Replace(replacement.to_string())
+            }
             other => {
                 return Err(serde::de::Error::custom(format!(
-                    "a secret directive is \"keep\", null or a value, got {other}"
+                    "a secret directive is \"keep\", null, a value or {{\"replace\": ..}}, got {other}"
                 )));
             }
         })
@@ -884,7 +940,11 @@ pub struct StoredChunk {
     /// The digest of the chunk's bytes.
     pub digest: String,
     /// The chunk's bytes, base64-encoded.
-    pub payload: String,
+    ///
+    /// The bytes are shared and not copied: the state of a release is
+    /// cloned on every frame, and a release of a hundred chunks would
+    /// copy its whole payload over and over again.
+    pub payload: Arc<str>,
 }
 
 /// The candidate release.
@@ -1019,9 +1079,12 @@ impl Candidate {
     }
 
     /// The authorization, if it is still valid at `now`.
-    pub fn valid_authorization(&self, now: i64) -> Option<&ReleaseAuthorization> {
+    ///
+    /// The epoch is part of the answer: an authorization of an older
+    /// takeover authorizes nothing in this one.
+    pub fn valid_authorization(&self, now: i64, epoch: u64) -> Option<&ReleaseAuthorization> {
         let auth = self.authorization.as_ref()?;
-        if auth.expires_at <= now {
+        if auth.expires_at <= now || auth.epoch != epoch {
             return None;
         }
         Some(auth)
@@ -1151,6 +1214,15 @@ impl Outcome {
         }
     }
 
+    /// A frame that failed and moved the candidate on — the staging
+    /// window ran out, for instance.
+    pub fn expired(state: ReleaseState, error: ApiError) -> Self {
+        Self {
+            state,
+            error: Some(error),
+        }
+    }
+
     /// The state to keep and the answer to send.
     pub fn into_parts(self) -> (ReleaseState, Option<ApiError>) {
         (self.state, self.error)
@@ -1170,11 +1242,11 @@ pub fn status(state: &ReleaseState, peer: &Peer, limits: &Limits, now: i64) -> R
         release_id: c.release_id.clone(),
         target_version: c.target_version.clone(),
         base_version: c.base_version.clone(),
-        phase: c.phase,
+        phase: effective_phase(c, now),
         chunk_count: c.chunk_count,
         chunks_received: c.chunks.len() as u32,
         missing_chunks: c.missing_chunks(),
-        authorized: c.valid_authorization(now).is_some(),
+        authorized: c.valid_authorization(now, state.binding.epoch).is_some(),
     });
     ReleaseStatus {
         contract: CONTRACT.to_string(),
@@ -1209,6 +1281,9 @@ pub fn bind(state: &ReleaseState, request: &BindRequest, peer: &Peer) -> Outcome
     let mut next = state.clone();
     next.binding.epoch += 1;
     next.binding.state = BindingState::Bound;
+    // A takeover voids the candidate of the takeover before it: the
+    // authorization of that candidate belongs to the old epoch.
+    next.candidate = None;
     Outcome::accepted(next)
 }
 
@@ -1248,6 +1323,41 @@ pub fn begin(
         return Outcome::refused(state, error);
     }
 
+    // The ids of the release are echoed in the status answer: they
+    // have to be short and printable.
+    if !is_valid_id(&request.release_id) {
+        return Outcome::refused(
+            state,
+            ApiError::unprocessable(
+                codes::CANDIDATE_INVALID,
+                "the release id is empty, too long or carries a control character",
+                Some("release_id"),
+            ),
+        );
+    }
+    if !is_valid_id(&request.target_version) {
+        return Outcome::refused(
+            state,
+            ApiError::unprocessable(
+                codes::CANDIDATE_INVALID,
+                "the target version is empty, too long or carries a control character",
+                Some("target_version"),
+            ),
+        );
+    }
+    if let Some(base) = &request.base_version
+        && !is_valid_id(base)
+    {
+        return Outcome::refused(
+            state,
+            ApiError::unprocessable(
+                codes::CANDIDATE_INVALID,
+                "the base version is empty, too long or carries a control character",
+                Some("base_version"),
+            ),
+        );
+    }
+
     let manifest_digest = match manifest_digest(&request.manifest) {
         Ok(digest) => digest,
         Err(error) => return Outcome::refused(state, error),
@@ -1258,6 +1368,11 @@ pub fn begin(
         if candidate.release_id == request.release_id {
             if candidate.manifest_digest == manifest_digest
                 && candidate.target_version == request.target_version
+                && candidate.base_version == request.base_version
+                && candidate.chunk_count == request.chunk_count
+                && candidate.payload_bytes == request.payload_bytes
+                && candidate.payload_digest == request.payload_digest
+                && candidate.timeouts == request.timeouts.clamped()
             {
                 // The same frame again: the facts, never a second
                 // release.
@@ -1271,7 +1386,11 @@ pub fn begin(
                 ),
             );
         }
-        if candidate.phase.is_active() {
+        // A candidate whose staging window ran out is dead: it does
+        // not refuse the release that comes after it.
+        let stale = matches!(candidate.phase, Phase::Staging | Phase::Staged)
+            && staging_window_over(candidate, now);
+        if candidate.phase.is_active() && !stale {
             return Outcome::refused(
                 state,
                 ApiError::conflict(codes::RELEASE_IN_PROGRESS, "a release is already going on"),
@@ -1328,6 +1447,32 @@ pub fn begin(
                     request.chunk_count, limits.max_chunk_count
                 ),
                 Some("chunk_count"),
+            ),
+        );
+    }
+    // A release of no chunks never reaches the staged phase: it would
+    // sit in the staging window and refuse every other release.
+    if request.chunk_count == 0 {
+        return Outcome::refused(
+            state,
+            ApiError::unprocessable(
+                codes::CANDIDATE_INVALID,
+                "a release carries at least one chunk",
+                Some("chunk_count"),
+            ),
+        );
+    }
+    // The chunks cannot hold more than the node accepts each.
+    if request.payload_bytes > request.chunk_count as u64 * limits.max_chunk_bytes {
+        return Outcome::refused(
+            state,
+            ApiError::unprocessable(
+                codes::CHUNK_COUNT_MISMATCH,
+                format!(
+                    "the release declares {} bytes in {} chunks, a chunk holds at most {} bytes",
+                    request.payload_bytes, request.chunk_count, limits.max_chunk_bytes
+                ),
+                Some("payload_bytes"),
             ),
         );
     }
@@ -1468,8 +1613,29 @@ pub fn accept_chunk(
                 ),
             );
         }
+        Phase::Applied => {
+            return Outcome::refused(
+                state,
+                ApiError::conflict(codes::RELEASE_APPLIED, "the release is in force"),
+            );
+        }
+        Phase::Rejected => {
+            return Outcome::refused(
+                state,
+                ApiError::conflict(
+                    codes::RELEASE_REJECTED,
+                    "the release did not pass the checks",
+                ),
+            );
+        }
+        Phase::Failed => {
+            return Outcome::refused(
+                state,
+                ApiError::conflict(codes::RELEASE_FAILED, "the release failed to go through"),
+            );
+        }
         Phase::Staging | Phase::Staged => {}
-        _ => {
+        Phase::Applying | Phase::Verifying => {
             return Outcome::refused(
                 state,
                 ApiError::conflict(
@@ -1478,6 +1644,20 @@ pub fn accept_chunk(
                 ),
             );
         }
+    }
+
+    // The staging window is the deadline of the candidate: a chunk
+    // that arrives after it does not revive the release.
+    if staging_window_over(candidate, now) {
+        let mut next = state.clone();
+        expire(&mut next);
+        return Outcome::expired(
+            next,
+            ApiError::conflict(
+                codes::STEP_TIMEOUT,
+                "the staging window of the release ran out",
+            ),
+        );
     }
 
     if chunk.chunk_count != candidate.chunk_count {
@@ -1542,7 +1722,9 @@ pub fn accept_chunk(
     // same index is a conflict.
     if let Some(stored) = candidate.chunks.get(&chunk.index) {
         if stored.digest == chunk.digest {
-            return Outcome::accepted(advance(state, now));
+            let mut next = state.clone();
+            advance_in_place(&mut next, now);
+            return Outcome::accepted(next);
         }
         return Outcome::refused(
             state,
@@ -1560,16 +1742,20 @@ pub fn accept_chunk(
             chunk.index,
             StoredChunk {
                 digest: chunk.digest.clone(),
-                payload: chunk.payload.clone(),
+                payload: Arc::from(chunk.payload.as_str()),
             },
         );
         candidate.last_chunk_at = now;
     }
-    let outcome = stage(&next, inventory);
-    let (state, error) = outcome.into_parts();
-    match error {
-        Some(error) => Outcome::rejected(state, error),
-        None => Outcome::accepted(advance(&state, now)),
+    // The state is cloned once and then moved through the checks: a
+    // release of a hundred chunks would copy its payload a hundred
+    // times over otherwise.
+    match stage_in_place(&mut next, inventory) {
+        Some(error) => Outcome::rejected(next, error),
+        None => {
+            advance_in_place(&mut next, now);
+            Outcome::accepted(next)
+        }
     }
 }
 
@@ -1581,24 +1767,35 @@ pub fn accept_chunk(
 /// resource. A payload that does not check out **rejects** the
 /// candidate — the version in force is not touched.
 pub fn stage(state: &ReleaseState, inventory: &Inventory) -> Outcome {
+    let mut next = state.clone();
+    match stage_in_place(&mut next, inventory) {
+        Some(error) => Outcome::rejected(next, error),
+        None => Outcome::accepted(next),
+    }
+}
+
+/// The staging check, in place.
+///
+/// The payload of a candidate whose chunks are all there is checked
+/// against its manifest. A candidate that does not check out is
+/// **rejected**, and the version in force is not touched.
+fn stage_in_place(state: &mut ReleaseState, inventory: &Inventory) -> Option<ApiError> {
     let Some(candidate) = &state.candidate else {
-        return Outcome::accepted(state.clone());
+        return None;
     };
     if candidate.phase != Phase::Staging || !candidate.chunks_complete() {
-        return Outcome::accepted(state.clone());
+        return None;
     }
     match assemble(state, inventory) {
         Ok(()) => {
-            let mut next = state.clone();
-            if let Some(candidate) = next.candidate.as_mut() {
+            if let Some(candidate) = state.candidate.as_mut() {
                 candidate.phase = Phase::Staged;
                 candidate.error = None;
             }
-            Outcome::accepted(next)
+            None
         }
         Err(error) => {
-            let mut next = state.clone();
-            if let Some(candidate) = next.candidate.as_mut() {
+            if let Some(candidate) = state.candidate.as_mut() {
                 candidate.phase = Phase::Rejected;
                 candidate.error = Some(StatusError {
                     code: error.code.clone(),
@@ -1606,7 +1803,7 @@ pub fn stage(state: &ReleaseState, inventory: &Inventory) -> Outcome {
                     field: error.field.clone(),
                 });
             }
-            Outcome::rejected(next, error)
+            Some(error)
         }
     }
 }
@@ -1666,16 +1863,38 @@ pub fn authorize(
                 ),
             );
         }
-        Phase::Rejected | Phase::Failed => {
+        Phase::Rejected => {
             return Outcome::refused(
                 state,
                 ApiError::conflict(
-                    codes::RELEASE_IN_PROGRESS,
-                    "the release did not get off the ground",
+                    codes::RELEASE_REJECTED,
+                    "the release did not pass the checks",
                 ),
             );
         }
+        Phase::Failed => {
+            return Outcome::refused(
+                state,
+                ApiError::conflict(codes::RELEASE_FAILED, "the release failed to go through"),
+            );
+        }
         Phase::Staging | Phase::Staged | Phase::Applying | Phase::Verifying | Phase::Applied => {}
+    }
+
+    // The authorization has to arrive inside the staging window: a
+    // candidate whose window ran out waits for nothing.
+    if matches!(candidate.phase, Phase::Staging | Phase::Staged)
+        && staging_window_over(candidate, now)
+    {
+        let mut next = state.clone();
+        expire(&mut next);
+        return Outcome::expired(
+            next,
+            ApiError::conflict(
+                codes::STEP_TIMEOUT,
+                "the staging window of the release ran out",
+            ),
+        );
     }
 
     if authorization.manifest_digest != candidate.manifest_digest {
@@ -1732,7 +1951,8 @@ pub fn authorize(
         // query, never a second release.
         return Outcome::accepted(next);
     }
-    Outcome::accepted(advance(&next, now))
+    advance_in_place(&mut next, now);
+    Outcome::accepted(next)
 }
 
 /// Cancel a release that has not taken effect.
@@ -1799,30 +2019,52 @@ pub fn cancel(
 /// and the version in force is not touched.
 pub fn advance(state: &ReleaseState, now: i64) -> ReleaseState {
     let mut next = state.clone();
-    let Some(candidate) = next.candidate.as_mut() else {
-        return next;
-    };
-    if candidate.phase == Phase::Staged
-        && candidate.chunks_complete()
-        && candidate.valid_authorization(now).is_some()
-    {
-        candidate.phase = Phase::Applying;
-    }
-    if candidate.phase == Phase::Staging
-        && now - candidate.last_chunk_at >= candidate.timeouts.chunk_idle_secs as i64
-    {
-        candidate.phase = Phase::Expired;
-    }
+    advance_in_place(&mut next, now);
     next
 }
 
-/// The switch starts.
-pub fn begin_apply(state: &ReleaseState) -> ReleaseState {
-    let mut next = state.clone();
-    if let Some(candidate) = next.candidate.as_mut()
-        && candidate.phase == Phase::Staged
+/// The advance of the candidate, in place.
+///
+/// A candidate that has every chunk and a valid authorization starts
+/// applying **on its own**: there is no local approval and no second
+/// confirmation. A candidate whose staging window ran out expires,
+/// and the version in force is not touched.
+fn advance_in_place(state: &mut ReleaseState, now: i64) {
+    let epoch = state.binding.epoch;
+    let Some(candidate) = state.candidate.as_mut() else {
+        return;
+    };
+    if candidate.phase == Phase::Staged
+        && candidate.chunks_complete()
+        && candidate.valid_authorization(now, epoch).is_some()
     {
         candidate.phase = Phase::Applying;
+        // The version that is being put in force. The rollback in
+        // `fail` falls back to the last known good one.
+        state.current_version = Some(candidate.target_version.clone());
+    }
+    if matches!(candidate.phase, Phase::Staging | Phase::Staged)
+        && staging_window_over(candidate, now)
+    {
+        candidate.phase = Phase::Expired;
+    }
+}
+
+/// The switch starts.
+///
+/// The candidate only goes in with an **authorization that is valid at
+/// this moment**: an expired one does not execute, and the candidate
+/// stays `staged` until the staging window runs out.
+pub fn begin_apply(state: &ReleaseState, now: i64) -> ReleaseState {
+    let mut next = state.clone();
+    let epoch = next.binding.epoch;
+    if let Some(candidate) = next.candidate.as_mut()
+        && candidate.phase == Phase::Staged
+        && candidate.valid_authorization(now, epoch).is_some()
+    {
+        candidate.phase = Phase::Applying;
+        // The version that is being put in force.
+        next.current_version = Some(candidate.target_version.clone());
     }
     next
 }
@@ -1845,6 +2087,16 @@ pub fn begin_verify(state: &ReleaseState) -> ReleaseState {
 /// build on.
 pub fn complete(state: &ReleaseState) -> ReleaseState {
     let mut next = state.clone();
+    // Only a candidate that is being verified may complete: a
+    // candidate that was refused, cancelled or expired never publishes
+    // a version.
+    let verifying = next
+        .candidate
+        .as_ref()
+        .is_some_and(|candidate| candidate.phase == Phase::Verifying);
+    if !verifying {
+        return next;
+    }
     let version = next.candidate.as_ref().map(|c| c.target_version.clone());
     if let Some(candidate) = next.candidate.as_mut() {
         candidate.phase = Phase::Applied;
@@ -1863,6 +2115,15 @@ pub fn complete(state: &ReleaseState) -> ReleaseState {
 /// the failure is reported without a secret in it.
 pub fn fail(state: &ReleaseState, error: StatusError) -> ReleaseState {
     let mut next = state.clone();
+    // Only a candidate that is being switched in may fail: a
+    // candidate that never went in has nothing to roll back.
+    let switching = next
+        .candidate
+        .as_ref()
+        .is_some_and(|candidate| matches!(candidate.phase, Phase::Applying | Phase::Verifying));
+    if !switching {
+        return next;
+    }
     if let Some(candidate) = next.candidate.as_mut() {
         candidate.phase = Phase::Failed;
         candidate.error = Some(error);
@@ -1923,6 +2184,47 @@ fn check_bound(state: &ReleaseState) -> Result<(), ApiError> {
             codes::NOT_BOUND,
             "the node is not bound to the KynoCDN Console",
         )),
+    }
+}
+
+/// Whether an id is one the node accepts.
+///
+/// An id is a short, printable string: the status answer echoes it,
+/// and the answer has to stay under MAX_STATUS_BYTES.
+fn is_valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_ID_LEN && !id.chars().any(|c| c.is_control())
+}
+
+/// Whether the staging window of the candidate has run out.
+///
+/// The window is the deadline of the candidate: the chunks have to
+/// arrive inside it, and so does the authorization.
+fn staging_window_over(candidate: &Candidate, now: i64) -> bool {
+    now - candidate.last_chunk_at >= candidate.timeouts.chunk_idle_secs as i64
+}
+
+/// The phase of the candidate as the console sees it.
+///
+/// A candidate whose staging window ran out is **expired**, whether
+/// the node has noticed it yet or not: the status query is the
+/// authority, and it is what the console reads to decide whether the
+/// release is still alive.
+fn effective_phase(candidate: &Candidate, now: i64) -> Phase {
+    if matches!(candidate.phase, Phase::Staging | Phase::Staged)
+        && staging_window_over(candidate, now)
+    {
+        return Phase::Expired;
+    }
+    candidate.phase
+}
+
+/// Expire the candidate.
+///
+/// The version in force is not touched: the candidate simply stops
+/// taking frames.
+fn expire(state: &mut ReleaseState) {
+    if let Some(candidate) = state.candidate.as_mut() {
+        candidate.phase = Phase::Expired;
     }
 }
 
@@ -2019,11 +2321,14 @@ fn check_payload(
     // the same names and the same count. The count matters on its
     // own — a payload that names one resource twice would otherwise
     // match a manifest that names it once.
-    let manifest_keys: BTreeSet<(&str, &str)> = candidate
+    // The manifest is looked up by key and not scanned: a release of
+    // ten thousand sites would square the comparisons otherwise.
+    let manifest_by_key: BTreeMap<(&str, &str), &ManifestEntry> = candidate
         .manifest
         .iter()
-        .map(|entry| (entry.kind.as_str(), entry.key.as_str()))
+        .map(|entry| ((entry.kind.as_str(), entry.key.as_str()), entry))
         .collect();
+    let manifest_keys: BTreeSet<(&str, &str)> = manifest_by_key.keys().copied().collect();
     let payload_keys: BTreeSet<(&str, &str)> = payload
         .entries
         .iter()
@@ -2040,11 +2345,7 @@ fn check_payload(
     // leave them out — they inherit the baseline.
     let full = candidate.base_version.is_none();
     for entry in &payload.entries {
-        let Some(manifest) = candidate
-            .manifest
-            .iter()
-            .find(|m| m.kind == entry.kind && m.key == entry.key)
-        else {
+        let Some(manifest) = manifest_by_key.get(&(entry.kind.as_str(), entry.key.as_str())) else {
             return Err(ApiError::unprocessable(
                 codes::CANDIDATE_INVALID,
                 "the payload carries a resource the manifest does not name",
@@ -2172,10 +2473,18 @@ fn check_references(
         .filter(|entry| entry.op == Op::Set)
         .map(|entry| ResourceKey::new(entry.kind.clone(), entry.key.clone()))
         .collect();
+    // What the release removes is gone after the switch: a reference
+    // to a resource the same release deletes points at nothing.
+    let removed: BTreeSet<ResourceKey> = entries
+        .iter()
+        .filter(|entry| entry.op == Op::Delete)
+        .map(|entry| ResourceKey::new(entry.kind.clone(), entry.key.clone()))
+        .collect();
     let full = candidate.base_version.is_none();
     let resolvable = |kind: &str, key: &str| -> bool {
         let wanted = ResourceKey::new(kind.to_string(), key.to_string());
-        carried.contains(&wanted) || (!full && inventory.contains(&wanted))
+        carried.contains(&wanted)
+            || (!full && inventory.contains(&wanted) && !removed.contains(&wanted))
     };
     for entry in entries {
         if entry.op == Op::Delete {
@@ -2297,15 +2606,30 @@ pub fn snapshot_id(snapshot: &Snapshot) -> Result<String, CanonicalError> {
 pub fn pin_snapshot(
     snapshot: &Snapshot,
     chunk_size: u64,
+    limits: &Limits,
 ) -> Result<(SnapshotPin, Vec<Vec<u8>>), CanonicalError> {
     let bytes = snapshot_bytes(snapshot)?;
-    let size = usize::try_from(chunk_size).unwrap_or(usize::MAX);
+    // A chunk of zero would be a pin the console can never fetch, and
+    // a chunk bigger than the node accepts would be a chunk the
+    // channel refuses.
+    if chunk_size == 0 {
+        return Err(CanonicalError {
+            message: "the snapshot chunk size is zero".to_string(),
+        });
+    }
+    let size = chunk_size.min(limits.max_chunk_bytes.max(1));
+    let size = usize::try_from(size).map_err(|_| CanonicalError {
+        message: "the snapshot chunk size does not fit the platform".to_string(),
+    })?;
     let chunks = split_chunks(&bytes, size);
+    let chunk_count = u32::try_from(chunks.len()).map_err(|_| CanonicalError {
+        message: "the snapshot needs more chunks than the contract can count".to_string(),
+    })?;
     let pin = SnapshotPin {
         contract: CONTRACT.to_string(),
         epoch: snapshot.epoch,
         snapshot_id: digest_of(&bytes),
-        chunk_count: chunks.len() as u32,
+        chunk_count,
         snapshot_bytes: bytes.len() as u64,
     };
     Ok((pin, chunks))

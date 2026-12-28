@@ -131,7 +131,7 @@ be stable, and a release could set a state it does not own.
 | omitted | inherit the baseline — **a delta only**. A full release that leaves a managed field out is refused (`manifest_incomplete`). |
 | `null` | explicitly empty — clear it, or fall back to the default |
 | a value | replace it |
-| `secrets: { "<field>": "keep" \| null \| "<value>" }` | keep the node's own material, clear it, or replace it. The default is **keep**. |
+| `secrets: { "<field>": "keep" \| null \| "<value>" }` | keep the node's own material, clear it, or replace it. The default is **keep**. A value that reads `keep` itself is written `{"replace": "keep"}` — the bare string is the directive to keep. |
 
 The credentials — the DNS provider's keys, the tunnel's token, the
 reputation keys — travel in the `secrets` map. The console never reads
@@ -139,6 +139,14 @@ one back, and a snapshot reports only whether one is configured
 (`has_*`). A full release may leave the credentials out: the node then
 keeps its own material. The "a full release has to be complete" rule
 therefore constrains the **non-credential** managed fields only.
+
+The node checks the **references the release carries**: a resource of
+the release that names a site, a tunnel or a DNS provider has to name
+something that exists after the switch — a resource the release
+carries, or one the node holds that the release does not remove. A
+reference of a resource the release does **not** carry is the
+console's own diff to make: the node holds the names of its resources,
+not their bodies.
 
 ## The takeover
 
@@ -152,6 +160,10 @@ Only the epoch the node is at is accepted afterwards. A frame of an
 older epoch belongs to a takeover that is over; a frame of a newer one
 belongs to a takeover the node does not know. Both are refused, and
 neither changes anything.
+
+A **takeover voids the candidate of the takeover before it**: the
+authorization of that candidate belongs to the old epoch, and the new
+epoch starts with nothing pending.
 
 The **release of the binding** is a **local** action — the operator on
 the node (issue #447). The channel offers no endpoint for it. Its
@@ -167,11 +179,12 @@ observable consequences are part of the contract:
 
 ```text
 staging --> staged --> applying --> verifying --> applied
-   |           |
-   |           +--> rejected      (the checks did not pass)
-   +--> expired                    (the staging window ran out)
-   +--> cancelled                  (the console withdrew it)
-applying / verifying --> failed   (the switch or the check failed)
+   |           |          |            |
+   |           |          +--> failed  (the switch or the check failed)
+   |           +--> rejected            (the checks did not pass)
+   |           +--> expired             (the staging window ran out)
+   +--> expired                         (the staging window ran out)
+   +--> cancelled                       (the console withdrew it)
 ```
 
 | phase | meaning |
@@ -184,7 +197,7 @@ applying / verifying --> failed   (the switch or the check failed)
 | `rejected` | the candidate did not pass the checks. **The version in force is not touched.** |
 | `failed` | the switch or the verification failed. The version in force falls back to the last known good one. |
 | `cancelled` | the console withdrew the release before it took effect. |
-| `expired` | the staging window ran out. The version in force is not touched. |
+| `expired` | the staging window ran out — while the chunks were arriving or while the candidate waited for its authorization. The version in force is not touched. |
 
 **Nothing waits for a local approval.** The last chunk is there and the
 authorization is valid, and the release applies itself. The
@@ -198,15 +211,22 @@ only after a release was applied **and** verified. A node that has
 never had a release has no baseline, so its first release has to be a
 full one.
 
+The `current_version` of the status is the version that is **being put in
+force** — the target version from the moment the switch starts. The
+`last_known_good_version` is the last version that applied **and** verified. A
+release that fails in the switch or in the verification falls back to
+the last known good one, and the status says so.
+
 ## The failures and the recovery
 
 | situation | what the node does |
 | --- | --- |
-| the same release arrives again, with the same manifest | the facts. A resend never publishes twice. |
-| the same release id with another manifest or another version | `409 release_id_conflict` |
+| the same release arrives again, with the same manifest and the same plan | the facts. A resend never publishes twice. |
+| the same release id with another manifest, another version or another plan | `409 release_id_conflict` |
 | a chunk arrives twice, the same one | accepted — the chunks are a set |
 | a chunk arrives that is not the one of the release | `409 chunk_conflict`, the candidate does not move |
 | a chunk is missing | the candidate does not reach `staged`; the status reports which indices are missing; the staging window runs out and the candidate expires |
+| the staging window runs out | the candidate `expired`; a chunk or an authorization that arrives afterwards is `409 step_timeout` |
 | the epoch is stale or ahead | `409 binding_epoch_mismatch`, nothing changes |
 | the node is not bound | `409 not_bound` |
 | a delta without a baseline | `409 delta_without_baseline` |
@@ -215,7 +235,9 @@ full one.
 | an unknown release id | `404 release_unknown` |
 | the authorization is missing, expired or binds another manifest | it does not execute — `409 authorization_expired` / `409 authorization_mismatch`; the candidate waits in `staged` for another authorization |
 | the last chunk is there and the authorization is valid | **it applies itself** — no local approval, no second confirmation |
-| a cancel while the release is applying | `409 release_not_cancellable`; a chunk that arrives afterwards is `409 release_cancelled` |
+| a cancel while the release is applying | `409 release_not_cancellable`; the release carries on |
+| a cancel that was accepted | the candidate is `cancelled`; a chunk that arrives afterwards is `409 release_cancelled` |
+| a chunk or an authorization for a release that is in force, refused or failed | `409 release_applied` / `release_rejected` / `release_failed` |
 | a missing reference, an unknown kind of resource, an illegal field | `422 missing_reference` / `unknown_resource_kind` / `candidate_invalid`; the candidate is `rejected` and the live resources are not written one by one |
 | the switch or the verification fails | the candidate is `failed`, the version in force falls back to the last known good one, and only a safe error is reported |
 | the connection drops and no new frame arrives | the binding and the candidate do not move; the console reads the status and continues with the missing chunks |
@@ -274,6 +296,10 @@ silently** — the same rule the peer-block lease follows. An
 authorization has to be valid at the moment the execution starts. An
 expired one does not execute: the candidate stays `staged` until the
 staging window runs out, and the console may authorize it again.
+
+The **apply** and **verify** timeouts are the applier's to enforce
+(issue #442) — the switch and the verification are its work, and the
+contract only carries the clamped values.
 
 ## Where the pieces live
 
