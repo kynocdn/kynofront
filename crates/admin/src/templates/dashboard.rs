@@ -51,6 +51,18 @@ pub struct BlockedRow {
     pub rule_blocks: u64,
     /// 429 answers — the client was over one of the site's limits.
     pub throttled: u64,
+    /// Where the block came from — the local limiter or a peer
+    /// (issue #437).
+    ///
+    /// The text comes from the language catalog: the operator-facing
+    /// strings never come from Rust.
+    pub source: String,
+    /// The stable name of the source — `local` or `peer`.
+    ///
+    /// The rendered cell carries the localized text; this one is
+    /// what the row's `data-source` attribute carries, so a test can
+    /// assert on it without scraping the rendered cell.
+    pub source_key: &'static str,
     /// How long ago the client was last rejected ("12s ago").
     pub last_seen: String,
 }

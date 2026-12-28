@@ -19,6 +19,7 @@
           <th class="px-4 py-2 text-left font-medium text-slate-500">{{ lang.t("common.bot") }}</th>
           <th class="px-4 py-2 text-left font-medium text-slate-500">{{ lang.t("common.bad_bots") }}</th>
           <th class="px-4 py-2 text-left font-medium text-slate-500">{{ lang.t("common.site") }}</th>
+          <th class="px-4 py-2 text-left font-medium text-slate-500">{{ lang.t("dashboard.blocked.source") }}</th>
           <th class="px-4 py-2 text-right font-medium text-slate-500">403</th>
           <th class="px-4 py-2 text-right font-medium text-slate-500">429</th>
           <th class="px-4 py-2 text-right font-medium text-slate-500">{{ lang.t("common.last_seen") }}</th>
@@ -28,12 +29,13 @@
         {% for row in blocked %}
         {# The `data-bot` attribute carries the raw value, so a test can #}
         {# assert on it without scraping the rendered cell.             #}
-        <tr data-bot="{% if let Some(b) = row.bot_name %}{{ b }}{% endif %}" data-badbot="{% if let Some(c) = row.badbot_code %}{{ c }}{% endif %}" data-ua="{% if let Some(u) = row.user_agent %}{{ u }}{% endif %}">
+        <tr data-bot="{% if let Some(b) = row.bot_name %}{{ b }}{% endif %}" data-badbot="{% if let Some(c) = row.badbot_code %}{{ c }}{% endif %}" data-ua="{% if let Some(u) = row.user_agent %}{{ u }}{% endif %}" data-source="{{ row.source_key }}">
           {% call lookup::ip_cell(ip=row.ip.as_str()) %}{% endcall %}
           {% call lookup::ua_cell(ua=row.user_agent.as_deref(), dash_class="text-slate-300 dark:text-slate-600") %}{% endcall %}
           {% call lookup::bot_cell(name=row.bot_name.as_deref(), dash_class="text-slate-300 dark:text-slate-600") %}{% endcall %}
           {% call lookup::badbot_cell(code=row.badbot_code.clone(), dash_class="text-slate-300 dark:text-slate-600") %}{% endcall %}
           <td class="px-4 py-2 font-mono text-xs">{{ row.site }}</td>
+          <td class="px-4 py-2 text-xs">{{ row.source }}</td>
           <td class="px-4 py-2 tabular-nums text-xs text-right">{% if row.rule_blocks > 0 %}{{ row.rule_blocks }}{% else %}<span class="text-slate-300 dark:text-slate-600">—</span>{% endif %}</td>
           <td class="px-4 py-2 tabular-nums text-xs text-right">{% if row.throttled > 0 %}{{ row.throttled }}{% else %}<span class="text-slate-300 dark:text-slate-600">—</span>{% endif %}</td>
           <td class="px-4 py-2 tabular-nums text-xs text-right text-slate-400 dark:text-slate-500">{{ row.last_seen }}</td>

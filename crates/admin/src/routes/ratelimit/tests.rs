@@ -444,6 +444,7 @@ async fn the_dashboard_blocked_table_shows_the_bot_column() {
             "Bot",
             "Bad bots",
             "Site",
+            "Source",
             "403",
             "429",
             "Last seen"
@@ -637,10 +638,10 @@ async fn the_dashboard_blocked_row_renders_the_macro_cells() {
 
     let html = html_of(api_blocked(&app, Lang::En).await.expect("api_blocked")).await;
     let row = row_with(&html, "data-ip=\"198.51.100.76\"");
-    // Client IP, User-Agent, Bot, Bad Bots, Site, 403, 429, Last
-    // seen — the four leading cells come from the shared macros.
+    // Client IP, User-Agent, Bot, Bad Bots, Site, Source, 403, 429,
+    // Last seen — the four leading cells come from the shared macros.
     let cells = cells_of(row);
-    assert_eq!(cells.len(), 8, "{row}");
+    assert_eq!(cells.len(), 9, "{row}");
     // The client-IP cell carries the address and the button that
     // opens the IP-lookup menu.
     assert!(cells[0].contains("data-asn-ip=\"198.51.100.76\""), "{row}");
