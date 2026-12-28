@@ -2058,3 +2058,97 @@ async fn the_node_identity_explains_why_it_is_locked() {
         "the identity group must say why it is locked: {identity}"
     );
 }
+
+// ── The IP reputation panel ─────────────────────────────────────────────
+
+/// A gateway whose reputation row carries an AbuseIPDB key.
+async fn start_with_reputation_key(key: &str) -> (Arc<App>, tempfile::TempDir) {
+    let (app, dir) = start().await;
+    let cfg = pangolin_core::BadbotsSettings {
+        enabled: true,
+        evidence_policy: pangolin_core::BadbotsEvidencePolicy::Lenient,
+        abuseipdb_api_key: Some(key.to_string()),
+        crowdsec_api_key: None,
+        revision: 0,
+        synced_revision: 0,
+        updated_at: chrono::Utc::now(),
+    };
+    app.with_db_res(move |db| {
+        pangolin_core::db::update_badbots_config(db, &cfg, pangolin_core::ConfigWriteSource::Admin)
+    })
+    .await
+    .expect("the row is written");
+    (app, dir)
+}
+
+/// The stored AbuseIPDB key.
+async fn stored_abuseipdb_key(app: &Arc<App>) -> Option<String> {
+    app.badbots_settings()
+        .await
+        .expect("the row is readable")
+        .abuseipdb_api_key
+}
+
+/// The panel shows the stored key in a **masked** field: the operator
+/// can read it back — the key belongs to a provider whose console the
+/// operator may not have open — and the browser does not show it until
+/// the operator asks for it.
+#[tokio::test]
+async fn the_reputation_panel_shows_the_stored_key_in_a_masked_field() {
+    let (app, _dir) = start_with_reputation_key("the-abuseipdb-key").await;
+
+    let body = page_of(&app, Some(TAB_REPUTATION)).await;
+
+    assert!(
+        body.contains(r#"type="password" name="badbots_abuseipdb_api_key""#),
+        "the key field must be masked: {body}"
+    );
+    assert!(
+        body.contains(r#"value="the-abuseipdb-key""#),
+        "the field must carry the stored key: {body}"
+    );
+    assert!(
+        body.contains(r#"data-toggle-password="badbots-abuseipdb-key""#),
+        "the field must carry the eye that reveals it: {body}"
+    );
+}
+
+/// The key rides along on the reputation tab only: the four panels
+/// share one HTML document, so a key would ride along in the response
+/// of a tab that does not display it — in the page source, in the
+/// browser's history, in a screenshot of the gateway tab.
+#[tokio::test]
+async fn the_reputation_key_is_not_rendered_on_the_other_tabs() {
+    let (app, _dir) = start_with_reputation_key("the-abuseipdb-key").await;
+
+    for tab in [None, Some(TAB_GATEWAY), Some(TAB_LOGS), Some(TAB_DASHBOARD)] {
+        let body = page_of(&app, tab).await;
+        assert!(
+            !body.contains("the-abuseipdb-key"),
+            "the key must not be rendered on the {tab:?} tab: {body}"
+        );
+    }
+}
+
+/// The field carries the true value, so a save that changes nothing
+/// else posts the key back — and the key survives it.
+#[tokio::test]
+async fn saving_the_reputation_panel_keeps_the_stored_key() {
+    let (app, _dir) = start_with_reputation_key("the-abuseipdb-key").await;
+
+    let resp = crate::routes::badbots::handle_update_badbots(
+        &app,
+        "csrf",
+        b"badbots_enabled=true&badbots_evidence_policy=lenient&badbots_abuseipdb_api_key=the-abuseipdb-key",
+        Lang::En,
+    )
+    .await
+    .expect("the form is handled");
+
+    assert_eq!(resp.status().as_u16(), 302, "the save redirects");
+    assert_eq!(
+        stored_abuseipdb_key(&app).await.as_deref(),
+        Some("the-abuseipdb-key"),
+        "the key must survive a save that did not touch it"
+    );
+}

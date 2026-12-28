@@ -1251,8 +1251,8 @@ fn settings() -> String {
         badbots: BadbotsSettingsView {
             enabled: false,
             evidence_policy: "strict",
-            abuseipdb_key_configured: false,
-            crowdsec_key_configured: false,
+            abuseipdb_api_key: None,
+            crowdsec_api_key: None,
             updated_at: String::new(),
             revision: 0,
             synced_revision: 0,

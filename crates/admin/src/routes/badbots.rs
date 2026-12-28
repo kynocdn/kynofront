@@ -7,11 +7,12 @@
 //! KynoCDN Console edit the `badbots_config` singleton row, and the
 //! gateway rebuilds the library from it.
 //!
-//! The key fields are write-only. The form shows whether a key is
-//! configured and takes a new one to replace it; the stored key is
-//! never rendered back into the page, and an empty field keeps the
-//! stored key instead of clearing it. Clearing a key is an explicit
-//! action — its own checkbox.
+//! The key fields carry the stored key: the settings page shows it in
+//! a masked field the operator can reveal, so a key can be read back
+//! instead of being retyped from the provider's console. The masking is
+//! a **display** concern — the field submits the true value. An empty
+//! field keeps the stored key instead of clearing it, and clearing a
+//! key is an explicit action — its own checkbox.
 
 use std::sync::Arc;
 

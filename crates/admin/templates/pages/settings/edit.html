@@ -465,9 +465,23 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="badbots-abuseipdb-key">{{ lang.t("settings.abuseipdb_key") }}</label>
-              <input type="password" name="badbots_abuseipdb_api_key" id="badbots-abuseipdb-key"
-                autocomplete="off" placeholder="{% if badbots.abuseipdb_key_configured %}{{ lang.t("settings.key_configured") }}{% else %}{{ lang.t("settings.key_not_configured") }}{% endif %}"
-                class="w-full max-w-xl rounded-lg px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+              {# The stored key rides along in a masked field: the
+                 operator can read it back with the eye, and replace it
+                 by typing over it. The value is written only on the
+                 reputation tab — the other panels must not carry the
+                 credential into the browser. #}
+              <div class="relative max-w-xl">
+                <input type="password" name="badbots_abuseipdb_api_key" id="badbots-abuseipdb-key"
+                  value="{% if active_tab == "reputation" %}{{ badbots.abuseipdb_key() }}{% endif %}"
+                  autocomplete="off" spellcheck="false" placeholder="{{ lang.t("settings.key_not_configured") }}"
+                  class="w-full rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 pl-3 pr-10 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+                <button type="button" data-toggle-password="badbots-abuseipdb-key" data-testid="badbots-abuseipdb-key-reveal"
+                  aria-label="{{ lang.t("settings.key_toggle") }}" aria-pressed="false"
+                  class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
+                  <svg data-eye-open class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                  <svg data-eye-closed class="hidden h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>
+                </button>
+              </div>
               <label class="flex items-center gap-2 mt-2 text-xs text-slate-500 dark:text-slate-400">
                 <input type="checkbox" name="badbots_abuseipdb_clear" value="true"
                   class="h-4 w-4 border-slate-300 text-accent-600 focus:ring-2 focus:ring-accent-500 focus:ring-offset-1">
@@ -479,9 +493,18 @@
             </div>
             <div>
               <label class="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2" for="badbots-crowdsec-key">{{ lang.t("settings.crowdsec_key") }}</label>
-              <input type="password" name="badbots_crowdsec_api_key" id="badbots-crowdsec-key"
-                autocomplete="off" placeholder="{% if badbots.crowdsec_key_configured %}{{ lang.t("settings.key_configured") }}{% else %}{{ lang.t("settings.key_not_configured") }}{% endif %}"
-                class="w-full max-w-xl rounded-lg px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+              <div class="relative max-w-xl">
+                <input type="password" name="badbots_crowdsec_api_key" id="badbots-crowdsec-key"
+                  value="{% if active_tab == "reputation" %}{{ badbots.crowdsec_key() }}{% endif %}"
+                  autocomplete="off" spellcheck="false" placeholder="{{ lang.t("settings.key_not_configured") }}"
+                  class="w-full rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 pl-3 pr-10 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+                <button type="button" data-toggle-password="badbots-crowdsec-key" data-testid="badbots-crowdsec-key-reveal"
+                  aria-label="{{ lang.t("settings.key_toggle") }}" aria-pressed="false"
+                  class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
+                  <svg data-eye-open class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                  <svg data-eye-closed class="hidden h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>
+                </button>
+              </div>
               <label class="flex items-center gap-2 mt-2 text-xs text-slate-500 dark:text-slate-400">
                 <input type="checkbox" name="badbots_crowdsec_clear" value="true"
                   class="h-4 w-4 border-slate-300 text-accent-600 focus:ring-2 focus:ring-accent-500 focus:ring-offset-1">

@@ -314,12 +314,25 @@
   syncConsoleControls();
 
   // ── Secret-field show/hide ────────────────────────────────────────────
+  // The button is the eye of a masked field: it flips the field between
+  // `password` and `text`. A field that carries the two eye icons says
+  // which state it is in — the open eye while the value is hidden, the
+  // crossed-out eye while it is readable. The pair is optional: a
+  // button that carries one icon keeps it.
   document.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-toggle-password]');
     if (!btn) return;
     var el = document.getElementById(btn.dataset.togglePassword);
     if (!el) return;
-    el.type = el.type === 'password' ? 'text' : 'password';
+    var hidden = el.type === 'password';
+    el.type = hidden ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+    var open = btn.querySelector('[data-eye-open]');
+    var closed = btn.querySelector('[data-eye-closed]');
+    if (open && closed) {
+      open.classList.toggle('hidden', hidden);
+      closed.classList.toggle('hidden', !hidden);
+    }
   });
 
   // ── Secret-field mask ↔ replace toggle ────────────────────────────────

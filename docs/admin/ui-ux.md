@@ -1018,12 +1018,19 @@ The current entry swaps the border and the fill:
 <div class="relative">
   <input id="api_token" type="password" class="w-full rounded-lg … pr-10">
   <button type="button" data-toggle-password="api_token" aria-label="…"
+    aria-pressed="false"
     class="absolute inset-y-0 right-0 flex items-center px-3
            text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-    <svg class="h-4 w-4" …/>
+    <svg data-eye-open class="h-4 w-4" …/>
+    <svg data-eye-closed class="hidden h-4 w-4" …/>
   </button>
 </div>
 ```
+
+The button flips the field between `password` and `text` and swaps the
+two icons: the open eye while the value is hidden, the crossed-out eye
+while it is readable. The pair is optional — a button that carries one
+icon keeps it.
 
 The hook's behaviour is in `app.js`; a template never writes it again.
 

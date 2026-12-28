@@ -182,19 +182,28 @@ pub struct LogDirsView {
 
 /// The IP reputation settings as the settings page renders them.
 ///
-/// The API keys are **not** part of this view: the form shows whether
-/// a key is configured and takes a new one to replace it. The stored
-/// key is never rendered back.
-#[derive(Clone, Debug)]
+/// The API keys **are** part of this view: the form shows the stored
+/// key in a masked field the operator can reveal, so a key that was
+/// pasted into the wrong field can be read back instead of being
+/// retyped from the provider's console.
+///
+/// The masking is a **display** concern — the field carries the true
+/// value and submits the true value.
+#[derive(Clone)]
 pub struct BadbotsSettingsView {
     /// Whether the reputation check runs.
     pub enabled: bool,
     /// The evidence policy — `"strict"` or `"lenient"`.
     pub evidence_policy: &'static str,
-    /// Whether an AbuseIPDB key is configured.
-    pub abuseipdb_key_configured: bool,
-    /// Whether a CrowdSec key is configured.
-    pub crowdsec_key_configured: bool,
+    /// The stored AbuseIPDB key, in cleartext — the field masks it.
+    ///
+    /// `None` when the row carries no key: the field is then empty and
+    /// the placeholder says "not configured".
+    pub abuseipdb_api_key: Option<String>,
+    /// The stored CrowdSec key, in cleartext — the field masks it.
+    ///
+    /// `None` when the row carries no key.
+    pub crowdsec_api_key: Option<String>,
     /// RFC-3339 timestamp of the last successful update.
     pub updated_at: String,
     /// The node's own version of the reputation configuration
@@ -203,6 +212,45 @@ pub struct BadbotsSettingsView {
     /// The version the KynoCDN Console last pushed. The two differ once
     /// something changed the configuration locally.
     pub synced_revision: i64,
+}
+
+impl BadbotsSettingsView {
+    /// The AbuseIPDB key as the field shows it — empty when the row
+    /// carries none.
+    pub fn abuseipdb_key(&self) -> &str {
+        self.abuseipdb_api_key.as_deref().unwrap_or_default()
+    }
+
+    /// The CrowdSec key as the field shows it — empty when the row
+    /// carries none.
+    pub fn crowdsec_key(&self) -> &str {
+        self.crowdsec_api_key.as_deref().unwrap_or_default()
+    }
+}
+
+/// The view without the credentials.
+///
+/// The keys are in cleartext in this view, so a `{:?}` must not put
+/// either of them into a log line: every field but the two keys is
+/// printed, and the keys are reported as present or not.
+impl std::fmt::Debug for BadbotsSettingsView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BadbotsSettingsView")
+            .field("enabled", &self.enabled)
+            .field("evidence_policy", &self.evidence_policy)
+            .field(
+                "abuseipdb_api_key",
+                &self.abuseipdb_api_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "crowdsec_api_key",
+                &self.crowdsec_api_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("updated_at", &self.updated_at)
+            .field("revision", &self.revision)
+            .field("synced_revision", &self.synced_revision)
+            .finish()
+    }
 }
 
 /// The KynoCDN Console settings as the settings page renders them

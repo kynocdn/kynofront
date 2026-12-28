@@ -153,8 +153,10 @@ async fn render_page(
         Ok(s) => BadbotsSettingsView {
             enabled: s.enabled,
             evidence_policy: s.evidence_policy.as_str(),
-            abuseipdb_key_configured: s.abuseipdb_api_key.is_some(),
-            crowdsec_key_configured: s.crowdsec_api_key.is_some(),
+            // The keys travel with the page: the panel shows them in a
+            // masked field the operator can reveal.
+            abuseipdb_api_key: s.abuseipdb_api_key.clone(),
+            crowdsec_api_key: s.crowdsec_api_key.clone(),
             updated_at: s.updated_at.to_rfc3339(),
             revision: s.revision,
             synced_revision: s.synced_revision,
@@ -164,8 +166,8 @@ async fn render_page(
             BadbotsSettingsView {
                 enabled: true,
                 evidence_policy: "lenient",
-                abuseipdb_key_configured: false,
-                crowdsec_key_configured: false,
+                abuseipdb_api_key: None,
+                crowdsec_api_key: None,
                 updated_at: String::new(),
                 revision: 0,
                 synced_revision: 0,

@@ -680,9 +680,20 @@ nothing.
 
 The keys are stored **in the clear** — an upstream key has to be sent
 to the upstream verbatim, so it cannot be hashed the way `tun.token`
-is (that one is only ever compared, never sent). The admin UI never
-renders a key back: the form shows whether a key is configured and
-takes a new one to replace it.
+is (that one is only ever compared, never sent).
+
+The admin UI shows a stored key in a **masked** field: the value is in
+the page, the browser hides it, and the eye next to the field reveals
+it. The operator replaces a key by typing over it and removes one with
+the checkbox under the field — an empty field keeps the stored key,
+because a credential is never thrown away by accident. The value rides
+along on the **IP reputation** tab only, and the page that carries it
+is served with `Cache-Control: no-store`.
+
+The management API is unaffected: `/api/v1/badbots_config` still
+answers with *whether* a key is configured, never with the key itself
+— the KynoCDN Console has no business reading an operator's provider
+key.
 
 Changing the settings takes effect immediately — the admin POST
 rebuilds the library, because a provider key is baked into the
