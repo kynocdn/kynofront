@@ -3,8 +3,8 @@
 //
 // The admin UI has no JavaScript test runner, so this file drives
 // `assets/app.js` itself: the script is evaluated in a `vm` context
-// with a minimal DOM stub, and the handler it registers is driven the
-// way a browser would drive it. That keeps the test honest — it
+// with a minimal DOM stub, and the handlers it registers are driven
+// the way a browser would drive them. That keeps the test honest — it
 // exercises the file that is served to the operator, not a copy of
 // its logic.
 //
@@ -38,8 +38,22 @@ function classList(classes) {
 
 /// The markup of a masked key field: the input, the eye button and the
 /// two icons the button swaps between.
-function page({ id = 'badbots-abuseipdb-key' } = {}) {
-  const input = { id, type: 'password' };
+///
+/// `type` is the field's type before the first click — 'password' for a
+/// field the operator has not revealed yet, 'text' for one that was.
+function page({ id = 'badbots-abuseipdb-key', type = 'password' } = {}) {
+  const input = {
+    id,
+    type,
+    value: 'the-stored-key',
+    selected: false,
+    select() {
+      this.selected = true;
+    },
+    matches(selector) {
+      return selector === '[data-secret-field]';
+    },
+  };
   // The open eye is what the button shows while the value is hidden.
   const open = { classList: classList([]) };
   const closed = { classList: classList(['hidden']) };
@@ -74,8 +88,8 @@ function page({ id = 'badbots-abuseipdb-key' } = {}) {
 }
 
 /// Load `assets/app.js` with a stubbed DOM.
-function loadApp() {
-  const ui = page();
+function loadApp(options = {}) {
+  const ui = page(options);
   const listeners = {};
 
   const document = {
@@ -83,7 +97,8 @@ function loadApp() {
     addEventListener(type, fn) {
       (listeners[type] = listeners[type] || []).push(fn);
     },
-    querySelector() {
+    querySelector(sel) {
+      if (sel === `[data-toggle-password="${ui.input.id}"]`) return ui.button;
       return null;
     },
     querySelectorAll() {
@@ -141,21 +156,12 @@ function click(app) {
   }
 }
 
-test('the key field starts masked', () => {
-  const app = loadApp();
-
-  assert.equal(app.input.type, 'password', 'the value is hidden');
-  assert.equal(
-    app.open.classList.contains('hidden'),
-    false,
-    'the open eye says the value is hidden'
-  );
-  assert.equal(
-    app.closed.classList.contains('hidden'),
-    true,
-    'the crossed-out eye is the one that is not shown'
-  );
-});
+/// Put the focus on the field the way a browser would.
+function focus(app) {
+  for (const h of app.listeners.focusin || []) {
+    h({ target: app.input });
+  }
+}
 
 test('the eye reveals the key and the icons follow', () => {
   const app = loadApp();
@@ -193,8 +199,82 @@ test('the eye hides the key again', () => {
     'the open eye is back'
   );
   assert.equal(
+    app.closed.classList.contains('hidden'),
+    true,
+    'the crossed-out eye is gone again'
+  );
+  assert.equal(
     app.button.getAttribute('aria-pressed'),
     'false',
     'the button is not pressed any more'
+  );
+});
+
+test('a field that is already revealed is masked again by the next click', () => {
+  // The handler reads the field's own state, so a field that was
+  // revealed before the click goes back to being masked — and the icons
+  // follow it.
+  const app = loadApp({ type: 'text' });
+
+  click(app);
+
+  assert.equal(app.input.type, 'password', 'the value is hidden again');
+  assert.equal(
+    app.open.classList.contains('hidden'),
+    false,
+    'the open eye is back'
+  );
+  assert.equal(
+    app.closed.classList.contains('hidden'),
+    true,
+    'the crossed-out eye is gone again'
+  );
+});
+
+test('the field selects the stored key when it takes the focus', () => {
+  // A prefilled key is easy to damage: a click into the field puts the
+  // caret at the end, and the next keystroke appends to the key. The
+  // field selects its content on focus, so typing replaces it.
+  const app = loadApp();
+
+  focus(app);
+
+  assert.equal(app.input.selected, true, 'the key is selected');
+});
+
+test('the mask view masks the field again', () => {
+  // The DNS form's mask ↔ replace flow: "Cancel" empties the field and
+  // hides it. The field must be masked again, or the eye keeps
+  // claiming that it reveals a value that is not there any more.
+  const app = loadApp({ type: 'text' });
+  const mask = {
+    querySelector(selector) {
+      if (selector === '[data-mask-view]') return { classList: classList([]) };
+      if (selector === '[data-replace-view]') return { classList: classList([]) };
+      if (selector === 'input[name]') return app.input;
+      return null;
+    },
+    closest(selector) {
+      return selector === '[data-secret-mask]' ? mask : null;
+    },
+  };
+  const cancel = {
+    closest(selector) {
+      if (selector === '[data-show-mask]') return cancel;
+      if (selector === '[data-secret-mask]') return mask;
+      return null;
+    },
+  };
+
+  for (const h of app.listeners.click || []) {
+    h({ target: cancel });
+  }
+
+  assert.equal(app.input.value, '', 'the field is emptied');
+  assert.equal(app.input.type, 'password', 'the field is masked again');
+  assert.equal(
+    app.open.classList.contains('hidden'),
+    false,
+    'the open eye is back'
   );
 });

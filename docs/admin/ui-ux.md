@@ -1014,9 +1014,33 @@ The current entry swaps the border and the fill:
 
 ### Password field (show / hide)
 
+A credential the operator may read back is a **masked field with an
+eye**: the value sits in the field, the browser hides it, and the eye
+reveals it. The markup lives in
+[`components/_secret_field.html`](../../crates/admin/templates/components/_secret_field.html)
+— one component for every masked field in the admin UI. The macro takes
+the field's name, its id, the value, the name of the hidden field that
+carries the rendered value and the eye's label:
+
+```html
+{% import "components/_secret_field.html" as secret %}
+{% call secret::field(name=…, id=…, value=…, marker=…, testid=…, label=…,
+                      disabled=false, console_off=false) %}{% endcall %}
+```
+
+A page that shows a credential without the field wrapper (the DNS
+form's replace view) calls the eye on its own:
+
+```html
+{% call secret::toggle(id=…, label=…, testid=…, disabled=false,
+                       console_off=false) %}{% endcall %}
+```
+
 ```html
 <div class="relative">
-  <input id="api_token" type="password" class="w-full rounded-lg … pr-10">
+  <input id="api_token" type="password" value="…" data-secret-field
+    autocomplete="new-password" class="w-full rounded-lg … pr-10">
+  <input type="hidden" name="api_token_rendered" value="…">
   <button type="button" data-toggle-password="api_token" aria-label="…"
     aria-pressed="false"
     class="absolute inset-y-0 right-0 flex items-center px-3
@@ -1027,12 +1051,29 @@ The current entry swaps the border and the fill:
 </div>
 ```
 
-The button flips the field between `password` and `text` and swaps the
-two icons: the open eye while the value is hidden, the crossed-out eye
-while it is readable. The pair is optional — a button that carries one
-icon keeps it.
+Three rules the markup carries:
 
-The hook's behaviour is in `app.js`; a template never writes it again.
+1. **The eye flips the field and the icons follow it.** The open eye
+   while the value is hidden, the crossed-out eye while it is readable,
+   and `aria-pressed` says the same to a screen reader.
+2. **The field selects its content when it takes the focus**
+   (`data-secret-field`). A prefilled key is easy to damage: a click
+   into the field puts the caret at the end, and the next keystroke
+   appends to the key instead of replacing it.
+3. **The hidden field carries the value the page rendered.** The server
+   compares the posted value with it: a field that still holds what the
+   page rendered is **not** a change, so a page left open while the key
+   was rotated elsewhere does not write the old key back.
+
+`autocomplete="new-password"` keeps the value out of the browser's
+password manager — a browser ignores `autocomplete="off"` on a password
+field.
+
+There is **one** reveal implementation in the admin UI: the eye is
+always this component, and the hook's behaviour is in `app.js` — a
+template never writes it again. A page that shows a credential any
+other way (a text button with its own script) is a second
+implementation to keep in sync, and it is not written.
 
 ### Tailwind idioms
 

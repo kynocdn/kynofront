@@ -684,11 +684,25 @@ is (that one is only ever compared, never sent).
 
 The admin UI shows a stored key in a **masked** field: the value is in
 the page, the browser hides it, and the eye next to the field reveals
-it. The operator replaces a key by typing over it and removes one with
-the checkbox under the field — an empty field keeps the stored key,
-because a credential is never thrown away by accident. The value rides
-along on the **IP reputation** tab only, and the page that carries it
-is served with `Cache-Control: no-store`.
+it. The operator replaces a key by typing over it — the field selects
+its content when it takes the focus — and removes one with the checkbox
+under the field. Only the checkbox removes a key: an empty field keeps
+the stored one, and so does a field that still holds what the page
+rendered. That last rule is what keeps a page left open while the key
+was rotated elsewhere from writing the old key back.
+
+The KynoCDN Console's own credentials — the node key and the access
+token — wear the same field: the same eye, the same mask, the same
+"an empty field clears the credential" rule (issue #371). There is one
+reveal implementation in the admin UI, so a page shows every credential
+the same way.
+
+The value rides along on the **IP reputation** tab only, and the page
+that carries it is served with `Cache-Control: no-store`. The console
+credentials ride along on the **KynoCDN Console** tab on the same terms.
+The admin listener is plain HTTP, so the key travels in clear text on
+the wire — the same as the KynoCDN Console's own credentials, and the
+reason the admin port belongs behind a tunnel or a TLS terminator.
 
 The management API is unaffected: `/api/v1/badbots_config` still
 answers with *whether* a key is configured, never with the key itself

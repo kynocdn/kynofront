@@ -91,3 +91,24 @@ fn a_console_api_must_speak_http_or_https() {
         Err(ConsoleApiError::UnsupportedScheme)
     );
 }
+
+/// A secret does not print itself: `Debug` says that a value is there
+/// and nothing more, so a log line that carries the secret carries a
+/// placeholder instead.
+#[test]
+fn a_secret_is_not_printed_by_its_debug_form() {
+    let secret = Secret::new("the-stored-credential");
+    let printed = format!("{secret:?}");
+    assert_eq!(printed, "<redacted>");
+    assert!(!printed.contains("the-stored-credential"));
+}
+
+/// The value is still there — the secret only guards the way it is
+/// printed.
+#[test]
+fn a_secret_exposes_its_value_to_the_caller_that_shows_it() {
+    let secret = Secret::new("the-stored-credential");
+    assert_eq!(secret.expose_secret(), "the-stored-credential");
+    assert!(!secret.is_empty());
+    assert!(Secret::new("").is_empty());
+}

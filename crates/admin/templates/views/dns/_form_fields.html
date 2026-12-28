@@ -1,4 +1,7 @@
 {# views/dns/_form_fields.html — DNS provider form internal fields. #}
+{# The eye that reveals a credential is the shared component, so the DNS   #}
+{# form shows the same eye as the rest of the admin UI.                  #}
+{% import "components/_secret_field.html" as secret %}
 {# Stateless fragment: included by pages/dns/new.html and pages/dns/edit.html. #}
 {# Requires parent context fields: provider, is_edit, error, cf_token_set, #}
 {#   aliyun_ak_secret_set, tencent_secret_key_set, lang #}
@@ -127,9 +130,7 @@
           <div data-replace-view class="hidden">
             <div class="relative">
               <input id="api_token" name="api_token" type="password" autocomplete="off" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-3 pr-10 py-2.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/10">
-              <button type="button" data-toggle-password="api_token" aria-label="{{ lang.t("dns.form.toggle_token") }}" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-                <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-              </button>
+              {% call secret::toggle(id="api_token", label=lang.t("dns.form.toggle_token"), testid="dns-api-token-reveal", disabled=false, console_off=false) %}{% endcall %}
             </div>
             <button type="button" data-show-mask class="mt-1 text-xs text-slate-500 hover:underline">{{ lang.t("common.cancel") }}</button>
           </div>
@@ -137,9 +138,7 @@
         {% else %}
         <div class="relative">
           <input id="api_token" name="api_token" type="password" autocomplete="off" required placeholder="••••••••" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-3 pr-10 py-2.5 font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/10">
-          <button type="button" data-toggle-password="api_token" aria-label="{{ lang.t("dns.form.toggle_token") }}" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-          </button>
+          {% call secret::toggle(id="api_token", label=lang.t("dns.form.toggle_token"), testid="dns-api-token-reveal", disabled=false, console_off=false) %}{% endcall %}
         </div>
         {% endif %}
         <p class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{{ lang.t("dns.form.permission_1") }} <code class="font-mono">{{ lang.t("dns.form.permission_2") }}</code></p>
@@ -167,9 +166,7 @@
           <div data-replace-view class="hidden">
             <div class="relative">
               <input id="access_key_secret" name="access_key_secret" type="password" autocomplete="off" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-3 pr-10 py-2.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/10">
-              <button type="button" data-toggle-password="access_key_secret" aria-label="{{ lang.t("dns.form.toggle_secret") }}" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-                <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-              </button>
+              {% call secret::toggle(id="access_key_secret", label=lang.t("dns.form.toggle_secret"), testid="dns-access-key-secret-reveal", disabled=false, console_off=false) %}{% endcall %}
             </div>
             <button type="button" data-show-mask class="mt-1 text-xs text-slate-500 hover:underline">{{ lang.t("common.cancel") }}</button>
           </div>
@@ -177,9 +174,7 @@
         {% else %}
         <div class="relative">
           <input id="access_key_secret" name="access_key_secret" type="password" autocomplete="off" required placeholder="••••••••" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-3 pr-10 py-2.5 font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/10">
-          <button type="button" data-toggle-password="access_key_secret" aria-label="{{ lang.t("dns.form.toggle_secret") }}" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-          </button>
+          {% call secret::toggle(id="access_key_secret", label=lang.t("dns.form.toggle_secret"), testid="dns-access-key-secret-reveal", disabled=false, console_off=false) %}{% endcall %}
         </div>
         {% endif %}
       </div>
@@ -218,9 +213,7 @@
           <div data-replace-view class="hidden">
             <div class="relative">
               <input id="secret_key" name="secret_key" type="password" autocomplete="off" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-3 pr-10 py-2.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/10">
-              <button type="button" data-toggle-password="secret_key" aria-label="{{ lang.t("dns.form.toggle_key") }}" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-                <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-              </button>
+              {% call secret::toggle(id="secret_key", label=lang.t("dns.form.toggle_key"), testid="dns-secret-key-reveal", disabled=false, console_off=false) %}{% endcall %}
             </div>
             <button type="button" data-show-mask class="mt-1 text-xs text-slate-500 hover:underline">{{ lang.t("common.cancel") }}</button>
           </div>
@@ -228,9 +221,7 @@
         {% else %}
         <div class="relative">
           <input id="secret_key" name="secret_key" type="password" autocomplete="off" required placeholder="••••••••" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 pl-3 pr-10 py-2.5 font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/10">
-          <button type="button" data-toggle-password="secret_key" aria-label="{{ lang.t("dns.form.toggle_key") }}" class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-          </button>
+          {% call secret::toggle(id="secret_key", label=lang.t("dns.form.toggle_key"), testid="dns-secret-key-reveal", disabled=false, console_off=false) %}{% endcall %}
         </div>
         {% endif %}
       </div>

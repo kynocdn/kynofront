@@ -19,6 +19,48 @@ use rand::rngs::OsRng;
 /// How many bytes the node key is made of.
 const NODE_KEY_BYTES: usize = 32;
 
+/// A credential that must not reach a log line.
+///
+/// The community's answer to "this string is a secret" is a type of
+/// its own: the value is wrapped, `Debug` prints a placeholder instead
+/// of the value, and there is no `Display` at all — so a secret cannot
+/// be printed by accident. The value is read through
+/// [`Secret::expose_secret`], the one call that says "this is going
+/// somewhere the reader may see it".
+///
+/// The admin UI's settings views hold the KynoCDN Console's
+/// credentials and the reputation providers' API keys in cleartext, so
+/// they carry this type instead of a `String`: the views can be logged,
+/// and the logs carry `<redacted>`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Wrap a value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Secret(value.into())
+    }
+
+    /// The value behind the secret.
+    ///
+    /// The name says what the call is for: the caller shows the value
+    /// to somebody who is allowed to see it.
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether the secret carries a value at all.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
 /// Generate a node key.
 ///
 /// 32 bytes of cryptographic randomness, base64url without padding —
