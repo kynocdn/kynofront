@@ -902,6 +902,48 @@ impl ProxyHttp for AppProxy {
                     .await;
                     return Ok(true);
                 }
+                pangolin_core::LimitDecision::PeerBlocked { retry_after } => {
+                    // A peer block the KynoCDN Console handed down
+                    // (issue #437): the fleet's decision, applied on
+                    // this site although **this** node's counters
+                    // never tripped.
+                    //
+                    // The rejection does **not** consult the
+                    // reputation library — that library serves local
+                    // decisions, and the fleet's decision is already
+                    // made — and it does not move the site's
+                    // counters: the request never reached the
+                    // counting steps.
+                    //
+                    // The user agent is still recorded: the operator
+                    // has to be able to tell the client behind a peer
+                    // block, exactly like behind a local one.
+                    if let Some(ip) = limit_ip {
+                        self.app.rate_limiter.record_rejection_details(
+                            &site.name,
+                            Some(limit_cfg.as_ref()),
+                            ip,
+                            request_user_agent(session.req_header()),
+                            None,
+                        );
+                    }
+                    // The site's own page wins; otherwise the
+                    // built-in default page is served — the same page
+                    // a local throttle is answered with.
+                    let body = match limit_cfg.pages.custom_429.as_ref() {
+                        Some(custom) => custom.clone(),
+                        None => pangolin_core::ratelimit::default_429_page_bytes(retry_after),
+                    };
+                    respond_rejection(
+                        session,
+                        429,
+                        Some(retry_after),
+                        "text/html; charset=utf-8",
+                        &body,
+                    )
+                    .await;
+                    return Ok(true);
+                }
                 pangolin_core::LimitDecision::Throttled { retry_after } => {
                     // Issue #141: a second opinion on the client. The
                     // gateway has already decided to reject it; the
