@@ -721,10 +721,16 @@ pub fn set_cert_order_url(
     Ok(n > 0)
 }
 
-/// Find the next `next_retry_at` across all rows in a retryable
-/// failure state. Used by `AcmeService::run` to pick the sleep
-/// duration for the per-row schedule: instead of a fixed 6h ticker,
-/// the loop sleeps until the earliest due row.
+/// Find the next `next_retry_at` across the rows that carry a
+/// schedule. Used by `AcmeService::run` to pick the sleep duration
+/// for the per-row schedule: instead of a fixed 6h ticker, the loop
+/// sleeps until the earliest due row.
+///
+/// The set is the retryable failure states **and** the `issued`
+/// rows: a refused permit puts the KynoCDN Console's delay on the
+/// row it wrote, and that row keeps its `issued` status (the ACME
+/// engine owns it), so the status alone cannot say that the row
+/// waits (issue #433).
 ///
 /// `None` means "no rows are due; the loop can sleep the full
 /// `idle_sleep` (default 6h) before re-checking".
@@ -733,7 +739,7 @@ pub fn earliest_pending_retry(conn: &Connection) -> rusqlite::Result<Option<Date
         "SELECT MIN(next_retry_at)
          FROM certs
          WHERE next_retry_at IS NOT NULL
-           AND status IN ('failed', 'rate_limited', 'skipped')",
+           AND status IN ('failed', 'rate_limited', 'skipped', 'issued')",
     )?;
     let raw: Option<String> = stmt.query_row([], |row| row.get(0))?;
     Ok(raw.as_deref().and_then(parse_dt_opt))

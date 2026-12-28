@@ -33,11 +33,47 @@ pub const CERTS_PATH: &str = "certs";
 /// the console API base.
 pub const CHALLENGES_PATH: &str = "certs/challenges";
 
+/// The shortest delay a refused permit may schedule.
+///
+/// A console cannot make the node hammer it: the node asks again
+/// after at least this many seconds.
+pub const MIN_RETRY_AFTER_SECS: u64 = 60;
+
+/// The delay a node waits before it asks again after it found out
+/// that it cannot sign an identifier at all.
+///
+/// It is the delay the console's own `not_issuer` refusal carries:
+/// the operator has to add the domain row, and a node that asked
+/// every minute would only fill the log.
+pub const NOT_ISSUER_DELAY_SECS: u64 = 900;
+
+/// The material the node already holds for an identifier.
+///
+/// The KynoCDN Console compares it with its own copy to decide
+/// whether a renewal is allowed: a node whose copy is not older than
+/// the central one may re-issue.
+///
+/// Both fields are **optional in the permit request** — a node that
+/// holds nothing for the identifier (a first issuance) sends neither,
+/// and no digest is ever invented. The struct itself carries the
+/// values the node has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HeldMaterial {
+    /// The SHA-256 hex digest of the blob, lowercase.
+    pub sha256: String,
+    /// When the leaf certificate expires, RFC-3339.
+    pub expires_at: String,
+}
+
 /// The answer to a permit request.
 ///
 /// The KynoCDN Console grants at most one permit per certificate identifier:
 /// `granted` is the whole answer, the rest tells the node what to do
 /// next.
+///
+/// The reasons the node knows are `held_by_other`, `covered`,
+/// `not_issuer` and `not_eligible`; any other reason is read as a
+/// refusal with an unknown cause.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermitAnswer {
     /// Whether the node may issue the certificate.
@@ -49,8 +85,8 @@ pub struct PermitAnswer {
     /// When the permit expires, RFC-3339.
     #[serde(default)]
     pub expires_at: Option<String>,
-    /// Why the permit was refused: `held_by_other`, `covered` or
-    /// `not_issuer`.
+    /// Why the permit was refused: `held_by_other`, `covered`,
+    /// `not_issuer` or `not_eligible`.
     #[serde(default)]
     pub reason: Option<String>,
     /// Which node holds the permit, when it was refused.
@@ -64,8 +100,9 @@ pub struct PermitAnswer {
 impl PermitAnswer {
     /// The reason a refused permit carries, in words.
     ///
-    /// The node logs this and waits for its next renewal tick — the
-    /// permit is the KynoCDN Console's decision, not an error.
+    /// The node logs this and comes back on the console's own
+    /// schedule — the permit is the KynoCDN Console's decision, not an
+    /// error.
     pub fn refusal(&self) -> String {
         match self.reason.as_deref() {
             Some("held_by_other") => match self.holder.as_deref() {
@@ -78,10 +115,70 @@ impl PermitAnswer {
             Some("not_issuer") => {
                 "this node has no domain row for the name — it cannot sign it".to_string()
             }
+            Some("not_eligible") => {
+                "the KynoCDN Console does not coordinate this node's certificates — \
+                 the node is not in cluster mode, or it does not offer the 'certs' \
+                 capability"
+                    .to_string()
+            }
             Some(other) => format!("the permit was refused: {other}"),
             None => "the permit was refused".to_string(),
         }
     }
+
+    /// How long the node waits before it asks for the permit again.
+    ///
+    /// The console's own `retry_after_secs` wins when it carries one; the
+    /// table below is the fallback for the reasons the console names no
+    /// time for. The delay is clamped into `[60, ceiling]`: a console
+    /// cannot make the node hammer it, and it cannot park the node for
+    /// longer than the renewal tick.
+    pub fn retry_after(&self, ceiling_secs: u64) -> u64 {
+        let delay = match self.retry_after_secs.filter(|secs| *secs > 0) {
+            Some(secs) => secs,
+            None => self.fallback_delay(),
+        };
+        delay.clamp(MIN_RETRY_AFTER_SECS, ceiling_secs.max(MIN_RETRY_AFTER_SECS))
+    }
+
+    /// The delay a refusal falls back to when the console names no
+    /// time of its own.
+    ///
+    /// | reason | delay |
+    /// | --- | --- |
+    /// | `held_by_other` | 60 s — the console sends it anyway |
+    /// | `covered` | 300 s |
+    /// | `not_issuer` | 900 s — the node is not the issuer |
+    /// | `not_eligible` | 900 s — the console's view has to change |
+    fn fallback_delay(&self) -> u64 {
+        match self.reason.as_deref() {
+            Some("held_by_other") => 60,
+            Some("covered") => 300,
+            Some("not_issuer") => NOT_ISSUER_DELAY_SECS,
+            Some("not_eligible") => 900,
+            // A reason the node does not know: come back in five
+            // minutes and see whether the console still says no.
+            _ => 300,
+        }
+    }
+}
+
+/// The body of a permit request.
+///
+/// The two optional fields describe the material the node already
+/// holds for the identifier: the KynoCDN Console compares them with
+/// its own copy to tell a renewal from a first issuance. A node that
+/// holds nothing for the identifier sends neither.
+#[derive(Debug, Serialize)]
+struct PermitRequest<'a> {
+    /// The identifier the permit is asked for.
+    domain: &'a str,
+    /// The SHA-256 hex digest of the blob the node holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<&'a str>,
+    /// When the leaf certificate the node holds expires, RFC-3339.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<&'a str>,
 }
 
 /// The node's side of the certificate protocol.
@@ -106,8 +203,21 @@ impl ConsoleCert {
     /// The identifier is the certificate's primary domain — the same
     /// string every node of the fleet asks for, so the KynoCDN Console can
     /// hand out one permit and only one.
-    pub async fn request_permit(&self, domain: &str) -> anyhow::Result<PermitAnswer> {
-        let body = serde_json::json!({ "domain": domain });
+    ///
+    /// `held` is the material the node already holds for the identifier:
+    /// the console compares it with its own copy to tell a renewal from
+    /// a first issuance. A node that holds nothing for the identifier
+    /// sends neither field.
+    pub async fn request_permit(
+        &self,
+        domain: &str,
+        held: Option<&HeldMaterial>,
+    ) -> anyhow::Result<PermitAnswer> {
+        let body = PermitRequest {
+            domain,
+            sha256: held.map(|held| held.sha256.as_str()),
+            expires_at: held.map(|held| held.expires_at.as_str()),
+        };
         let body = serde_json::to_vec(&body)?;
         let answer = self.post(PERMITS_PATH, &body).await?;
         serde_json::from_value(answer)

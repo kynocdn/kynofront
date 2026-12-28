@@ -1022,25 +1022,58 @@ timestamp and the nonce. There is no new authentication scheme.
 
 ```http
 POST {console_api}certs/permits
-{"domain": "*.example.com"}
+{"domain": "*.example.com", "sha256": "9f86d0…", "expires_at": "2026-12-20T12:30:00Z"}
 
 → 200 {"granted": true, "permit_id": "p-42", "expires_at": "2026-12-20T12:30:00Z"}
 → 200 {"granted": false, "reason": "held_by_other", "holder": "gw-02", "retry_after_secs": 60}
 ```
 
+A node that holds nothing for the identifier sends `{"domain": "*.example.com"}`
+alone — the optional fields are left out, and no digest is invented.
+
+| field | required | what it is |
+| --- | --- | --- |
+| `domain` | yes | the identifier the permit is asked for |
+| `sha256` | no | the SHA-256 hex digest of the blob the node holds for the identifier |
+| `expires_at` | no | when the leaf certificate the node holds expires, RFC-3339 |
+
+The two optional fields describe the material the node **already holds**
+for the identifier. The KynoCDN Console compares them with its own copy
+to tell a renewal from a first issuance: a node whose copy is not older
+than the central one may re-issue. A node that holds nothing for the
+identifier — a first issuance — sends neither field, and no digest is
+ever invented.
+
+The console does not take the node's word for it. The digest is checked
+against the blob the console stores for the identifier, and `expires_at`
+is only **advisory**: the console reads the expiry from its own copy of
+the blob, not from the node's claim. A node that claims a far-future
+expiry with a digest that does not match the central blob does not get
+to decide the renewal — either its digest matches (it holds the central
+material) or it does not (it holds something else, and the console
+arbitrates the identifier as usual).
+
+Both fields are **additive**: a console that ignores them behaves
+exactly as before, and their absence means "the node holds nothing".
+
 | reason | what it means |
 | --- | --- |
 | `held_by_other` | another node holds the permit for this identifier |
 | `covered` | the central store already has a certificate that covers the name |
-| `not_issuer` | the node has no `domains` row for the name — it cannot sign it |
+| `not_issuer` | the node has no `domains` row for the identifier, or the row has no `auto_issue` — it cannot sign it |
+| `not_eligible` | the console does not coordinate this node — it is not in cluster mode, or it does not offer the `certs` capability |
+
+The node checks its own rows **before** it asks, so `not_issuer` is
+only reachable on a race: the console answers after the node has
+already found out that it cannot sign the identifier.
 
 The identifier is the certificate's **primary domain** — the
 certificate that covers the name, not the name itself. Two nodes that
 serve the same name therefore ask for the same identifier, and the
 KynoCDN Console hands out one permit. A node that does not hold the
-certificate's own `domains` row cannot sign it: its request is
-refused with `not_issuer`, and the node that does hold the row renews
-the certificate.
+certificate's own `domains` row cannot sign it: it does not ask for a
+permit at all, and the node that does hold the row renews the
+certificate.
 
 The permit's TTL is the KynoCDN Console's decision (an hour is a sensible
 default). It exists so that an issuer that dies mid-flight does not
@@ -1048,7 +1081,27 @@ lock the identifier for ever — when it expires, the next applicant
 takes over.
 
 A refused permit is **not** an error: the node records it, shows it in
-its activity feed and waits for its next renewal tick.
+its activity feed and comes back on the console's own schedule — after
+`retry_after_secs` when the answer carries one, and after the node's
+own fallback otherwise. A node that holds a valid certificate for the
+identifier is left alone: the refusal is normal operation there.
+
+The node does not take the delay literally, so the console that writes
+the answer has to know what the node does with it:
+
+| the answer | the node comes back |
+| --- | --- |
+| `retry_after_secs: 60` | in 60 s |
+| `retry_after_secs: 5` | in 60 s — never faster than the node's own floor |
+| `retry_after_secs: 0` | after the fallback of the reason — zero is "no hint", not "come back now" |
+| no `retry_after_secs` | after the fallback of the reason |
+| a reason the node does not know | in 300 s |
+
+The fallbacks are 60 s for `held_by_other`, 300 s for `covered`, 900 s
+for `not_issuer` and `not_eligible`, and 300 s for a reason the node
+does not know. The final delay is clamped into the node's renewal
+interval: the console can neither make the node hammer it nor park it
+for longer than the node's own tick.
 
 #### The published certificate
 
@@ -1573,8 +1626,8 @@ same rule the admin UI's own delete applies.
 
 The certificate extension (issue #371) is additive: five endpoints
 (`/api/v1/certs…`), one capability (`"certs"`) and one field
-(`InstanceView.is_cluster`) on the node's side; four endpoints on the
-the KynoCDN Console's side. The canonical string, the signature and the
+(`InstanceView.console_enabled`) on the node's side; four endpoints on the
+KynoCDN Console's side. The canonical string, the signature and the
 handshake did not move — the new endpoints are ordinary requests on
 the ordinary channel.
 

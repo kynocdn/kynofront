@@ -92,6 +92,11 @@ struct MockState {
     /// The permit requests the node made: the certificate identifier
     /// and the answer the dashboard gave (issue #371).
     permits: Mutex<Vec<(String, bool)>>,
+    /// The bodies of the permit requests the node made (issue #433).
+    ///
+    /// The parsed bodies carry the identifier and the material the
+    /// node holds for it — the digest and the expiry.
+    permit_requests: Mutex<Vec<serde_json::Value>>,
     /// Whether a permit request is granted, and the reason a refusal
     /// carries.
     permit_granted: Mutex<Permit>,
@@ -227,6 +232,7 @@ impl MockDashboard {
             hold_connect: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             permits: Mutex::new(Vec::new()),
+            permit_requests: Mutex::new(Vec::new()),
             permit_granted: Mutex::new(Permit::Granted),
             published_certs: Mutex::new(Vec::new()),
             published_challenges: Mutex::new(HashMap::new()),
@@ -386,6 +392,14 @@ impl MockDashboard {
     /// the dashboard granted it.
     pub async fn permits(&self) -> Vec<(String, bool)> {
         self.state.permits.lock().await.clone()
+    }
+
+    /// The bodies of the permit requests the node made.
+    ///
+    /// The parsed bodies: the identifier the node asked for and the
+    /// material it holds for it (issue #433).
+    pub async fn permit_bodies(&self) -> Vec<serde_json::Value> {
+        self.state.permit_requests.lock().await.clone()
     }
 
     /// The certificates the node published.
@@ -730,6 +744,9 @@ async fn permits(
         _ => (permit.clone(), false),
     };
     state.permits.lock().await.push((domain.clone(), granted));
+    // The body is kept as it arrived: the test has to see what the
+    // node says about the material it holds (issue #433).
+    state.permit_requests.lock().await.push(parsed.clone());
 
     let answer = permit.answer(&domain);
     hyper::Response::builder()

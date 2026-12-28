@@ -875,3 +875,170 @@ fn parse_blob_metadata_and_expiry_agree_on_leaf() {
         "the two parsers must agree on which cert block is the leaf"
     );
 }
+
+// ── The challenge publisher reaches the client (issue #433) ──────────
+//
+// The ACME client is built **lazily**, long after the publisher was
+// installed. A client that does not learn about the publisher never
+// publishes the http-01 challenge it writes, and a peer the ACME
+// validator reaches cannot answer it.
+
+/// A publisher that records what it was asked to publish.
+#[derive(Default)]
+struct RecordingPublisher {
+    seen: std::sync::Mutex<Vec<(String, String, String)>>,
+}
+
+impl RecordingPublisher {
+    /// What the publisher was asked to publish.
+    fn seen(&self) -> Vec<(String, String, String)> {
+        self.seen.lock().expect("the recorder's lock").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl ChallengePublisher for RecordingPublisher {
+    async fn publish(&self, domain: &str, token: &str, key_authorization: &str) {
+        self.seen.lock().expect("the recorder's lock").push((
+            domain.to_string(),
+            token.to_string(),
+            key_authorization.to_string(),
+        ));
+    }
+}
+
+/// Write an ACME account file that lets the client be built
+/// **offline**.
+///
+/// The credentials carry the directory's URLs but no `directory`
+/// field, so instant-acme fetches nothing: the client is built from
+/// the file alone. The key is a throwaway account key the test
+/// generates — it never talks to an ACME server.
+fn write_offline_account_file(cert_dir: &std::path::Path) {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let (_key, pkcs8) = instant_acme::Key::generate_pkcs8().expect("the account key");
+    let body = serde_json::json!({
+        "id": "the-test-account",
+        "key_pkcs8": URL_SAFE_NO_PAD.encode(pkcs8.secret_pkcs8_der()),
+        "urls": {
+            "newNonce": "https://127.0.0.1/new-nonce",
+            "newAccount": "https://127.0.0.1/new-account",
+            "newOrder": "https://127.0.0.1/new-order",
+            "revokeCert": "https://127.0.0.1/revoke-cert",
+        },
+    });
+    std::fs::write(
+        cert_dir.join(ACCOUNT_KEY_FILE),
+        serde_json::to_vec(&body).expect("the account file is JSON"),
+    )
+    .expect("the account file is written");
+}
+
+/// A client that is built **after** the publisher was installed
+/// publishes the challenges it writes.
+///
+/// Without the wiring in `AcmeState::client()` the recorder sees
+/// nothing: the challenge stays on the issuer's disk and the peer the
+/// validator reaches cannot answer it.
+#[tokio::test]
+async fn a_client_built_after_the_publisher_publishes_the_challenge() {
+    // The client builds a TLS-capable HTTP client: rustls refuses to
+    // build one without a process-level crypto provider.
+    pangolin_core::install_crypto_provider();
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cert_dir = dir.path().join("certs");
+    std::fs::create_dir_all(&cert_dir).expect("the cert dir");
+    write_offline_account_file(&cert_dir);
+
+    let mut config = pangolin_core::Config::default();
+    // The client is built from the config's cert dir — that is where
+    // the account file has to be.
+    config.acme.cert_dir = cert_dir.to_string_lossy().into_owned();
+    let cert_manager = pangolin_core::CertManager::new(
+        cert_dir.clone(),
+        None,
+        "https://acme-v02.api.letsencrypt.org/directory".to_string(),
+        14,
+        6,
+        "ecdsa".to_string(),
+    );
+    let app = pangolin_core::App::new(
+        dir.path().join("pangolin.db").to_str().expect("utf8"),
+        config,
+        cert_manager,
+    )
+    .expect("App::new");
+
+    let parsed_certs = std::sync::Arc::new(crate::cert_cache::ParsedCertCache::new());
+    let state = AcmeState::empty(parsed_certs);
+    let recorder = std::sync::Arc::new(RecordingPublisher::default());
+    // The publisher is installed before any client exists.
+    state.set_challenge_publisher(recorder.clone()).await;
+
+    // The client is built now — after the publisher was installed.
+    let client = state.client(&app).await.expect("the client is built");
+    client
+        .write_challenge("example.com", "the-token", "the-key-authorization")
+        .await
+        .expect("the challenge is written");
+
+    let seen = recorder.seen();
+    assert_eq!(
+        seen.len(),
+        1,
+        "the publisher must have been called: {seen:?}"
+    );
+    assert_eq!(seen[0].0, "example.com");
+    assert_eq!(seen[0].1, "the-token");
+    assert_eq!(seen[0].2, "the-key-authorization");
+}
+
+/// The renewal loop's due check: the row's own schedule says when
+/// the node comes back.
+///
+/// A refused permit puts the console's delay on a row that keeps its
+/// `issued` status (the ACME engine owns that status, issue #433), so
+/// the schedule has to speak whatever the status is — otherwise the
+/// console's delay is inert and the node asks again on the next tick.
+#[test]
+fn a_row_with_a_schedule_is_due_only_after_it() {
+    let now = DateTime::from_timestamp(1_700_000_000, 0).expect("the moment");
+    let mut row = pangolin_core::types::Cert {
+        domain: "example.com".into(),
+        cert_file: "/etc/ssl/example.com.crt".into(),
+        key_file: "/etc/ssl/example.com.key".into(),
+        expires_at: None,
+        created_at: now,
+        sans: vec!["example.com".into()],
+        source: "acme".into(),
+        acme_dns_provider: None,
+        acme_account_id: None,
+        issued_at: 0,
+        status: pangolin_core::types::CertStatus::Issued,
+        started_at: None,
+        last_error: None,
+        next_retry_at: None,
+        error_class: None,
+        attempt_count: 0,
+        order_url: None,
+    };
+
+    // No schedule: the renewal check owns the row.
+    assert!(is_due(&row, now));
+
+    // A schedule in the future: the node waits for it.
+    row.next_retry_at = Some(now + chrono::Duration::seconds(60));
+    assert!(!is_due(&row, now));
+
+    // A schedule in the past: the node comes back.
+    assert!(is_due(&row, now + chrono::Duration::seconds(61)));
+
+    // A row in a failure state without a schedule is not due either:
+    // the operator owns it.
+    row.status = pangolin_core::types::CertStatus::Failed;
+    row.next_retry_at = None;
+    assert!(!is_due(&row, now));
+}
