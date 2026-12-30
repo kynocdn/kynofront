@@ -881,12 +881,23 @@ fn the_e2e_job_runs_the_e2e_tier_and_the_acme_tier() {
         "the e2e job has to run the ACME tier"
     );
 
-    assert!(
-        job.get("services")
-            .and_then(|services| services.get("pebble"))
-            .is_some(),
-        "the e2e job keeps the Pebble service"
-    );
+    let pebble = job
+        .get("services")
+        .and_then(|services| services.get("pebble"))
+        .expect("the e2e job keeps the Pebble service");
+    for (key, expected) in [
+        ("PEBBLE_WFE_NONCEREJECT", "0"),
+        ("PEBBLE_AUTHZREUSE", "100"),
+    ] {
+        assert_eq!(
+            pebble
+                .get("env")
+                .and_then(|env| env.get(key))
+                .and_then(Value::as_str),
+            Some(expected),
+            "the e2e job keeps {key}={expected} on the Pebble service"
+        );
+    }
     assert!(
         runs.iter().any(|run| run.contains("localhost.test")),
         "the e2e job keeps the /etc/hosts entry"
