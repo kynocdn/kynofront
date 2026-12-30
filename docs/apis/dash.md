@@ -961,8 +961,12 @@ replaced only when the body carries the list; an absent list keeps the
 stored one. A value that cannot be applied safely — a **default route**
 (`0.0.0.0/0` or `::/0`) or a range that is not a CIDR — keeps the
 stored list whole and answers `2xx` with a warning naming the field
-(issue #453). The write does not require the site to exist. Unknown
-fields are ignored with a warning.
+(issue #453). An `origin_guard` of `on` that the effective provider
+and the site's manual ranges cannot support (the provider publishes no
+ranges and the site has no manual ranges) keeps the stored guard and
+logs a warning naming `origin_guard`; the same check applies to
+`POST`/`PUT /api/v1/sites`. The write does not require the site to
+exist. Unknown fields are ignored with a warning.
 
 ### `SiteOriginAllowView`
 
@@ -1442,7 +1446,8 @@ that must never be refused on validation grounds. The rules:
   2. the body omits the field, or the value cannot be parsed or applied
      safely (an invalid CIDR, a default route in `origin_allow`, an
      unsafe bot id, an unparseable `expires_at`, an unknown `host_mode` /
-     `provider` / `evidence_policy`, a wrong JSON type) → the stored
+     `provider` / `evidence_policy`, an origin guard without published or
+     manual ranges, a wrong JSON type) → the stored
      value is kept and a warning naming the field is logged; a new
      resource uses the field's default;
   3. the resource as a whole cannot be produced or stored → `5xx`.

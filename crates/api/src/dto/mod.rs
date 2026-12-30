@@ -1,7 +1,6 @@
 //! The data-transfer objects of the API.
 //!
-//! * [`write`] — the request bodies, and their adapters to the admin
-//!   UI's form parameters.
+//! * [`write`] — the peer-block request bodies.
 //! * [`views`] — the response shapes, with the credentials removed.
 
 pub mod views;
@@ -12,7 +11,4 @@ pub use views::{
     ProvidersView, SiteOriginAllowView, SiteProviderView, SiteRateLimitBotsView, SiteRateLimitView,
     TunView, TunnelNodeView,
 };
-pub use write::{
-    BadbotsConfigDto, Credential, DnsProviderDto, DomainDto, IpRuleDto, Params, PeerBlockBatchDto,
-    PeerBlockDto, RateLimitDto, SiteDto, SiteProviderDto, SystemConfigDto, TunDto, encode_form,
-};
+pub use write::{PeerBlockBatchDto, PeerBlockDto};

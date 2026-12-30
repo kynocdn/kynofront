@@ -965,3 +965,109 @@ async fn the_peer_block_read_has_a_stable_order() {
         "the list is ordered by site and address: {json}"
     );
 }
+
+// ── The provider guard safety (issue #453) ───────────────────────────────
+
+/// `PUT /api/v1/site_providers/{site}` must not store an origin guard
+/// `on` when the effective provider and the manual ranges cannot give
+/// it anything to check: the proxy would fail open while the API
+/// reports the site guarded.
+#[tokio::test]
+async fn a_site_provider_put_cannot_enable_the_guard_without_ranges() {
+    let server = start_api().await;
+    // `direct` publishes no source-IP ranges.
+    let (status, json) = server
+        .call("PUT", "/api/v1/system_config", br#"{"provider":"direct"}"#)
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/site_providers/example.com",
+            br#"{"origin_guard":"on"}"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert!(json["provider"].is_null(), "{json}");
+    let stored = server
+        .app
+        .with_db_res(|db| pangolin_core::db::get_site_provider(db, "example.com"))
+        .await
+        .expect("read");
+    assert!(stored.is_none(), "the unusable guard must not be stored");
+
+    // With manual ranges the same guard is safe and is stored.
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/site_origin_allow/example.com",
+            br#"{"cidrs":["203.0.113.0/24"]}"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/site_providers/example.com",
+            br#"{"origin_guard":"on"}"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let stored = server
+        .app
+        .with_db_res(|db| pangolin_core::db::get_site_provider(db, "example.com"))
+        .await
+        .expect("read")
+        .expect("the guard is stored");
+    assert_eq!(
+        stored.origin_guard_enabled,
+        Some(true),
+        "manual ranges make the guard safe"
+    );
+}
+
+/// An absent `challenge_kind` keeps the stored value, even on a
+/// wildcard domain where the stored value could not be chosen again.
+#[tokio::test]
+async fn an_absent_challenge_kind_keeps_the_stored_value_on_a_wildcard() {
+    let server = start_api().await;
+    let now = chrono::Utc::now();
+    server
+        .app
+        .with_db_res(move |db| {
+            pangolin_core::db::upsert_domain(
+                db,
+                &pangolin_core::types::Domain {
+                    domain: "*.example.com".into(),
+                    site_name: "site".into(),
+                    enabled: true,
+                    auto_issue: true,
+                    dns_provider: Some("cf".into()),
+                    challenge_kind: Some(pangolin_core::types::ChallengeKind::Http01),
+                    created_at: now,
+                },
+            )
+        })
+        .await
+        .expect("the domain row is written");
+
+    let (status, json) = server
+        .call("POST", "/api/v1/domains", br#"{"domain":"*.example.com"}"#)
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let stored = server
+        .app
+        .with_db_res(|db| pangolin_core::db::get_domain(db, "*.example.com"))
+        .await
+        .expect("read")
+        .expect("the domain is stored");
+    assert!(
+        matches!(
+            stored.challenge_kind,
+            Some(pangolin_core::types::ChallengeKind::Http01)
+        ),
+        "an absent field keeps the stored value: {:?}",
+        stored.challenge_kind
+    );
+}

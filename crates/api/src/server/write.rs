@@ -347,6 +347,16 @@ fn normalize_origin_allow(lines: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Whether a provider override carries no field at all (the site
+/// inherits every global default again).
+fn override_is_empty(over: &SiteProviderOverride) -> bool {
+    over.provider.is_none()
+        && over.client_ip_header.is_none()
+        && over.country_header.is_none()
+        && over.region_header.is_none()
+        && over.origin_guard_enabled.is_none()
+}
+
 /// Overlay the body's provider-override fields on the stored override.
 ///
 /// Absent fields keep the stored value; explicit null means inherit
@@ -412,12 +422,57 @@ fn apply_provider_fields(
         }
     }
 
-    let empty = current.provider.is_none()
-        && current.client_ip_header.is_none()
-        && current.country_header.is_none()
-        && current.region_header.is_none()
-        && current.origin_guard_enabled.is_none();
-    *over = if empty { None } else { Some(current) };
+    *over = if override_is_empty(&current) {
+        None
+    } else {
+        Some(current)
+    };
+}
+
+/// Keep the origin guard off when the effective provider and manual
+/// ranges cannot give it anything to check.
+///
+/// A guard stored `on` for a provider with published ranges only works
+/// when the provider really publishes them: switching a site to
+/// `direct` or `custom_lb` without manual ranges would otherwise make
+/// the proxy fail open while the API reports it guarded. The unusable
+/// field keeps its stored value instead of refusing the whole write
+/// (issue #453).
+fn reconcile_origin_guard(
+    resource: &str,
+    over: &mut Option<SiteProviderOverride>,
+    stored: Option<&SiteProviderOverride>,
+    global_provider: ProviderKey,
+    manual_ranges: &[String],
+) {
+    if over.as_ref().and_then(|o| o.origin_guard_enabled) != Some(true) {
+        return;
+    }
+    let effective_provider = over
+        .as_ref()
+        .and_then(|o| o.provider)
+        .unwrap_or(global_provider);
+    if admin::routes::provider::guard_can_be_enabled(effective_provider, manual_ranges).is_ok() {
+        return;
+    }
+    warn_ignored(
+        resource,
+        "origin_guard",
+        "the origin guard cannot be enabled without published or manual ranges",
+    );
+    let stored_guard = stored.and_then(|o| o.origin_guard_enabled);
+    if let Some(current) = over.as_mut() {
+        current.origin_guard_enabled = stored_guard;
+    }
+    if over.as_ref().and_then(|o| o.origin_guard_enabled) == Some(true) {
+        let stored_key = stored.and_then(|o| o.provider);
+        if let Some(current) = over.as_mut() {
+            current.provider = stored_key;
+        }
+    }
+    if over.as_ref().is_some_and(override_is_empty) {
+        *over = None;
+    }
 }
 
 /// Resolve a site's backend from the body or keep the stored one.
@@ -519,203 +574,162 @@ async fn write_site(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
         },
     };
 
+    let stored_global_provider = ctx.state.app.system_config.load().provider;
     let key = target_name.clone();
-    let stored = ctx
+    let outcome = ctx
         .state
         .app
         .with_db_res(move |db| {
-            let site = pangolin_core::db::get_site(db, &key)?;
-            let policy = pangolin_core::db::get_site_rate_limit(db, &key)?;
-            let provider = pangolin_core::db::get_site_provider(db, &key)?;
-            let origin_allow = pangolin_core::db::list_site_origin_allow(db)?
-                .remove(&key)
-                .unwrap_or_default();
-            Ok((site, policy, provider, origin_allow))
-        })
-        .await;
-    let (existing, stored_policy, stored_provider, stored_origin_allow) = match stored {
-        Ok(stored) => stored,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-    let created = existing.is_none();
+            let global_provider = match pangolin_core::db::get_system_config(db) {
+                Ok(cfg) => cfg.provider,
+                Err(rusqlite::Error::QueryReturnedNoRows) => stored_global_provider,
+                Err(e) => return Err(e),
+            };
+            let existing = pangolin_core::db::get_site(db, &key)?;
+            let stored_policy = pangolin_core::db::get_site_rate_limit(db, &key)?;
+            let stored_provider = pangolin_core::db::get_site_provider(db, &key)?;
+            let stored_origin_allow = pangolin_core::db::get_site_origin_allow(db, &key)?;
+            let created = existing.is_none();
 
-    let backend = match resolve_site_backend(&body, existing.as_ref()) {
-        Ok(backend) => backend,
-        Err(e) => return ApiResponse::error(&e),
-    };
-    let host_mode = match body.string("host_mode") {
-        None => existing
-            .as_ref()
-            .map(|site| site.host_mode)
-            .unwrap_or(HostMode::Passthrough),
-        Some(raw) => match raw.parse::<HostMode>() {
-            Ok(mode) => mode,
-            Err(e) => {
-                warn_ignored("sites", "host_mode", e);
-                existing
+            let backend = match resolve_site_backend(&body, existing.as_ref()) {
+                Ok(backend) => backend,
+                Err(e) => return Ok(Err(e)),
+            };
+            let host_mode = match body.string("host_mode") {
+                None => existing
                     .as_ref()
                     .map(|site| site.host_mode)
-                    .unwrap_or(HostMode::Passthrough)
-            }
-        },
-    };
-    let host_custom = match body.nullable_string("host_custom") {
-        None => existing.as_ref().and_then(|site| site.host_custom.clone()),
-        Some(None) => None,
-        Some(Some(raw)) => {
-            if raw.is_empty() {
-                None
-            } else {
-                Some(raw)
-            }
-        }
-    };
-    let enabled = body
-        .bool("enabled")
-        .unwrap_or_else(|| existing.as_ref().map(|site| site.enabled).unwrap_or(true));
+                    .unwrap_or(HostMode::Passthrough),
+                Some(raw) => match raw.parse::<HostMode>() {
+                    Ok(mode) => mode,
+                    Err(e) => {
+                        warn_ignored("sites", "host_mode", e);
+                        existing
+                            .as_ref()
+                            .map(|site| site.host_mode)
+                            .unwrap_or(HostMode::Passthrough)
+                    }
+                },
+            };
+            let host_custom = match body.nullable_string("host_custom") {
+                None => existing.as_ref().and_then(|site| site.host_custom.clone()),
+                Some(None) => None,
+                Some(Some(raw)) => {
+                    if raw.is_empty() {
+                        None
+                    } else {
+                        Some(raw)
+                    }
+                }
+            };
+            let enabled = body
+                .bool("enabled")
+                .unwrap_or_else(|| existing.as_ref().map(|site| site.enabled).unwrap_or(true));
 
-    let mut policy = stored_policy.clone().unwrap_or_default();
-    let mut write_policy = false;
-    if let Some(value) = body.raw("rate_limit") {
-        match value {
-            serde_json::Value::Object(map) => {
-                let nested = ContentBody::from_map("sites", map);
-                apply_rate_limit_fields(&nested, &mut policy);
-                write_policy = true;
-            }
-            serde_json::Value::Null => {}
-            _ => warn_ignored("sites", "rate_limit", "expected an object"),
-        }
-    }
-
-    let mut provider = stored_provider.clone();
-    let mut origin_allow: Option<Vec<String>> = None;
-    let mut write_provider = false;
-    if let Some(value) = body.raw("provider") {
-        match value {
-            serde_json::Value::Object(map) => {
-                let nested = ContentBody::from_map("sites", map);
-                apply_provider_fields(&nested, &mut provider, &mut origin_allow);
-                write_provider = true;
-            }
-            serde_json::Value::Null => {}
-            _ => warn_ignored("sites", "provider", "expected an object"),
-        }
-    }
-
-    if write_provider && provider.as_ref().and_then(|over| over.origin_guard_enabled) == Some(true)
-    {
-        let global_provider = ctx.state.app.system_config.load().provider;
-        let effective_provider = provider
-            .as_ref()
-            .and_then(|over| over.provider)
-            .unwrap_or(global_provider);
-        let effective_ranges = origin_allow
-            .clone()
-            .unwrap_or_else(|| stored_origin_allow.clone());
-        if admin::routes::provider::guard_can_be_enabled(effective_provider, &effective_ranges)
-            .is_err()
-        {
-            warn_ignored(
-                "sites",
-                "provider",
-                "the origin guard cannot be enabled without published or manual ranges",
-            );
-            let stored_guard = stored_provider
-                .as_ref()
-                .and_then(|over| over.origin_guard_enabled);
-            if let Some(over) = provider.as_mut() {
-                over.origin_guard_enabled = stored_guard;
-            }
-            let still_on =
-                provider.as_ref().and_then(|over| over.origin_guard_enabled) == Some(true);
-            if still_on {
-                let stored_key = stored_provider.as_ref().and_then(|over| over.provider);
-                if let Some(over) = provider.as_mut() {
-                    over.provider = stored_key;
+            let mut policy = stored_policy.unwrap_or_default();
+            let mut write_policy = false;
+            if let Some(value) = body.raw("rate_limit") {
+                match value {
+                    serde_json::Value::Object(map) => {
+                        let nested = ContentBody::from_map("sites", map);
+                        apply_rate_limit_fields(&nested, &mut policy);
+                        write_policy = true;
+                    }
+                    serde_json::Value::Null => {}
+                    _ => warn_ignored("sites", "rate_limit", "expected an object"),
                 }
             }
-            if provider.as_ref().is_some_and(|over| {
-                over.provider.is_none()
-                    && over.client_ip_header.is_none()
-                    && over.country_header.is_none()
-                    && over.region_header.is_none()
-                    && over.origin_guard_enabled.is_none()
-            }) {
-                provider = None;
-            }
-        }
-    }
 
-    let mut bots_to_write: Option<BTreeSet<String>> = None;
-    if let Some(ids) = body.string_array("rate_limit_bots") {
-        let mut set = BTreeSet::new();
-        let mut invalid = None;
-        for id in ids {
-            if !pangolin_core::bot::is_safe_bot_id(&id) {
-                invalid = Some(id);
-                break;
-            }
-            set.insert(id);
-        }
-        match invalid {
-            Some(id) => warn_ignored(
-                "sites",
-                "rate_limit_bots",
-                format!("'{id}' is not a valid bot id"),
-            ),
-            None => bots_to_write = Some(set),
-        }
-    }
-
-    let now = chrono::Utc::now();
-    let site = Site {
-        name: target_name.clone(),
-        backend,
-        enabled,
-        created_at: existing.as_ref().map(|site| site.created_at).unwrap_or(now),
-        updated_at: now,
-        host_mode,
-        host_custom,
-        domain_count: existing.as_ref().map(|site| site.domain_count).unwrap_or(0),
-    };
-
-    let site_for_db = site.clone();
-    let policy_for_db = write_policy.then_some(policy);
-    let provider_for_db = write_provider.then_some(provider);
-    let origin_allow_for_db = origin_allow;
-    let written = ctx
-        .state
-        .app
-        .with_db_res(move |db| {
-            pangolin_core::db::upsert_site(db, &site_for_db)?;
-            if let Some(policy) = &policy_for_db {
-                pangolin_core::db::upsert_site_rate_limit(db, &site_for_db.name, policy)?;
-            }
-            if let Some(provider) = &provider_for_db {
-                match provider {
-                    Some(over) => {
-                        pangolin_core::db::upsert_site_provider(db, &site_for_db.name, over)?;
+            let mut provider = stored_provider.clone();
+            let mut origin_allow: Option<Vec<String>> = None;
+            let mut write_provider = false;
+            if let Some(value) = body.raw("provider") {
+                match value {
+                    serde_json::Value::Object(map) => {
+                        let nested = ContentBody::from_map("sites", map);
+                        apply_provider_fields(&nested, &mut provider, &mut origin_allow);
+                        write_provider = true;
                     }
+                    serde_json::Value::Null => {}
+                    _ => warn_ignored("sites", "provider", "expected an object"),
+                }
+            }
+
+            if write_provider {
+                let ranges = origin_allow
+                    .as_deref()
+                    .unwrap_or(stored_origin_allow.as_slice());
+                reconcile_origin_guard(
+                    "sites",
+                    &mut provider,
+                    stored_provider.as_ref(),
+                    global_provider,
+                    ranges,
+                );
+            }
+
+            let mut bots_to_write: Option<BTreeSet<String>> = None;
+            if let Some(ids) = body.string_array("rate_limit_bots") {
+                let mut set = BTreeSet::new();
+                let mut invalid = None;
+                for id in ids {
+                    if !pangolin_core::bot::is_safe_bot_id(&id) {
+                        invalid = Some(id);
+                        break;
+                    }
+                    set.insert(id);
+                }
+                match invalid {
+                    Some(id) => warn_ignored(
+                        "sites",
+                        "rate_limit_bots",
+                        format!("'{id}' is not a valid bot id"),
+                    ),
+                    None => bots_to_write = Some(set),
+                }
+            }
+
+            let now = chrono::Utc::now();
+            let site = Site {
+                name: target_name.clone(),
+                backend,
+                enabled,
+                created_at: existing.as_ref().map(|site| site.created_at).unwrap_or(now),
+                updated_at: now,
+                host_mode,
+                host_custom,
+                domain_count: existing.as_ref().map(|site| site.domain_count).unwrap_or(0),
+            };
+
+            pangolin_core::db::upsert_site(db, &site)?;
+            if write_policy {
+                pangolin_core::db::upsert_site_rate_limit(db, &site.name, &policy)?;
+            }
+            if write_provider {
+                match &provider {
+                    Some(over) => pangolin_core::db::upsert_site_provider(db, &site.name, over)?,
                     None => {
-                        pangolin_core::db::delete_site_provider(db, &site_for_db.name)?;
+                        pangolin_core::db::delete_site_provider(db, &site.name)?;
                     }
                 }
             }
-            if let Some(cidrs) = &origin_allow_for_db {
-                pangolin_core::db::replace_site_origin_allow(db, &site_for_db.name, cidrs)?;
+            if let Some(cidrs) = &origin_allow {
+                pangolin_core::db::replace_site_origin_allow(db, &site.name, cidrs)?;
             }
             if let Some(bots) = &bots_to_write {
-                pangolin_core::db::set_site_rate_limit_bots(db, &site_for_db.name, bots)?;
+                pangolin_core::db::set_site_rate_limit_bots(db, &site.name, bots)?;
             }
-            Ok(())
+            Ok(Ok((created, site)))
         })
         .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
+    match outcome {
+        Ok(Ok((created, site))) => {
+            ctx.state.app.reload_indexes().await;
+            ApiResponse::json_of(if created { 201 } else { 200 }, &site)
+        }
+        Ok(Err(e)) => ApiResponse::error(&e),
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    ctx.state.app.reload_indexes().await;
-    ApiResponse::json_of(if created { 201 } else { 200 }, &site)
 }
 
 /// `DELETE /api/v1/sites/{name}` — idempotent.
@@ -781,118 +795,123 @@ async fn write_domain(ctx: &Ctx<'_>, path_domain: Option<&str>) -> ApiResponse {
         },
     };
 
-    let key = target_domain.clone();
-    let existing = ctx
+    let domain_name = target_domain.clone();
+    let outcome = ctx
         .state
         .app
-        .with_db_res(move |db| pangolin_core::db::get_domain(db, &key))
-        .await;
-    let existing = match existing {
-        Ok(row) => row,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-    let created = existing.is_none();
+        .with_db_res(move |db| {
+            let existing = pangolin_core::db::get_domain(db, &domain_name)?;
+            let created = existing.is_none();
 
-    if created && !pangolin_core::is_valid_domain(&target_domain) {
-        return ApiResponse::error(&ApiError::internal(format!(
-            "'{target_domain}' is not a valid domain name"
-        )));
-    }
-
-    let stored_site = existing.as_ref().map(|d| d.site_name.clone());
-    let site_name = match body.string("site_name") {
-        Some(value) if !value.is_empty() => value,
-        Some(_) | None => stored_site.unwrap_or_default(),
-    };
-    if site_name.is_empty() {
-        return ApiResponse::error(&ApiError::internal("the domain site_name is required"));
-    }
-
-    let enabled = body
-        .bool("enabled")
-        .unwrap_or_else(|| existing.as_ref().map(|d| d.enabled).unwrap_or(true));
-    let auto_issue = body
-        .bool("auto_issue")
-        .unwrap_or_else(|| existing.as_ref().map(|d| d.auto_issue).unwrap_or(false));
-
-    let mut dns_provider = existing.as_ref().and_then(|d| d.dns_provider.clone());
-    if let Some(value) = body.nullable_string("dns_provider") {
-        match value {
-            None => dns_provider = None,
-            Some(raw) => {
-                let trimmed = raw.trim();
-                dns_provider = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                };
+            if created && !pangolin_core::is_valid_domain(&domain_name) {
+                return Ok(Err(ApiError::internal(format!(
+                    "'{domain_name}' is not a valid domain name"
+                ))));
             }
-        }
-    }
 
-    let mut challenge_kind = existing.as_ref().and_then(|d| d.challenge_kind);
-    if let Some(value) = body.nullable_string("challenge_kind") {
-        match value {
-            None => challenge_kind = None,
-            Some(raw) => match parse_challenge_kind(&raw) {
-                Ok(kind) => challenge_kind = kind,
-                Err(e) => warn_ignored("domains", "challenge_kind", e),
-            },
-        }
-    }
-
-    if target_domain.starts_with("*.") {
-        if dns_provider.is_none() {
-            if let Some(stored) = existing.as_ref().and_then(|d| d.dns_provider.clone()) {
-                warn_ignored(
-                    "domains",
-                    "dns_provider",
-                    "a wildcard domain needs a DNS provider",
-                );
-                dns_provider = Some(stored);
-            } else {
-                return ApiResponse::error(&ApiError::internal(
-                    "a wildcard domain needs a DNS provider",
-                ));
-            }
-        }
-        if matches!(challenge_kind, Some(ChallengeKind::Http01)) {
-            warn_ignored(
-                "domains",
-                "challenge_kind",
-                "a wildcard domain cannot use http-01",
-            );
-            challenge_kind = match existing.as_ref().and_then(|d| d.challenge_kind) {
-                Some(ChallengeKind::Http01) => None,
-                other => other,
+            let stored_site = existing.as_ref().map(|d| d.site_name.clone());
+            let site_name = match body.string("site_name") {
+                Some(value) if !value.is_empty() => value,
+                Some(_) | None => stored_site.unwrap_or_default(),
             };
-        }
-    }
+            if site_name.is_empty() {
+                return Ok(Err(ApiError::internal("the domain site_name is required")));
+            }
 
-    let domain = Domain {
-        domain: target_domain.clone(),
-        site_name,
-        enabled,
-        auto_issue,
-        dns_provider,
-        challenge_kind,
-        created_at: existing
-            .as_ref()
-            .map(|d| d.created_at)
-            .unwrap_or_else(chrono::Utc::now),
-    };
+            let enabled = body
+                .bool("enabled")
+                .unwrap_or_else(|| existing.as_ref().map(|d| d.enabled).unwrap_or(true));
+            let auto_issue = body
+                .bool("auto_issue")
+                .unwrap_or_else(|| existing.as_ref().map(|d| d.auto_issue).unwrap_or(false));
 
-    let domain_for_db = domain.clone();
-    let written = ctx
-        .state
-        .app
-        .with_db_res(move |db| pangolin_core::db::upsert_domain(db, &domain_for_db))
+            let mut dns_provider = existing.as_ref().and_then(|d| d.dns_provider.clone());
+            if let Some(value) = body.nullable_string("dns_provider") {
+                match value {
+                    None => dns_provider = None,
+                    Some(raw) => {
+                        let trimmed = raw.trim();
+                        dns_provider = if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_string())
+                        };
+                    }
+                }
+            }
+
+            let mut challenge_kind = existing.as_ref().and_then(|d| d.challenge_kind);
+            let mut challenge_kind_supplied = false;
+            if let Some(value) = body.nullable_string("challenge_kind") {
+                match value {
+                    None => {
+                        challenge_kind = None;
+                        challenge_kind_supplied = true;
+                    }
+                    Some(raw) => match parse_challenge_kind(&raw) {
+                        Ok(kind) => {
+                            challenge_kind = kind;
+                            challenge_kind_supplied = true;
+                        }
+                        Err(e) => warn_ignored("domains", "challenge_kind", e),
+                    },
+                }
+            }
+
+            if domain_name.starts_with("*.") {
+                if dns_provider.is_none() {
+                    if let Some(stored) = existing.as_ref().and_then(|d| d.dns_provider.clone()) {
+                        warn_ignored(
+                            "domains",
+                            "dns_provider",
+                            "a wildcard domain needs a DNS provider",
+                        );
+                        dns_provider = Some(stored);
+                    } else {
+                        return Ok(Err(ApiError::internal(
+                            "a wildcard domain needs a DNS provider",
+                        )));
+                    }
+                }
+                if challenge_kind_supplied && matches!(challenge_kind, Some(ChallengeKind::Http01))
+                {
+                    warn_ignored(
+                        "domains",
+                        "challenge_kind",
+                        "a wildcard domain cannot use http-01",
+                    );
+                    challenge_kind = match existing.as_ref().and_then(|d| d.challenge_kind) {
+                        Some(ChallengeKind::Http01) => None,
+                        other => other,
+                    };
+                }
+            }
+
+            let domain = Domain {
+                domain: domain_name.clone(),
+                site_name,
+                enabled,
+                auto_issue,
+                dns_provider,
+                challenge_kind,
+                created_at: existing
+                    .as_ref()
+                    .map(|d| d.created_at)
+                    .unwrap_or_else(chrono::Utc::now),
+            };
+
+            pangolin_core::db::upsert_domain(db, &domain)?;
+            Ok(Ok((created, domain)))
+        })
         .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
+    match outcome {
+        Ok(Ok((created, domain))) => {
+            ctx.state.app.reload_indexes().await;
+            ApiResponse::json_of(if created { 201 } else { 200 }, &domain)
+        }
+        Ok(Err(e)) => ApiResponse::error(&e),
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    ctx.state.app.reload_indexes().await;
-    ApiResponse::json_of(if created { 201 } else { 200 }, &domain)
 }
 
 /// `DELETE /api/v1/domains/{domain}` — idempotent.
@@ -953,108 +972,108 @@ async fn write_dns_provider(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiRespon
         },
     };
 
-    let key = name.clone();
-    let existing = ctx
+    let provider_name = name.clone();
+    let outcome = ctx
         .state
         .app
-        .with_db_res(move |db| pangolin_core::db::get_dns_provider(db, &key))
-        .await;
-    let existing = match existing {
-        Ok(row) => row,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
+        .with_db_res(move |db| {
+            let existing = pangolin_core::db::get_dns_provider(db, &provider_name)?;
+            let created = existing.is_none();
 
-    let kind = match body.string("kind") {
-        None => existing.as_ref().map(|p| p.kind),
-        Some(raw) => match raw.parse::<DnsProviderKind>() {
-            Ok(kind) => Some(kind),
-            Err(e) => {
-                warn_ignored("dns_providers", "kind", e);
-                existing.as_ref().map(|p| p.kind)
-            }
-        },
-    };
-    let Some(kind) = kind else {
-        return ApiResponse::error(&ApiError::internal(
-            "the DNS provider kind is required for a new credential",
-        ));
-    };
-
-    let enabled = body
-        .bool("enabled")
-        .unwrap_or_else(|| existing.as_ref().map(|p| p.enabled).unwrap_or(true));
-
-    let mut params = HashMap::new();
-    params.insert("kind".to_string(), kind.to_string());
-    for key in [
-        "api_token",
-        "access_key_id",
-        "access_key_secret",
-        "region",
-        "secret_id",
-        "secret_key",
-    ] {
-        if let Some(value) = body.string(key) {
-            params.insert(key.to_string(), value);
-        }
-    }
-    let parsed = match admin::routes::dns::mutate::parse_dns_provider_form(
-        &params,
-        &name,
-        existing.as_ref(),
-        admin::i18n::Lang::En,
-    ) {
-        Ok(parsed) => parsed,
-        Err(msg) => {
-            if let Some(stored) = existing.as_ref() {
-                // A field that cannot be applied safely keeps the stored
-                // value (issue #453): a kind change without the new
-                // kind's credentials leaves the stored kind and blob alone.
-                warn_ignored(
-                    "dns_providers",
-                    "kind",
-                    format!("the credential could not be produced: {msg}"),
-                );
-                admin::routes::dns::mutate::DnsProviderForm {
-                    name: name.clone(),
-                    kind: stored.kind,
-                    enabled: stored.enabled,
-                    config: stored.config.clone(),
-                }
-            } else {
-                log::warn!("api: the DNS provider '{name}' could not be produced: {msg}");
-                return ApiResponse::error(&ApiError::internal(format!(
-                    "the DNS provider '{name}' could not be produced: {msg}"
+            let kind = match body.string("kind") {
+                None => existing.as_ref().map(|p| p.kind),
+                Some(raw) => match raw.parse::<DnsProviderKind>() {
+                    Ok(kind) => Some(kind),
+                    Err(e) => {
+                        warn_ignored("dns_providers", "kind", e);
+                        existing.as_ref().map(|p| p.kind)
+                    }
+                },
+            };
+            let Some(kind) = kind else {
+                return Ok(Err(ApiError::internal(
+                    "the DNS provider kind is required for a new credential",
                 )));
+            };
+
+            let enabled = body
+                .bool("enabled")
+                .unwrap_or_else(|| existing.as_ref().map(|p| p.enabled).unwrap_or(true));
+
+            let mut params = HashMap::new();
+            params.insert("kind".to_string(), kind.to_string());
+            for key in [
+                "api_token",
+                "access_key_id",
+                "access_key_secret",
+                "region",
+                "secret_id",
+                "secret_key",
+            ] {
+                if let Some(value) = body.string(key) {
+                    params.insert(key.to_string(), value);
+                }
             }
-        }
-    };
-    let now = chrono::Utc::now();
-    let provider = pangolin_core::types::DnsProvider {
-        name,
-        kind: parsed.kind,
-        enabled,
-        config: parsed.config,
-        created_at: existing.as_ref().map(|p| p.created_at).unwrap_or(now),
-        updated_at: now,
-    };
-    let provider_for_db = provider.clone();
-    let written = ctx
-        .state
-        .app
-        .with_db_res(move |db| pangolin_core::db::upsert_dns_provider(db, &provider_for_db))
+            let parsed = match admin::routes::dns::mutate::parse_dns_provider_form(
+                &params,
+                &provider_name,
+                existing.as_ref(),
+                admin::i18n::Lang::En,
+            ) {
+                Ok(parsed) => parsed,
+                Err(msg) => {
+                    if let Some(stored) = existing.as_ref() {
+                        // A field that cannot be applied safely keeps the stored
+                        // value (issue #453): a kind change without the new
+                        // kind's credentials leaves the stored kind and blob alone.
+                        warn_ignored(
+                            "dns_providers",
+                            "kind",
+                            format!("the credential could not be produced: {msg}"),
+                        );
+                        admin::routes::dns::mutate::DnsProviderForm {
+                            name: provider_name.clone(),
+                            kind: stored.kind,
+                            enabled: stored.enabled,
+                            config: stored.config.clone(),
+                        }
+                    } else {
+                        log::warn!(
+                            "api: the DNS provider '{provider_name}' could not be produced: {msg}"
+                        );
+                        return Ok(Err(ApiError::internal(format!(
+                            "the DNS provider '{provider_name}' could not be produced: {msg}"
+                        ))));
+                    }
+                }
+            };
+            let now = chrono::Utc::now();
+            let provider = pangolin_core::types::DnsProvider {
+                name: provider_name.clone(),
+                kind: parsed.kind,
+                enabled,
+                config: parsed.config,
+                created_at: existing.as_ref().map(|p| p.created_at).unwrap_or(now),
+                updated_at: now,
+            };
+            pangolin_core::db::upsert_dns_provider(db, &provider)?;
+            Ok(Ok((created, provider)))
+        })
         .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
+    match outcome {
+        Ok(Ok((created, provider))) => {
+            ctx.state.app.reload_indexes().await;
+            let status = if created {
+                201
+            } else {
+                log::info!("api: the DNS provider '{}' was replaced", provider.name);
+                200
+            };
+            ApiResponse::json_of(status, &crate::dto::views::DnsProviderView::of(&provider))
+        }
+        Ok(Err(e)) => ApiResponse::error(&e),
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    ctx.state.app.reload_indexes().await;
-    let status = if existing.is_some() {
-        log::info!("api: the DNS provider '{}' was replaced", provider.name);
-        200
-    } else {
-        201
-    };
-    ApiResponse::json_of(status, &crate::dto::views::DnsProviderView::of(&provider))
 }
 
 /// `DELETE /api/v1/dns_providers/{name}` — idempotent.
@@ -1076,21 +1095,18 @@ pub async fn delete_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
 
 // ── Tunnel nodes ────────────────────────────────────────────────────────
 
-/// Validate the charset of a new tunnel name, like the admin parser.
-fn validate_tun_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err("the tunnel name is required".to_string());
-    }
-    if name.len() > 64 {
-        return Err("the tunnel name is too long".to_string());
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' || c == '-')
-    {
-        return Err("the tunnel name may contain only letters, digits, '_' and '-'".to_string());
-    }
-    Ok(())
+/// Turn a tunnel-name validation failure into the API's English
+/// message (the admin form renders the same rule through its i18n
+/// catalog).
+fn tun_name_error(err: admin::routes::tun::helpers::TunNameError) -> ApiError {
+    let message = match err {
+        admin::routes::tun::helpers::TunNameError::Required => "the tunnel name is required",
+        admin::routes::tun::helpers::TunNameError::TooLong => "the tunnel name is too long",
+        admin::routes::tun::helpers::TunNameError::Charset => {
+            "the tunnel name may contain only letters, digits, '_' and '-'"
+        }
+    };
+    ApiError::internal(message)
 }
 
 /// Parse the tunnel's expiry: RFC-3339 or the admin form's
@@ -1137,91 +1153,88 @@ async fn write_tun(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
         },
     };
 
-    let key = name.clone();
-    let existing = ctx
+    let tun_name = name.clone();
+    let outcome = ctx
         .state
         .app
-        .with_db_res(move |db| pangolin_core::db::get_tun(db, &key))
-        .await;
-    let existing = match existing {
-        Ok(row) => row,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-    let created = existing.is_none();
+        .with_db_res(move |db| {
+            let existing = pangolin_core::db::get_tun(db, &tun_name)?;
+            let created = existing.is_none();
 
-    if created && let Err(e) = validate_tun_name(&name) {
-        return ApiResponse::error(&ApiError::internal(e));
-    }
+            if created && let Err(e) = admin::routes::tun::helpers::validate_tun_name(&tun_name) {
+                return Ok(Err(tun_name_error(e)));
+            }
 
-    let mut tun = match existing {
-        Some(tun) => tun,
-        None => pangolin_core::types::Tun {
-            name: name.clone(),
-            token: None,
-            token_hash: None,
-            enabled: true,
-            online: false,
-            registered_at: None,
-            last_seen_at: None,
-            expires_at: None,
-            last_error: None,
-            last_error_kind: None,
-            last_error_at: None,
-            last_error_transport: None,
-        },
-    };
+            let mut tun = match existing {
+                Some(tun) => tun,
+                None => pangolin_core::types::Tun {
+                    name: tun_name.clone(),
+                    token: None,
+                    token_hash: None,
+                    enabled: true,
+                    online: false,
+                    registered_at: None,
+                    last_seen_at: None,
+                    expires_at: None,
+                    last_error: None,
+                    last_error_kind: None,
+                    last_error_at: None,
+                    last_error_transport: None,
+                },
+            };
 
-    let mut returned_token: Option<String> = None;
-    if let Some(raw) = body.string("token")
-        && !raw.is_empty()
-    {
-        tun.token = Some(raw.clone());
-        tun.token_hash = None;
-        returned_token = Some(raw);
-    }
-    if let Some(enabled) = body.bool("enabled") {
-        tun.enabled = enabled;
-    }
-    if let Some(raw) = body.nullable_string("expires_at")
-        && let Some(raw) = raw
-    {
-        match parse_tun_expiry(&raw) {
-            Ok(expiry) => tun.expires_at = expiry,
-            Err(e) => warn_ignored("tun", "expires_at", e),
-        }
-    }
-
-    if created && tun.token.as_deref().unwrap_or("").is_empty() {
-        match admin::routes::tun::helpers::generate_token() {
-            Ok(token) => {
-                tun.token = Some(token.clone());
+            let mut returned_token: Option<String> = None;
+            if let Some(raw) = body.string("token")
+                && !raw.is_empty()
+            {
+                tun.token = Some(raw.clone());
                 tun.token_hash = None;
-                returned_token = Some(token);
+                returned_token = Some(raw);
             }
-            Err(e) => {
-                return ApiResponse::error(&ApiError::internal(format!(
-                    "the token could not be generated: {e}"
-                )));
+            if let Some(enabled) = body.bool("enabled") {
+                tun.enabled = enabled;
             }
-        }
-    }
+            if let Some(raw) = body.nullable_string("expires_at")
+                && let Some(raw) = raw
+            {
+                match parse_tun_expiry(&raw) {
+                    Ok(expiry) => tun.expires_at = expiry,
+                    Err(e) => warn_ignored("tun", "expires_at", e),
+                }
+            }
 
-    let tun_for_db = tun.clone();
-    let written = ctx
-        .state
-        .app
-        .with_db_res(move |db| pangolin_core::db::upsert_tun(db, &tun_for_db))
+            if created && tun.token.as_deref().unwrap_or("").is_empty() {
+                match admin::routes::tun::helpers::generate_token() {
+                    Ok(token) => {
+                        tun.token = Some(token.clone());
+                        tun.token_hash = None;
+                        returned_token = Some(token);
+                    }
+                    Err(e) => {
+                        return Ok(Err(ApiError::internal(format!(
+                            "the token could not be generated: {e}"
+                        ))));
+                    }
+                }
+            }
+
+            pangolin_core::db::upsert_tun(db, &tun)?;
+            Ok(Ok((created, tun, returned_token)))
+        })
         .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
+    match outcome {
+        Ok(Ok((created, tun, returned_token))) => {
+            ctx.state.app.reload_indexes().await;
+            let view = crate::dto::views::TunView::of(&tun);
+            let mut body_json = serde_json::json!({ "tun": view });
+            if let Some(token) = returned_token {
+                body_json["token"] = serde_json::Value::String(token);
+            }
+            ApiResponse::json_of(if created { 201 } else { 200 }, &body_json)
+        }
+        Ok(Err(e)) => ApiResponse::error(&e),
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    ctx.state.app.reload_indexes().await;
-    let view = crate::dto::views::TunView::of(&tun);
-    let mut body_json = serde_json::json!({ "tun": view });
-    if let Some(token) = returned_token {
-        body_json["token"] = serde_json::Value::String(token);
-    }
-    ApiResponse::json_of(if created { 201 } else { 200 }, &body_json)
 }
 
 /// `DELETE /api/v1/tun/{name}` — idempotent.
@@ -1266,62 +1279,47 @@ pub async fn create_ip_rule(ctx: &Ctx<'_>) -> ApiResponse {
     let cidr = match pangolin_core::cidr::normalize_cidr(&raw_cidr) {
         Ok(cidr) => cidr,
         Err(e) => {
-            warn_ignored("ip_rules", "cidr", &e);
+            log::warn!("api: ip_rules write has an invalid cidr: {e}");
             return ApiResponse::error(&ApiError::internal(format!(
                 "the IP rule cidr is invalid: {e}"
             )));
         }
     };
-    let id = format!("{}|{}|{}", scope, kind.as_str(), cidr);
-    let existing = ctx
-        .state
-        .app
-        .with_db_res({
-            let key = id.clone();
-            move |db| {
-                Ok(pangolin_core::db::list_ip_rules(db)?
-                    .into_iter()
-                    .find(|rule| rule.id == key))
-            }
-        })
-        .await;
-    let existing = match existing {
-        Ok(rule) => rule,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-    let note = match body.nullable_string("note") {
-        None => existing.as_ref().and_then(|rule| rule.note.clone()),
-        Some(None) => None,
-        Some(Some(raw)) if raw.is_empty() => None,
-        Some(Some(raw)) => Some(raw),
-    };
-    let existed = existing.is_some();
-    let rule = pangolin_core::ratelimit::IpRule {
-        id: id.clone(),
-        scope,
-        kind,
-        cidr,
-        note,
-        created_at: existing
-            .as_ref()
-            .map(|rule| rule.created_at)
-            .unwrap_or_else(chrono::Utc::now),
-    };
-
-    let rule_for_db = rule.clone();
-    let written = ctx
+    let id = admin::routes::ratelimit::rule_id(&scope, kind, &cidr);
+    let outcome = ctx
         .state
         .app
         .with_db_res(move |db| {
-            pangolin_core::db::upsert_ip_rule(db, &rule_for_db)?;
-            Ok(())
+            let existing = pangolin_core::db::get_ip_rule(db, &id)?;
+            let existed = existing.is_some();
+            let note = match body.nullable_string("note") {
+                None => existing.as_ref().and_then(|rule| rule.note.clone()),
+                Some(None) => None,
+                Some(Some(raw)) if raw.is_empty() => None,
+                Some(Some(raw)) => Some(raw),
+            };
+            let rule = pangolin_core::ratelimit::IpRule {
+                id: id.clone(),
+                scope,
+                kind,
+                cidr,
+                note,
+                created_at: existing
+                    .as_ref()
+                    .map(|rule| rule.created_at)
+                    .unwrap_or_else(chrono::Utc::now),
+            };
+            pangolin_core::db::upsert_ip_rule(db, &rule)?;
+            Ok((existed, rule))
         })
         .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
+    match outcome {
+        Ok((existed, rule)) => {
+            ctx.state.app.reload_indexes().await;
+            ApiResponse::json_of(if existed { 200 } else { 201 }, &rule)
+        }
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    ctx.state.app.reload_indexes().await;
-    ApiResponse::json_of(if existed { 200 } else { 201 }, &rule)
 }
 
 /// `DELETE /api/v1/ip_rules/{id}` — idempotent.
@@ -1347,35 +1345,30 @@ pub async fn put_site_rate_limit(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         Err(e) => return ApiResponse::error(&e),
     };
     let key = site.to_string();
-    let stored = ctx
+    let outcome = ctx
         .state
         .app
-        .with_db_res(move |db| pangolin_core::db::get_site_rate_limit(db, &key))
+        .with_db_res(move |db| {
+            let stored = pangolin_core::db::get_site_rate_limit(db, &key)?;
+            let mut policy = stored.unwrap_or_default();
+            apply_rate_limit_fields(&body, &mut policy);
+            pangolin_core::db::upsert_site_rate_limit(db, &key, &policy)?;
+            Ok(policy)
+        })
         .await;
-    let stored = match stored {
-        Ok(policy) => policy,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-    let mut policy = stored.unwrap_or_default();
-    apply_rate_limit_fields(&body, &mut policy);
-    let key = site.to_string();
-    let policy_for_db = policy.clone();
-    let written = ctx
-        .state
-        .app
-        .with_db_res(move |db| pangolin_core::db::upsert_site_rate_limit(db, &key, &policy_for_db))
-        .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
+    match outcome {
+        Ok(policy) => {
+            ctx.state.app.reload_indexes().await;
+            ApiResponse::json_of(
+                200,
+                &crate::dto::views::SiteRateLimitView {
+                    site_name: site.to_string(),
+                    policy,
+                },
+            )
+        }
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    ctx.state.app.reload_indexes().await;
-    ApiResponse::json_of(
-        200,
-        &crate::dto::views::SiteRateLimitView {
-            site_name: site.to_string(),
-            policy,
-        },
-    )
 }
 
 /// `DELETE /api/v1/site_rate_limits/{site}` — idempotent.
@@ -1403,62 +1396,53 @@ pub async fn put_site_rate_limit_bots(ctx: &Ctx<'_>, site: &str) -> ApiResponse 
     };
     body.ignore_unknown(&["bots"]);
     let key = site.to_string();
-    let stored = ctx
+    let outcome = ctx
         .state
         .app
-        .with_db_res(move |db| pangolin_core::db::get_site_rate_limit_bots(db, &key))
-        .await;
-    let stored = match stored {
-        Ok(bots) => bots,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-
-    let mut effective = stored;
-    let mut wrote = false;
-    if let Some(ids) = body.string_array("bots") {
-        let mut set = BTreeSet::new();
-        let mut invalid = None;
-        for id in ids {
-            if !pangolin_core::bot::is_safe_bot_id(&id) {
-                invalid = Some(id);
-                break;
-            }
-            set.insert(id);
-        }
-        match invalid {
-            Some(id) => warn_ignored(
-                "site_rate_limit_bots",
-                "bots",
-                format!("'{id}' is not a valid bot id"),
-            ),
-            None => {
-                let key = site.to_string();
-                let set_for_db = set.clone();
-                let written = ctx
-                    .state
-                    .app
-                    .with_db_res(move |db| {
-                        pangolin_core::db::set_site_rate_limit_bots(db, &key, &set_for_db)
-                    })
-                    .await;
-                if let Err(e) = written {
-                    return ApiResponse::error(&read::database_error(e));
+        .with_db_res(move |db| {
+            let mut effective = pangolin_core::db::get_site_rate_limit_bots(db, &key)?;
+            let mut wrote = false;
+            if let Some(ids) = body.string_array("bots") {
+                let mut set = BTreeSet::new();
+                let mut invalid = None;
+                for id in ids {
+                    if !pangolin_core::bot::is_safe_bot_id(&id) {
+                        invalid = Some(id);
+                        break;
+                    }
+                    set.insert(id);
                 }
-                effective = set;
-                wrote = true;
+                match invalid {
+                    Some(id) => warn_ignored(
+                        "site_rate_limit_bots",
+                        "bots",
+                        format!("'{id}' is not a valid bot id"),
+                    ),
+                    None => {
+                        pangolin_core::db::set_site_rate_limit_bots(db, &key, &set)?;
+                        effective = set;
+                        wrote = true;
+                    }
+                }
             }
+            Ok((effective, wrote))
+        })
+        .await;
+    match outcome {
+        Ok((effective, wrote)) => {
+            if wrote {
+                ctx.state.app.reload_indexes().await;
+            }
+            ApiResponse::json_of(
+                200,
+                &crate::dto::views::SiteRateLimitBotsView {
+                    site_name: site.to_string(),
+                    bots: effective.into_iter().collect(),
+                },
+            )
         }
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    if wrote {
-        ctx.state.app.reload_indexes().await;
-    }
-    ApiResponse::json_of(
-        200,
-        &crate::dto::views::SiteRateLimitBotsView {
-            site_name: site.to_string(),
-            bots: effective.into_iter().collect(),
-        },
-    )
 }
 
 // ── The per-site provider override ──────────────────────────────────────
@@ -1470,31 +1454,32 @@ pub async fn put_site_provider(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         Err(e) => return ApiResponse::error(&e),
     };
     let key = site.to_string();
-    let stored = ctx
+    let stored_global_provider = ctx.state.app.system_config.load().provider;
+    let outcome = ctx
         .state
         .app
         .with_db_res(move |db| {
-            let over = pangolin_core::db::get_site_provider(db, &key)?;
-            let origin_allow = pangolin_core::db::list_site_origin_allow(db)?
-                .remove(&key)
-                .unwrap_or_default();
-            Ok((over, origin_allow))
-        })
-        .await;
-    let (mut over, _stored_origin_allow) = match stored {
-        Ok(stored) => stored,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-    let mut origin_allow: Option<Vec<String>> = None;
-    apply_provider_fields(&body, &mut over, &mut origin_allow);
-
-    let key = site.to_string();
-    let over_for_db = over.clone();
-    let written = ctx
-        .state
-        .app
-        .with_db_res(move |db| {
-            match &over_for_db {
+            let global_provider = match pangolin_core::db::get_system_config(db) {
+                Ok(cfg) => cfg.provider,
+                Err(rusqlite::Error::QueryReturnedNoRows) => stored_global_provider,
+                Err(e) => return Err(e),
+            };
+            let mut over = pangolin_core::db::get_site_provider(db, &key)?;
+            let stored = over.clone();
+            let stored_origin_allow = pangolin_core::db::get_site_origin_allow(db, &key)?;
+            let mut origin_allow: Option<Vec<String>> = None;
+            apply_provider_fields(&body, &mut over, &mut origin_allow);
+            let ranges = origin_allow
+                .as_deref()
+                .unwrap_or(stored_origin_allow.as_slice());
+            reconcile_origin_guard(
+                "site_providers",
+                &mut over,
+                stored.as_ref(),
+                global_provider,
+                ranges,
+            );
+            match &over {
                 Some(over) => pangolin_core::db::upsert_site_provider(db, &key, over)?,
                 None => {
                     pangolin_core::db::delete_site_provider(db, &key)?;
@@ -1503,21 +1488,23 @@ pub async fn put_site_provider(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
             if let Some(cidrs) = &origin_allow {
                 pangolin_core::db::replace_site_origin_allow(db, &key, cidrs)?;
             }
-            Ok(())
+            Ok(over)
         })
         .await;
-    if let Err(e) = written {
-        return ApiResponse::error(&read::database_error(e));
-    }
-    ctx.state.app.reload_indexes().await;
-    match over {
-        Some(over) => {
-            ApiResponse::json_of(200, &crate::dto::views::SiteProviderView::of(site, &over))
+    match outcome {
+        Ok(over) => {
+            ctx.state.app.reload_indexes().await;
+            match over {
+                Some(over) => {
+                    ApiResponse::json_of(200, &crate::dto::views::SiteProviderView::of(site, &over))
+                }
+                None => ApiResponse::json_of(
+                    200,
+                    &serde_json::json!({ "site_name": site, "provider": null }),
+                ),
+            }
         }
-        None => ApiResponse::json_of(
-            200,
-            &serde_json::json!({ "site_name": site, "provider": null }),
-        ),
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
 }
 
@@ -1548,53 +1535,40 @@ pub async fn put_site_origin_allow(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
     };
     body.ignore_unknown(&["cidrs"]);
     let key = site.to_string();
-    let stored = ctx
+    let outcome = ctx
         .state
         .app
         .with_db_res(move |db| {
-            Ok(pangolin_core::db::list_site_origin_allow(db)?
-                .remove(&key)
-                .unwrap_or_default())
+            let mut effective = pangolin_core::db::get_site_origin_allow(db, &key)?;
+            let mut wrote = false;
+            if let Some(list) = body.string_array("cidrs") {
+                match normalize_origin_allow(&list) {
+                    Ok(cidrs) => {
+                        pangolin_core::db::replace_site_origin_allow(db, &key, &cidrs)?;
+                        effective = cidrs;
+                        wrote = true;
+                    }
+                    Err(e) => warn_ignored("site_origin_allow", "cidrs", e),
+                }
+            }
+            Ok((effective, wrote))
         })
         .await;
-    let stored = match stored {
-        Ok(cidrs) => cidrs,
-        Err(e) => return ApiResponse::error(&read::database_read_error(e)),
-    };
-
-    let mut effective = stored;
-    let mut wrote = false;
-    if let Some(list) = body.string_array("cidrs") {
-        match normalize_origin_allow(&list) {
-            Ok(cidrs) => {
-                let key = site.to_string();
-                let cidrs_for_db = cidrs.clone();
-                let written = ctx
-                    .state
-                    .app
-                    .with_db_res(move |db| {
-                        pangolin_core::db::replace_site_origin_allow(db, &key, &cidrs_for_db)
-                    })
-                    .await;
-                if let Err(e) = written {
-                    return ApiResponse::error(&read::database_error(e));
-                }
-                effective = cidrs;
-                wrote = true;
+    match outcome {
+        Ok((effective, wrote)) => {
+            if wrote {
+                ctx.state.app.reload_indexes().await;
             }
-            Err(e) => warn_ignored("site_origin_allow", "cidrs", e),
+            ApiResponse::json_of(
+                200,
+                &crate::dto::views::SiteOriginAllowView {
+                    site_name: site.to_string(),
+                    cidrs: effective,
+                },
+            )
         }
+        Err(e) => ApiResponse::error(&read::database_error(e)),
     }
-    if wrote {
-        ctx.state.app.reload_indexes().await;
-    }
-    ApiResponse::json_of(
-        200,
-        &crate::dto::views::SiteOriginAllowView {
-            site_name: site.to_string(),
-            cidrs: effective,
-        },
-    )
 }
 
 // ── The singletons ──────────────────────────────────────────────────────
@@ -1640,133 +1614,138 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
         "log_process_retention_days",
         "log_cleanup_interval_secs",
     ]);
-    let current = ctx.state.app.system_config.load_full();
-
-    let mut provider = current.provider;
-    if let Some(raw) = body.string("provider") {
-        match raw.parse::<ProviderKey>() {
-            Ok(parsed) => provider = parsed,
-            Err(e) => warn_ignored("system_config", "provider", e),
-        }
-    }
-    let pgl_headers_enabled = body
-        .bool("pgl_headers_enabled")
-        .unwrap_or(current.pgl_headers_enabled);
-    let client_ip_header =
-        resolve_header_field(&body, "client_ip_header", current.client_ip_header.clone());
-    let client_country_header = resolve_header_field(
-        &body,
-        "client_country_header",
-        current.client_country_header.clone(),
-    );
-    let client_region_header = resolve_header_field(
-        &body,
-        "client_region_header",
-        current.client_region_header.clone(),
-    );
-    let mut origin_guard_enabled = body
-        .bool("origin_guard_enabled")
-        .unwrap_or(current.origin_guard_enabled);
-
-    let retention = |key: &str, stored: u32| -> u32 {
-        let Some(value) = body.u32(key) else {
-            return stored;
-        };
-        if value > admin::routes::system::MAX_RETENTION_DAYS {
-            warn_ignored(
-                "system_config",
-                key,
-                format!(
-                    "{value} is more than the maximum of {} days",
-                    admin::routes::system::MAX_RETENTION_DAYS
-                ),
-            );
-            stored
-        } else {
-            value
-        }
-    };
-    let log_access_retention_days = retention(
-        "log_access_retention_days",
-        current.log_access_retention_days,
-    );
-    let log_bot_retention_days =
-        retention("log_bot_retention_days", current.log_bot_retention_days);
-    let log_referer_retention_days = retention(
-        "log_referer_retention_days",
-        current.log_referer_retention_days,
-    );
-    let log_process_retention_days = retention(
-        "log_process_retention_days",
-        current.log_process_retention_days,
-    );
-
-    let log_cleanup_interval_secs = match body.unsigned("log_cleanup_interval_secs") {
-        None => current.log_cleanup_interval_secs,
-        Some(value) => {
-            let min = admin::routes::system::MIN_CLEANUP_INTERVAL_SECS;
-            let max = admin::routes::system::MAX_CLEANUP_INTERVAL_SECS;
-            if value != 0 && value < min {
-                warn_ignored(
-                    "system_config",
-                    "log_cleanup_interval_secs",
-                    format!("{value} is below the minimum of {min} seconds"),
-                );
-                current.log_cleanup_interval_secs
-            } else if value > max {
-                warn_ignored(
-                    "system_config",
-                    "log_cleanup_interval_secs",
-                    format!("{value} is above the maximum of {max} seconds"),
-                );
-                current.log_cleanup_interval_secs
-            } else {
-                value
-            }
-        }
-    };
-
-    // The global origin guard cannot run without published or manual
-    // ranges. A field that would create the conflict keeps its stored
-    // value instead of rejecting the whole write.
-    if origin_guard_enabled && pangolin_core::provider::spec(provider).ranges.is_none() {
-        if origin_guard_enabled != current.origin_guard_enabled {
-            warn_ignored(
-                "system_config",
-                "origin_guard_enabled",
-                "the provider publishes no source-IP ranges",
-            );
-            origin_guard_enabled = current.origin_guard_enabled;
-        } else if provider != current.provider {
-            warn_ignored(
-                "system_config",
-                "provider",
-                "the provider publishes no source-IP ranges for the enabled origin guard",
-            );
-            provider = current.provider;
-        }
-    }
-
-    let cfg = pangolin_core::SystemConfig {
-        provider,
-        pgl_headers_enabled,
-        client_ip_header,
-        client_country_header,
-        client_region_header,
-        origin_guard_enabled,
-        log_access_retention_days,
-        log_bot_retention_days,
-        log_referer_retention_days,
-        log_process_retention_days,
-        log_cleanup_interval_secs,
-        revision: 0,
-        synced_revision: 0,
-        updated_at: chrono::Utc::now(),
-    };
-    let written = ctx
+    let fallback = ctx.state.app.system_config.load_full();
+    let outcome = ctx
         .state
         .app
         .with_db_res(move |db| {
+            let current = match pangolin_core::db::get_system_config(db) {
+                Ok(cfg) => cfg,
+                Err(rusqlite::Error::QueryReturnedNoRows) => (*fallback).clone(),
+                Err(e) => return Err(e),
+            };
+
+            let mut provider = current.provider;
+            if let Some(raw) = body.string("provider") {
+                match raw.parse::<ProviderKey>() {
+                    Ok(parsed) => provider = parsed,
+                    Err(e) => warn_ignored("system_config", "provider", e),
+                }
+            }
+            let pgl_headers_enabled = body
+                .bool("pgl_headers_enabled")
+                .unwrap_or(current.pgl_headers_enabled);
+            let client_ip_header =
+                resolve_header_field(&body, "client_ip_header", current.client_ip_header.clone());
+            let client_country_header = resolve_header_field(
+                &body,
+                "client_country_header",
+                current.client_country_header.clone(),
+            );
+            let client_region_header = resolve_header_field(
+                &body,
+                "client_region_header",
+                current.client_region_header.clone(),
+            );
+            let mut origin_guard_enabled = body
+                .bool("origin_guard_enabled")
+                .unwrap_or(current.origin_guard_enabled);
+
+            let retention = |key: &str, stored: u32| -> u32 {
+                let Some(value) = body.u32(key) else {
+                    return stored;
+                };
+                if value > admin::routes::system::MAX_RETENTION_DAYS {
+                    warn_ignored(
+                        "system_config",
+                        key,
+                        format!(
+                            "{value} is more than the maximum of {} days",
+                            admin::routes::system::MAX_RETENTION_DAYS
+                        ),
+                    );
+                    stored
+                } else {
+                    value
+                }
+            };
+            let log_access_retention_days = retention(
+                "log_access_retention_days",
+                current.log_access_retention_days,
+            );
+            let log_bot_retention_days =
+                retention("log_bot_retention_days", current.log_bot_retention_days);
+            let log_referer_retention_days = retention(
+                "log_referer_retention_days",
+                current.log_referer_retention_days,
+            );
+            let log_process_retention_days = retention(
+                "log_process_retention_days",
+                current.log_process_retention_days,
+            );
+
+            let log_cleanup_interval_secs = match body.unsigned("log_cleanup_interval_secs") {
+                None => current.log_cleanup_interval_secs,
+                Some(value) => {
+                    let min = admin::routes::system::MIN_CLEANUP_INTERVAL_SECS;
+                    let max = admin::routes::system::MAX_CLEANUP_INTERVAL_SECS;
+                    if value != 0 && value < min {
+                        warn_ignored(
+                            "system_config",
+                            "log_cleanup_interval_secs",
+                            format!("{value} is below the minimum of {min} seconds"),
+                        );
+                        current.log_cleanup_interval_secs
+                    } else if value > max {
+                        warn_ignored(
+                            "system_config",
+                            "log_cleanup_interval_secs",
+                            format!("{value} is above the maximum of {max} seconds"),
+                        );
+                        current.log_cleanup_interval_secs
+                    } else {
+                        value
+                    }
+                }
+            };
+
+            // The global origin guard cannot run without published or manual
+            // ranges. A field that would create the conflict keeps its stored
+            // value instead of rejecting the whole write.
+            if origin_guard_enabled && pangolin_core::provider::spec(provider).ranges.is_none() {
+                if origin_guard_enabled != current.origin_guard_enabled {
+                    warn_ignored(
+                        "system_config",
+                        "origin_guard_enabled",
+                        "the provider publishes no source-IP ranges",
+                    );
+                    origin_guard_enabled = current.origin_guard_enabled;
+                } else if provider != current.provider {
+                    warn_ignored(
+                        "system_config",
+                        "provider",
+                        "the provider publishes no source-IP ranges for the enabled origin guard",
+                    );
+                    provider = current.provider;
+                }
+            }
+
+            let cfg = pangolin_core::SystemConfig {
+                provider,
+                pgl_headers_enabled,
+                client_ip_header,
+                client_country_header,
+                client_region_header,
+                origin_guard_enabled,
+                log_access_retention_days,
+                log_bot_retention_days,
+                log_referer_retention_days,
+                log_process_retention_days,
+                log_cleanup_interval_secs,
+                revision: 0,
+                synced_revision: 0,
+                updated_at: chrono::Utc::now(),
+            };
             pangolin_core::db::update_system_config(
                 db,
                 &cfg,
@@ -1774,7 +1753,7 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
             )
         })
         .await;
-    let written = match written {
+    let written = match outcome {
         Ok(written) => written,
         Err(e) => return ApiResponse::error(&read::database_error(e)),
     };
@@ -1795,66 +1774,63 @@ pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
         "abuseipdb_api_key",
         "crowdsec_api_key",
     ]);
-    let current = match ctx.state.app.badbots_settings().await {
-        Ok(current) => current,
-        Err(e) => {
-            return ApiResponse::error(&ApiError::internal(format!(
-                "reading the reputation configuration failed: {e}"
-            )));
-        }
-    };
-
-    let enabled = body.bool("enabled").unwrap_or(current.enabled);
-    let evidence_policy = match body.string("evidence_policy") {
-        None => current.evidence_policy,
-        Some(raw) => match pangolin_core::BadbotsEvidencePolicy::parse(&raw) {
-            Some(policy) => policy,
-            None => {
-                warn_ignored(
-                    "badbots_config",
-                    "evidence_policy",
-                    format!("unknown policy '{raw}'"),
-                );
-                current.evidence_policy
-            }
-        },
-    };
-
-    fn resolve_credential(body: &ContentBody, key: &str, stored: Option<String>) -> Option<String> {
-        match body.nullable_string(key) {
-            None => stored,
-            Some(None) => None,
-            Some(Some(raw)) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    stored
-                } else {
-                    Some(trimmed.to_string())
-                }
-            }
-        }
-    }
-    let abuseipdb_api_key = resolve_credential(
-        &body,
-        "abuseipdb_api_key",
-        current.abuseipdb_api_key.clone(),
-    );
-    let crowdsec_api_key =
-        resolve_credential(&body, "crowdsec_api_key", current.crowdsec_api_key.clone());
-
-    let cfg = pangolin_core::BadbotsSettings {
-        enabled,
-        evidence_policy,
-        abuseipdb_api_key,
-        crowdsec_api_key,
-        revision: 0,
-        synced_revision: 0,
-        updated_at: chrono::Utc::now(),
-    };
-    let written = ctx
+    let outcome = ctx
         .state
         .app
         .with_db_res(move |db| {
+            let current = pangolin_core::db::get_badbots_config(db)?;
+
+            let enabled = body.bool("enabled").unwrap_or(current.enabled);
+            let evidence_policy = match body.string("evidence_policy") {
+                None => current.evidence_policy,
+                Some(raw) => match pangolin_core::BadbotsEvidencePolicy::parse(&raw) {
+                    Some(policy) => policy,
+                    None => {
+                        warn_ignored(
+                            "badbots_config",
+                            "evidence_policy",
+                            format!("unknown policy '{raw}'"),
+                        );
+                        current.evidence_policy
+                    }
+                },
+            };
+
+            fn resolve_credential(
+                body: &ContentBody,
+                key: &str,
+                stored: Option<String>,
+            ) -> Option<String> {
+                match body.nullable_string(key) {
+                    None => stored,
+                    Some(None) => None,
+                    Some(Some(raw)) => {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            stored
+                        } else {
+                            Some(trimmed.to_string())
+                        }
+                    }
+                }
+            }
+            let abuseipdb_api_key = resolve_credential(
+                &body,
+                "abuseipdb_api_key",
+                current.abuseipdb_api_key.clone(),
+            );
+            let crowdsec_api_key =
+                resolve_credential(&body, "crowdsec_api_key", current.crowdsec_api_key.clone());
+
+            let cfg = pangolin_core::BadbotsSettings {
+                enabled,
+                evidence_policy,
+                abuseipdb_api_key,
+                crowdsec_api_key,
+                revision: 0,
+                synced_revision: 0,
+                updated_at: chrono::Utc::now(),
+            };
             pangolin_core::db::update_badbots_config(
                 db,
                 &cfg,
@@ -1862,7 +1838,7 @@ pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
             )
         })
         .await;
-    let written = match written {
+    let written = match outcome {
         Ok(written) => written,
         Err(e) => return ApiResponse::error(&read::database_error(e)),
     };
@@ -1886,25 +1862,22 @@ pub async fn put_sync_state(ctx: &Ctx<'_>) -> ApiResponse {
     body.ignore_unknown(&["sync_epoch", "sync_version"]);
     let sync_epoch = body.string("sync_epoch").unwrap_or_default();
     let sync_version = body.string("sync_version").unwrap_or_default();
-    let stored = ctx
+    let epoch_for_db = sync_epoch.clone();
+    let version_for_db = sync_version.clone();
+    let written = ctx
         .state
         .app
         .with_db_res(move |db| {
-            pangolin_core::db::set_sync_state(db, &sync_epoch, &sync_version)?;
-            pangolin_core::db::get_api_config(db)
+            pangolin_core::db::set_sync_state(db, &epoch_for_db, &version_for_db)
         })
         .await;
-    match stored {
-        Ok(Some(row)) => ApiResponse::json_of(
+    match written {
+        Ok(()) => ApiResponse::json_of(
             200,
             &serde_json::json!({
-                "sync_epoch": row.sync_epoch,
-                "sync_version": row.sync_version,
+                "sync_epoch": sync_epoch,
+                "sync_version": sync_version,
             }),
-        ),
-        Ok(None) => ApiResponse::json_of(
-            200,
-            &serde_json::json!({ "sync_epoch": "", "sync_version": "" }),
         ),
         Err(e) => ApiResponse::error(&read::database_error(e)),
     }

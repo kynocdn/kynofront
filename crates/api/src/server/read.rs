@@ -510,12 +510,14 @@ pub async fn list_site_origin_allow(ctx: &Ctx<'_>) -> ApiResponse {
 
 /// `GET /api/v1/site_origin_allow/{site}`
 pub async fn get_site_origin_allow(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
-    let ranges = ctx
+    let key = site.to_string();
+    let cidrs = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_site_origin_allow(db).unwrap_or_default())
+        .with_db_or(move |db| {
+            pangolin_core::db::get_site_origin_allow(db, &key).unwrap_or_default()
+        })
         .await;
-    let cidrs = ranges.get(site).cloned().unwrap_or_default();
     ApiResponse::json_of(
         200,
         &SiteOriginAllowView {
@@ -683,30 +685,6 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
 /// The 404 of a missing site.
 pub fn site_not_found(name: &str) -> ApiError {
     ApiError::not_found("site_not_found", format!("no site named '{name}'"))
-}
-
-/// The 409 of an existing site.
-pub fn site_exists(name: &str) -> ApiError {
-    ApiError::conflict(
-        "site_exists",
-        format!("a site named '{name}' already exists"),
-    )
-}
-
-/// The 409 of an existing domain.
-pub fn domain_exists(domain: &str) -> ApiError {
-    ApiError::conflict(
-        "domain_exists",
-        format!("a domain named '{domain}' already exists"),
-    )
-}
-
-/// The 409 of an existing tunnel.
-pub fn tun_exists(name: &str) -> ApiError {
-    ApiError::conflict(
-        "tun_exists",
-        format!("a tunnel named '{name}' already exists"),
-    )
 }
 
 /// The error of a failed database write.

@@ -1456,6 +1456,15 @@ pub fn list_ip_rules(conn: &Connection) -> rusqlite::Result<Vec<IpRule>> {
     rows.collect()
 }
 
+/// Read one IP rule by its natural id.
+pub fn get_ip_rule(conn: &Connection, id: &str) -> rusqlite::Result<Option<IpRule>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, scope, kind, cidr, note, created_at
+         FROM ip_rules WHERE id = ?1",
+    )?;
+    stmt.query_row(params![id], row_to_ip_rule).optional()
+}
+
 /// Insert or update an IP rule.
 ///
 /// The row is keyed by the natural id `"<scope>|<kind>|<cidr>"`, so
@@ -1569,6 +1578,14 @@ pub fn delete_site_provider(conn: &Connection, site_name: &str) -> rusqlite::Res
         params![site_name],
     )?;
     Ok(n > 0)
+}
+
+/// Read the manual allow ranges of one site.
+pub fn get_site_origin_allow(conn: &Connection, site_name: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt =
+        conn.prepare("SELECT cidr FROM site_origin_allow WHERE site_name = ?1 ORDER BY cidr")?;
+    let rows = stmt.query_map(params![site_name], |row| row.get::<_, String>(0))?;
+    rows.collect()
 }
 
 /// Read the manual allow ranges of every site that has some.
