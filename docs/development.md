@@ -752,7 +752,7 @@ Pebble is the local ACME test server.
 podman run --rm -d --name pebble \
   -p 14000:14000 -p 15000:15000 \
   -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_VA_ALWAYS_VALID=1 \
-  -e PEBBLE_WFE_NONCEREJECT=0 \
+  -e PEBBLE_AUTHZREUSE=100 -e PEBBLE_WFE_NONCEREJECT=0 \
   ghcr.io/letsencrypt/pebble:latest
 ```
 

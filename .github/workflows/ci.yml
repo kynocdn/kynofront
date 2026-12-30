@@ -456,6 +456,9 @@ jobs:
           # turn the injector off: our tests assert the client's
           # behaviour, not the server's hostility.
           PEBBLE_WFE_NONCEREJECT: "0"
+          # Reuse every valid authorization so the ACME tier deterministically
+          # exercises issue #455 (second order for the same identifier).
+          PEBBLE_AUTHZREUSE: "100"
     steps:
       - uses: actions/checkout@v4
 
