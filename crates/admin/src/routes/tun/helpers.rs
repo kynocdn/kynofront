@@ -7,6 +7,34 @@ use rand::Rng;
 use crate::App;
 use crate::templates::tun::{TunNodeView, TunSessionView};
 
+/// Why a tunnel name cannot be used on create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunNameError {
+    Required,
+    TooLong,
+    Charset,
+}
+
+/// Validate a tunnel name on create.
+///
+/// The same rule serves the admin form and the management API so a
+/// name one surface accepts cannot be refused by the other.
+pub fn validate_tun_name(name: &str) -> Result<(), TunNameError> {
+    if name.is_empty() {
+        return Err(TunNameError::Required);
+    }
+    if name.len() > 64 {
+        return Err(TunNameError::TooLong);
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' || c == '-')
+    {
+        return Err(TunNameError::Charset);
+    }
+    Ok(())
+}
+
 /// Generate a random 32-byte hex token (64 hex characters).
 pub fn generate_token() -> Result<String, String> {
     let mut buf = [0u8; 32];
