@@ -1304,6 +1304,53 @@ fn existing_blob_path_uses_the_configured_key_type_suffix() {
     );
 }
 
+#[test]
+fn existing_blob_path_selects_the_blob_the_tls_loader_serves() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = dir.path().join("example.com");
+    let rsa = dir.path().join("example.com+rsa");
+
+    std::fs::write(&rsa, "rsa blob").expect("write rsa blob");
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Rsa),
+        rsa,
+        "an RSA deployment finds its +rsa blob"
+    );
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Ecdsa),
+        rsa,
+        "only the +rsa blob exists, so the scan checks the served blob"
+    );
+
+    std::fs::write(&plain, "ecdsa blob").expect("write ecdsa blob");
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Rsa),
+        plain,
+        "the TLS loader serves the plain blob first when both exist"
+    );
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Ecdsa),
+        plain
+    );
+}
+
+#[tokio::test]
+async fn remove_other_blob_leaves_one_spelling_per_domain() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = dir.path().join("example.com");
+    let rsa = dir.path().join("example.com+rsa");
+    std::fs::write(&plain, "ecdsa blob").expect("write ecdsa blob");
+    std::fs::write(&rsa, "rsa blob").expect("write rsa blob");
+
+    remove_other_blob(dir.path(), "example.com", KeyType::Ecdsa).await;
+    assert!(plain.exists(), "the written spelling stays");
+    assert!(!rsa.exists(), "the stale opposite spelling is removed");
+
+    remove_other_blob(dir.path(), "example.com", KeyType::Ecdsa).await;
+    remove_other_blob(dir.path(), "example.com", KeyType::Rsa).await;
+    assert!(!plain.exists(), "switching spelling removes the old blob");
+}
+
 // ── No ACME order profile is ever selected (issue #455) ──────────────
 
 #[test]

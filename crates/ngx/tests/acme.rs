@@ -311,6 +311,12 @@ async fn acme_issue_rsa_variant_filename() {
             .await
             .expect("client init");
 
+        // A stale blob from an earlier ECDSA configuration would win over
+        // the new RSA blob in the TLS loader (plain filename first), so
+        // RSA issuance must remove it.
+        let ecdsa_default = cert_dir_path.join("localhost.test");
+        std::fs::write(&ecdsa_default, "stale ecdsa blob").expect("seed stale ecdsa blob");
+
         let domains = vec!["localhost.test".to_string()];
         let results = client.issue_cert(&domains).await.expect("issue failed");
 
@@ -322,11 +328,10 @@ async fn acme_issue_rsa_variant_filename() {
         );
         assert!(cert_path.exists(), "RSA blob not created");
 
-        // ECDSA default blob must NOT exist when key_type=rsa
-        let ecdsa_default = cert_dir_path.join("localhost.test");
+        // ECDSA default blob must NOT exist after RSA issuance.
         assert!(
             !ecdsa_default.exists(),
-            "RSA mode must not also write ECDSA-default blob"
+            "RSA mode must remove any stale ECDSA-default blob"
         );
 
         // Blob contains PKCS#1 RSA PRIVATE KEY (not SEC1 EC)

@@ -548,9 +548,45 @@ fn is_challenge_already_valid_error(err: &anyhow::Error) -> bool {
         && (detail.contains("status valid") || detail.contains("already valid"))
 }
 
-/// Path of the certificate blob the issuance paths write for `domain`.
+/// Path of the certificate blob the node holds for `domain`.
+///
+/// Mirrors `tls::blob_path` / `CertManager::resolve_cert`: the plain
+/// blob wins when both spellings exist, because that is the file the
+/// TLS callback serves. The configured key type names the RSA
+/// candidate and is the fallback when neither file exists yet.
 fn existing_blob_path(cert_dir: &Path, domain: &str, key_type: KeyType) -> PathBuf {
-    cert_dir.join(blob_filename(domain, key_type))
+    let plain = cert_dir.join(blob_filename(domain, KeyType::Ecdsa));
+    if plain.exists() {
+        return plain;
+    }
+    let rsa = cert_dir.join(blob_filename(domain, KeyType::Rsa));
+    if rsa.exists() || key_type == KeyType::Rsa {
+        return rsa;
+    }
+    plain
+}
+
+/// Remove the other key-type spelling of a domain's certificate blob.
+///
+/// The TLS loader prefers the plain blob, so leaving the opposite
+/// spelling after issuance would keep serving the old certificate.
+/// Matches `cert_provider::install_blob`, which keeps one blob per
+/// domain.
+async fn remove_other_blob(cert_dir: &Path, domain: &str, key_type: KeyType) {
+    let other_type = match key_type {
+        KeyType::Ecdsa => KeyType::Rsa,
+        KeyType::Rsa => KeyType::Ecdsa,
+    };
+    let other = cert_dir.join(blob_filename(domain, other_type));
+    match tokio::fs::remove_file(&other).await {
+        Ok(()) => log::info!("removed stale certificate blob: {}", other.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!(
+            "failed to remove stale certificate blob {}: {}",
+            other.display(),
+            e
+        ),
+    }
 }
 
 /// Refresh the authorization at `index` through a fresh handle.
@@ -937,6 +973,7 @@ impl AcmeClient {
             // The SNI callback serves the blob on disk — drop the
             // stale parse (issue #328, docs/design/cert-link.md §8).
             self.parsed_certs.invalidate_blob(&filename);
+            remove_other_blob(&self.cert_dir, domain, self.key_type).await;
             written.push((path.clone(), path)); // cert_path == key_path (blob is combined)
         }
         if is_wildcard {
@@ -949,6 +986,7 @@ impl AcmeClient {
                         .with_context(|| format!("write wildcard blob for {}", domain))?;
                     log::info!("ACME wildcard blob written: {}", path.display());
                     self.parsed_certs.invalidate_blob(&filename);
+                    remove_other_blob(&self.cert_dir, domain, self.key_type).await;
                 }
             }
         }
@@ -1849,6 +1887,7 @@ impl AcmeClient {
             // The SNI callback serves the blob on disk — drop the
             // stale parse (issue #328, docs/design/cert-link.md §8).
             self.parsed_certs.invalidate_blob(&filename);
+            remove_other_blob(&self.cert_dir, domain, self.key_type).await;
             written.push((path.clone(), path));
         }
 
