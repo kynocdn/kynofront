@@ -1,30 +1,30 @@
 Package: pangolin-ngx
-Version: 0.0.11-1
+Version: 0.0.12-1
 Architecture: amd64
 Maintainer: Pangolin maintainers <noreply@github.com>
-Installed-Size: 36262
+Installed-Size: 36142
 Depends: libc6 (>= 2.34), ca-certificates
-Filename: pool/main/p/pangolin-ngx/pangolin-ngx_0.0.11-1_amd64.deb
-Size: 15514252
-MD5sum: 67f3937c9645a93515cffe99b1c2d251
-SHA1: 741dc738972400fcc70c76563ed375f549ad0d25
-SHA256: 8012db9bab1108882ee06a93b184b8c3e43f471ca4e7b4e3e7127639b9bf0231
+Filename: pool/main/p/pangolin-ngx/pangolin-ngx_0.0.12-1_amd64.deb
+Size: 15466858
+MD5sum: 27acfeb260cccd92fd1db8d70f0c1647
+SHA1: 108ccecfc5342cafb269d070c85da2ead8990f28
+SHA256: 08e9c066ee85a9eda535794d259aeb571b743fdb16324790337bfc5b5777d834
 Section: net
 Priority: optional
 Homepage: https://github.com/kynocdn/pangolin
 Description: Pangolin gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting
 
 Package: pangolin-tun
-Version: 0.0.11-1
+Version: 0.0.12-1
 Architecture: amd64
 Maintainer: Pangolin maintainers <noreply@github.com>
 Installed-Size: 5585
 Depends: libc6 (>= 2.34), ca-certificates
-Filename: pool/main/p/pangolin-tun/pangolin-tun_0.0.11-1_amd64.deb
-Size: 2544088
-MD5sum: 34be2e821b06efb293e1ad29b064d445
-SHA1: 5ab856f93a476d1080dc5db6a21450d0ddb17a9d
-SHA256: 1e91947ce75f8ae90332168c3f63546630e1f5a2129125fa255bc5843432883a
+Filename: pool/main/p/pangolin-tun/pangolin-tun_0.0.12-1_amd64.deb
+Size: 2544404
+MD5sum: 02858e9b7fea98753a8f69f2954e25aa
+SHA1: ddcd32849c187499f722b5ea71671f8f86333893
+SHA256: 5050f29bc611473ac1bf195a97529db2bb5c28f69f75d0efdfbee0dd882b106a
 Section: net
 Priority: optional
 Homepage: https://github.com/kynocdn/pangolin
