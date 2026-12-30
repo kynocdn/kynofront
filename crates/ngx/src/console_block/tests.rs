@@ -93,6 +93,8 @@ async fn node_with_a_blocked_client(
                     access_token: String::new(),
                     console_api,
                     console_enabled,
+                    sync_epoch: String::new(),
+                    sync_version: String::new(),
                     updated_at: chrono::Utc::now().to_rfc3339(),
                 },
             )?;
@@ -380,6 +382,8 @@ async fn a_rotated_node_key_restarts_a_stopped_reporter() {
                 access_token: String::new(),
                 console_api: console_api.clone(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )

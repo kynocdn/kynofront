@@ -27,12 +27,22 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         .await;
     // The node dials the KynoCDN Console, so the address the KynoCDN Console has
     // to reach is the one the node dials **out** to — the console API.
-    let (console_api, console_enabled) = match runtime {
+    let (console_api, console_enabled, sync_epoch, sync_version) = match runtime {
         Some(row) => {
             // The effective address is read before the row is moved.
-            (row.effective_console_api().to_string(), row.console_enabled)
+            (
+                row.effective_console_api().to_string(),
+                row.console_enabled,
+                row.sync_epoch,
+                row.sync_version,
+            )
         }
-        None => (pangolin_core::db::DEFAULT_CONSOLE_API.to_string(), false),
+        None => (
+            pangolin_core::db::DEFAULT_CONSOLE_API.to_string(),
+            false,
+            String::new(),
+            String::new(),
+        ),
     };
     let tunnel_nodes = ctx
         .state
@@ -61,6 +71,8 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         // shares its certificates with the fleet through the console.
         console_enabled,
         tunnel_nodes,
+        sync_epoch,
+        sync_version,
         capabilities: super::CAPABILITIES.to_vec(),
     };
     ApiResponse::json_of(200, &view)

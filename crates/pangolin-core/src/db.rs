@@ -1736,6 +1736,16 @@ pub struct ApiConfigRow {
     /// — an enum would put a value check in the storage layer for no
     /// gain.
     pub console_enabled: bool,
+    /// The console's database epoch (issue #453).
+    ///
+    /// Opaque to the node: the console generates, parses and compares
+    /// it. Empty means "never committed".
+    pub sync_epoch: String,
+    /// The console's version token (issue #453).
+    ///
+    /// Opaque to the node: stored and echoed verbatim. Empty means
+    /// "never committed", which the console treats as version 0.
+    pub sync_version: String,
     pub updated_at: String,
 }
 
@@ -1761,7 +1771,8 @@ impl ApiConfigRow {
 /// key nor an access token and does not dial at all.
 pub fn get_api_config(conn: &Connection) -> rusqlite::Result<Option<ApiConfigRow>> {
     conn.query_row(
-        "SELECT id, node_key, access_token, console_api, console_enabled, updated_at
+        "SELECT id, node_key, access_token, console_api, console_enabled,
+                sync_epoch, sync_version, updated_at
          FROM api_config WHERE id = 1",
         [],
         |row| {
@@ -1772,13 +1783,17 @@ pub fn get_api_config(conn: &Connection) -> rusqlite::Result<Option<ApiConfigRow
             // The column is an integer flag: any non-zero value means
             // "the console manages this node" (issue #423).
             let console_enabled: i64 = row.get(4)?;
-            let updated_at: String = row.get(5)?;
+            let sync_epoch: String = row.get(5)?;
+            let sync_version: String = row.get(6)?;
+            let updated_at: String = row.get(7)?;
             Ok(ApiConfigRow {
                 id,
                 node_key,
                 access_token,
                 console_api,
                 console_enabled: console_enabled != 0,
+                sync_epoch,
+                sync_version,
                 updated_at,
             })
         },
@@ -1835,10 +1850,29 @@ pub fn ensure_api_config(conn: &Connection) -> rusqlite::Result<ApiConfigRow> {
         // A fresh node is a node the console does not manage: it
         // dials nobody and issues its certificates locally.
         console_enabled: false,
+        sync_epoch: String::new(),
+        sync_version: String::new(),
         updated_at: Utc::now().to_rfc3339(),
     };
     upsert_api_config(conn, &row)?;
     Ok(row)
+}
+
+/// Persist the console's sync epoch and version token (issue #453).
+///
+/// The two values are opaque strings: the node never parses, validates,
+/// rewrites or compares them. The singleton row is seeded first so a
+/// commit never fails for a missing `api_config` row, and the other
+/// columns are left alone.
+pub fn set_sync_state(conn: &Connection, epoch: &str, version: &str) -> rusqlite::Result<()> {
+    ensure_api_config(conn)?;
+    conn.execute(
+        "UPDATE api_config
+         SET sync_epoch = ?1, sync_version = ?2, updated_at = ?3
+         WHERE id = 1",
+        params![epoch, version, Utc::now().to_rfc3339()],
+    )?;
+    Ok(())
 }
 
 /// Write the operator's KynoCDN Console settings.

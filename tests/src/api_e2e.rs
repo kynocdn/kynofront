@@ -97,6 +97,8 @@ async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> No
                 // The node dials the dashboard, so it is a cluster
                 // node (issue #371).
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1202,6 +1204,8 @@ async fn cluster_node_with_a_certificate(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1310,6 +1314,8 @@ async fn cluster_node_with_a_domain(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1375,6 +1381,8 @@ async fn cluster_node_without_the_identifiers_domain(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1586,6 +1594,8 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
                 console_api: dashboard.base_url().into(),
                 // The node is a standalone node — and it does not dial.
                 console_enabled: false,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1707,6 +1717,8 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1973,6 +1985,8 @@ async fn cluster_node_with_an_expired_covering_certificate(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )

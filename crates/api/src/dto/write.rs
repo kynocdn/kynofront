@@ -1,7 +1,13 @@
 //! The write DTOs — the JSON bodies of the API's write endpoints.
 //!
-//! Every DTO is `deny_unknown_fields`: a typo in a field name is a
-//! `400 malformed_request`, not a silently ignored key.
+//! The content DTOs ignore unknown fields (issue #453): the console
+//! may add a field at any time, and an unknown key must not freeze a
+//! node. The peer-block DTOs stay `deny_unknown_fields` because peer
+//! blocks are not part of a sync batch.
+//!
+//! The content handlers in `server::write` parse the body per field
+//! rather than through these DTOs, so one unusable field keeps the
+//! stored value instead of failing the whole write.
 //!
 //! Each DTO carries a `to_params()` adapter that turns the JSON into
 //! the **same parameter map the HTML form produces**, so the request
@@ -94,10 +100,9 @@ where
 
 /// The body of `POST /api/v1/sites` and `PUT /api/v1/sites/{name}`.
 ///
-/// The write semantics are **full replace**: a field the body does not
-/// mention is cleared (or falls back to its default).
+/// On the `/api/v1/` channel a field the body does not mention keeps
+/// the stored value; an unknown field is ignored (issue #453).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SiteDto {
     /// The site's name. On update it comes from the path.
     #[serde(default)]
@@ -198,11 +203,9 @@ impl SiteDto {
 
 /// The per-site rate-limit policy.
 ///
-/// The write semantics are **full replace**: the object replaces the
-/// stored policy as a whole, so a field the body omits falls back to
-/// its default (not to the stored value).
+/// On the `/api/v1/` channel a field the body omits keeps the stored
+/// value; an unknown field is ignored (issue #453).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RateLimitDto {
     #[serde(default)]
     pub enabled: Option<bool>,
@@ -285,10 +288,9 @@ impl RateLimitDto {
 
 /// The per-site provider override.
 ///
-/// The write semantics are **full replace** for the override itself;
-/// `origin_allow` is replaced only when the body carries it.
+/// On the `/api/v1/` channel a field the body omits keeps the stored
+/// value; an unknown field is ignored (issue #453).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SiteProviderDto {
     /// The provider key: one of the registry's provider keys —
     /// `direct`, `cloudflare`, `fastly`, `cloudfront`, `bunny`,
@@ -342,7 +344,6 @@ impl SiteProviderDto {
 /// The body of `POST /api/v1/domains` and
 /// `PUT /api/v1/domains/{domain}`.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DomainDto {
     /// The domain itself. On update it comes from the path.
     #[serde(default)]
@@ -392,7 +393,6 @@ impl DomainDto {
 /// The body of `POST /api/v1/dns_providers` and
 /// `PUT /api/v1/dns_providers/{name}`.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DnsProviderDto {
     /// The provider's name. On update it comes from the path.
     #[serde(default)]
@@ -460,7 +460,6 @@ impl DnsProviderDto {
 
 /// The body of `POST /api/v1/tun` and `PUT /api/v1/tun/{name}`.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TunDto {
     /// The tunnel's name. On update it comes from the path.
     #[serde(default)]
@@ -531,7 +530,6 @@ fn normalize_expiry(value: &str) -> Result<String, ApiError> {
 
 /// The body of `POST /api/v1/ip_rules`.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IpRuleDto {
     /// What the rule applies to: `global` or the name of a site.
     #[serde(default)]
@@ -571,11 +569,9 @@ impl IpRuleDto {
 
 /// The body of `PUT /api/v1/system_config`.
 ///
-/// The write semantics are **replace** (issue #273): the body is the
-/// desired state, so a field the body does not mention is cleared or
-/// falls back to its default.
+/// On the `/api/v1/` channel a field the body omits keeps the stored
+/// value (issue #453); an unknown field is ignored.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SystemConfigDto {
     /// The provider in front of every site that does not override it.
     ///
@@ -684,12 +680,10 @@ impl SystemConfigDto {
 
 /// The body of `PUT /api/v1/badbots_config`.
 ///
-/// The write semantics are **replace** (issue #273): the body is the
-/// desired state, so a field the body does not mention falls back to
-/// its default. The credentials are the exception — a key the body
-/// does not mention keeps the stored one.
+/// On the `/api/v1/` channel a field the body omits keeps the stored
+/// value (issue #453); an unknown field is ignored. `null` still
+/// clears a credential.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BadbotsConfigDto {
     /// Whether the reputation check runs.
     #[serde(default)]

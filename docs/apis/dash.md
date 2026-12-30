@@ -313,9 +313,8 @@ The node reports the result with `POST {console_api}result`:
 
 The KynoCDN Console correlates the result with the command by `id`. A command
 the KynoCDN Console retried — because its answer did not arrive — is
-executed **again**: the second answer is the resource's own conflict
-(`409 site_exists`), and the first write is not undone. The KynoCDN Console
-treats the conflict as "the write happened".
+executed **again**: a content write overwrites by natural key and answers
+`2xx`, so the retry is idempotent and the first write is not undone.
 
 ## The error envelope
 
@@ -333,18 +332,18 @@ Every failure answers with the same shape:
 
 | code | HTTP | meaning |
 | --- | --- | --- |
-| `malformed_request` | 400 | a header is missing or malformed, or the body is not valid JSON |
+| `malformed_request` | 400 | a header is missing or malformed, or the body is not valid JSON. On a content write this is the **only** `4xx` answer: an empty or non-JSON body is a broken frame. |
 | `unauthorized` | 401 | the catch-all for an authentication failure |
 | `timestamp_out_of_window` | 401 | the timestamp is outside the ±300 s window |
 | `invalid_token` | 401 | the node key is not known |
 | `invalid_access_token` | 401 | the access token is not known, or was rotated or revoked |
 | `replayed_nonce` | 401 | the nonce was already used inside the window |
 | `not_found` | 404 | no such endpoint |
-| `<resource>_not_found` | 404 | no such resource (e.g. `site_not_found`) |
-| `<resource>_exists` | 409 | the resource already exists (e.g. `site_exists`) |
-| `<field>_invalid` | 422 | a field failed validation (e.g. `backend_invalid`) |
-| `cidr_default_route` | 422 | a source range is a default route (`0.0.0.0/0`, `::/0`) — it matches every address, so it is refused |
-| `internal_error` | 500 | something the API did not expect |
+| `<resource>_not_found` | 404 | no such resource on a read (e.g. `site_not_found`). Content writes never answer it. |
+| `peer_block_invalid` | 422 | a peer block entry failed validation (peer blocks only) |
+| `cert_invalid` | 422 | the certificate material is not usable (certificate extension only) |
+| `cert_mode_local`, `cert_mode_cluster` | 409 | the certificate mode refuses the write (certificate extension only) |
+| `internal_error` | 500 | the write or read could not be produced or stored — e.g. a content write that is missing its natural key or a required field that has neither a stored value nor a default |
 
 A successful response is the **resource itself** — a list is a JSON
 array, a single resource is the object. There is no envelope around
@@ -386,28 +385,29 @@ it.
 
 | method | path | semantics |
 | --- | --- | --- |
-| `POST` | `/api/v1/sites` | full replace |
-| `PUT` | `/api/v1/sites/{name}` | full replace |
+| `POST` | `/api/v1/sites` | **create or overwrite** by name; omitted or unusable fields keep the stored value |
+| `PUT` | `/api/v1/sites/{name}` | **create or overwrite** by name; omitted or unusable fields keep the stored value |
 | `DELETE` | `/api/v1/sites/{name}` | idempotent |
-| `POST` | `/api/v1/domains` | full replace |
-| `PUT` | `/api/v1/domains/{domain}` | full replace |
+| `POST` | `/api/v1/domains` | **create or overwrite** by domain; omitted or unusable fields keep the stored value |
+| `PUT` | `/api/v1/domains/{domain}` | **create or overwrite** by domain; omitted or unusable fields keep the stored value |
 | `DELETE` | `/api/v1/domains/{domain}` | idempotent |
 | `POST` | `/api/v1/dns_providers` | **create or replace**, keyed by the name |
 | `PUT` | `/api/v1/dns_providers/{name}` | **create or replace**, keyed by the name |
 | `DELETE` | `/api/v1/dns_providers/{name}` | idempotent (unlinks the domains) |
-| `POST` | `/api/v1/tun` | full replace |
-| `PUT` | `/api/v1/tun/{name}` | full replace |
+| `POST` | `/api/v1/tun` | **create or overwrite** by name; omitted or unusable fields keep the stored value |
+| `PUT` | `/api/v1/tun/{name}` | **create or overwrite** by name; omitted or unusable fields keep the stored value |
 | `DELETE` | `/api/v1/tun/{name}` | idempotent |
-| `POST` | `/api/v1/ip_rules` | full replace |
+| `POST` | `/api/v1/ip_rules` | **create or overwrite** by natural key |
 | `DELETE` | `/api/v1/ip_rules/{id}` | idempotent |
-| `PUT` | `/api/v1/site_rate_limits/{site}` | full replace |
+| `PUT` | `/api/v1/site_rate_limits/{site}` | **merge** — omitted or unusable fields keep the stored value |
 | `DELETE` | `/api/v1/site_rate_limits/{site}` | idempotent |
-| `PUT` | `/api/v1/site_rate_limit_bots/{site}` | **replace** |
-| `PUT` | `/api/v1/site_providers/{site}` | full replace |
+| `PUT` | `/api/v1/site_rate_limit_bots/{site}` | **replace** the list when `bots` is present; absent keeps the stored list |
+| `PUT` | `/api/v1/site_providers/{site}` | **merge** — omitted or unusable fields keep the stored value |
 | `DELETE` | `/api/v1/site_providers/{site}` | idempotent |
-| `PUT` | `/api/v1/site_origin_allow/{site}` | **replace** |
-| `PUT` | `/api/v1/system_config` | full replace (issue #273) |
-| `PUT` | `/api/v1/badbots_config` | full replace (issue #273) |
+| `PUT` | `/api/v1/site_origin_allow/{site}` | **replace** the list when `cidrs` is present; absent keeps the stored list |
+| `PUT` | `/api/v1/system_config` | **merge** — omitted or unusable fields keep the stored value (issue #453) |
+| `PUT` | `/api/v1/badbots_config` | **merge** — omitted or unusable fields keep the stored value (issue #453) |
+| `PUT` | `/api/v1/sync_state` | **store** the console's `sync_epoch` and `sync_version` verbatim (issue #453) |
 | `PUT` | `/api/v1/certs/{domain}` | install (overwrite) a certificate |
 | `DELETE` | `/api/v1/certs/{domain}` | idempotent |
 | `POST` | `/api/v1/peer_blocks` | **batch upsert** — only the entries in the body are touched |
@@ -664,9 +664,18 @@ The structured backend fields of the admin's form (`route_mode`,
 `tunnel_host`) are accepted too, and are consulted when `backend` is
 empty.
 
-`enabled` is the one flag that keeps the stored value when the body
-omits it: a body that only changes the backend must not switch a
-paused site back on. On create, an omitted `enabled` means `true`.
+A write resolves each field independently (issue #453): a usable value in
+the body overwrites the stored one; an omitted field, or a value that
+cannot be parsed or applied safely (an unknown `host_mode`, an invalid
+`backend`, an unsafe bot id), keeps the stored value and logs a warning
+naming the field; on a create an omitted field takes its default. An
+unknown field is ignored with a warning. `host_custom: null` clears it.
+`enabled` on create defaults to `true`.
+
+`POST /api/v1/sites` with a `name` and `PUT /api/v1/sites/{name}` both
+create (`201`) or overwrite (`200`) the site with that name; neither
+answers `409` or `404`. A create without a `name` or a usable backend
+answers `500`.
 
 ### `Domain`
 
@@ -684,6 +693,15 @@ paused site back on. On create, an omitted `enabled` means `true`.
 
 `challenge_kind` is `null` (the planner picks) or one of `http-01`,
 `dns-01`, `dns-persist-01`.
+
+The write body carries `domain` (on `POST`; on `PUT` the path is the
+name), `site_name`, `enabled`, `auto_issue`, `dns_provider` (name or
+`null`) and `challenge_kind` (or `null`). `PUT /api/v1/domains/{domain}`
+creates a missing domain (`201`) and `POST` overwrites by name (`200`);
+an absent field keeps the stored value, `null` clears `dns_provider` /
+`challenge_kind`, and an unusable value keeps the stored one with a
+warning. Nothing refuses a reference to a site or DNS credential the
+node does not hold.
 
 ### `DnsProviderView`
 
@@ -735,22 +753,24 @@ keeps every field the body omits:
 
 | field | the body omits it, on a create | on a replacement |
 | --- | --- | --- |
-| `kind` | **refused** — `422 dns_provider_invalid` | the stored kind |
+| `kind` | `5xx` — the credential cannot be produced without it | the stored kind (an unknown kind keeps it with a warning) |
 | `enabled` | `true` | the stored value |
-| `api_token` (Cloudflare) | **refused** — `422 dns_provider_invalid` | the stored secret |
-| `access_key_id`, `access_key_secret` (Aliyun) | **refused** — `422 dns_provider_invalid` | the stored values |
+| `api_token` (Cloudflare) | `5xx` | the stored secret |
+| `access_key_id`, `access_key_secret` (Aliyun) | `5xx` | the stored values |
 | `region` (Aliyun) | `cn-hangzhou` | the stored region |
-| `secret_id`, `secret_key` (Tencent) | **refused** — `422 dns_provider_invalid` | the stored values |
+| `secret_id`, `secret_key` (Tencent) | `5xx` | the stored values |
 
 An empty string counts as an omitted field: it keeps the stored value.
 A write that changes the `kind` needs the credentials of the **new**
-kind — the stored blob belongs to the stored one.
+kind — the stored blob belongs to the stored one. A malformed body is
+`400 malformed_request`; a credential that cannot be produced or stored
+is `5xx`. An unknown field is ignored with a warning.
 
-The two writes never answer `409 dns_provider_exists` and never
-`404 dns_provider_not_found`: a credential is written by its name, and
-the name decides whether the write creates it or replaces it. The read
-`GET /api/v1/dns_providers/{name}` still answers `404
-dns_provider_not_found` for a credential the node does not hold.
+The two writes never answer `409` and never `404`: a credential is
+written by its name, and the name decides whether the write creates it
+or replaces it. The read `GET /api/v1/dns_providers/{name}` still
+answers `404 dns_provider_not_found` for a credential the node does not
+hold.
 
 A `DELETE` takes the credential **and** the domains that referenced it
 with it, in one transaction: the name is the key, and a domain that
@@ -817,8 +837,12 @@ error and when it does not.
 ```
 
 `expires_at` accepts RFC-3339 and the admin form's
-`YYYY-MM-DDTHH:MM` (UTC). A token the body omits keeps the stored
-one; on create, one is generated.
+`YYYY-MM-DDTHH:MM` (UTC); an unparseable value keeps the stored expiry
+and logs a warning. A token the body omits keeps the stored one on an
+overwrite and is generated on create. `PUT /api/v1/tun/{name}` creates a
+missing tunnel (`201`) and `POST` overwrites by name (`200`); an
+overwrite never generates a fresh token, so the tunnel's clients keep
+their connection. Unknown fields are ignored with a warning.
 
 ### `IpRule`
 
@@ -848,6 +872,12 @@ it is **percent-encoded** in the path — `global%7Cblacklist%7C10.0.0.0%2F8`
 { "scope": "global", "kind": "whitelist", "cidr": "1.2.3.0/24", "note": null }
 ```
 
+The natural key is `<scope>|<kind>|<cidr>`: a write creates the rule
+(`201`) or overwrites it (`200`), and a dangling `scope` naming a site
+the node does not hold is stored as given. A new rule that lacks
+`kind`, `cidr` or a parseable `cidr` answers `5xx`; an absent
+`scope` defaults to `global`. Unknown fields are ignored with a warning.
+
 ### `SiteRateLimitView`
 
 ```json
@@ -871,9 +901,10 @@ The `policy` is the rate-limit policy:
 }
 ```
 
-**Write body** — the same fields, all optional. The object replaces the
-stored policy as a whole, so an omitted field falls back to its
-default (not to the stored value).
+**Write body** — the same fields, all optional. A field the body
+carries replaces the stored one; an omitted or unusable field keeps the
+stored value and logs a warning naming the field (issue #453). Values
+are parsed through the admin UI's own rate-limit parser.
 
 ### `SiteRateLimitBotsView`
 
@@ -882,8 +913,11 @@ default (not to the stored value).
 ```
 
 The bots are the known-bot ids that are **not** exempt from the
-site's rate limits. The write body is `{ "bots": ["…"] }` — the list
-is the site's list, so an entry the body omits is **removed**.
+site's rate limits. The write body is `{ "bots": ["…"] }` — when the
+list is present it is the site's list, so an entry the body omits is
+**removed**. An absent `bots` keeps the stored list, and an unsafe bot
+id keeps the stored list whole and answers `2xx` with a warning naming
+the field (issue #453). The write does not require the site to exist.
 
 ### `SiteProviderView`
 
@@ -920,20 +954,15 @@ global default".
 `origin_guard` is `inherit`, `off` or `on`. `origin_allow` is the
 list of manual source ranges.
 
-A **default route** in `origin_allow` — `0.0.0.0/0` or `::/0` — is
-refused with `422 cidr_default_route` and the field `origin_allow`:
-it matches every address, so it is not a range but "allow the whole
-internet", and the origin protection allowlist must never include one.
-`PUT /api/v1/site_origin_allow/{site}` refuses the same value with
-the **same code** and the field `cidrs` — the code is the branch key
-a KynoCDN Console acts on, the field names the input of the request that
-carried it.
-
-A range that is not a CIDR at all is refused too — `422
-provider_invalid` here, `422 cidr_invalid` on the
-`site_origin_allow` endpoint. That difference predates the default
-route rule and is kept as it is: both are a `422` on the same
-field's worth of input, and the message says which.
+An absent field keeps the stored value; `null` means "inherit the
+global default". An unknown `provider` or `origin_guard` keeps the
+stored value and logs a warning naming the field. `origin_allow` is
+replaced only when the body carries the list; an absent list keeps the
+stored one. A value that cannot be applied safely — a **default route**
+(`0.0.0.0/0` or `::/0`) or a range that is not a CIDR — keeps the
+stored list whole and answers `2xx` with a warning naming the field
+(issue #453). The write does not require the site to exist. Unknown
+fields are ignored with a warning.
 
 ### `SiteOriginAllowView`
 
@@ -941,15 +970,13 @@ field's worth of input, and the message says which.
 { "site_name": "example", "cidrs": ["1.2.3.0/24"] }
 ```
 
-The write body is `{ "cidrs": ["…"] }` — the list is the site's list,
-so an entry the body omits is **removed**.
-
-A **default route** — `0.0.0.0/0` or `::/0` — is refused with `422
-cidr_default_route` and the field `cidrs`: it matches every address,
-so it is not a range but "allow the whole internet", and the origin
-guard's allowlist must never hold one. `PUT
-/api/v1/site_providers/{site}` refuses the same value with the same
-code and the field `origin_allow`.
+The write body is `{ "cidrs": ["…"] }` — when the list is present it
+is the site's list, so an entry the body omits is **removed**. An
+absent `cidrs` keeps the stored list. A **default route** —
+`0.0.0.0/0` or `::/0` — or a range that is not a CIDR cannot be
+applied safely: it keeps the stored list whole, logs a warning naming
+the field and answers `2xx` (issue #453). The write does not require
+the site to exist. Unknown fields are ignored with a warning.
 
 ### `SystemConfig`
 
@@ -972,11 +999,20 @@ code and the field `origin_allow`.
 }
 ```
 
-**Write body** — the write **replaces** the stored configuration: the
-body is the desired state, and a field the body omits is cleared or
-falls back to its default. `provider` is the one field with no
-default: the enum has no "unset" member, so a body without one is
-refused with `422 system_config_invalid`.
+**Write body** — the write **merges** onto the stored configuration
+(issue #453): a field the body carries replaces the stored one; a field
+the body omits keeps the stored value. An **unknown field** is ignored
+with a warning, and a **value that cannot be parsed or applied safely**
+is treated like an omitted one — the stored value is kept, a warning
+naming the field is logged, and the write still answers `2xx`. That
+covers an unknown `provider`, a header name that is not a valid HTTP
+header, a retention outside `0` … `3650` days, a cleanup interval
+that is not `0` or `60` … `31536000` seconds, and enabling the
+origin guard for a provider that publishes no source-IP ranges (or
+switching to such a provider while the guard is on). A `provider` with
+neither a stored value nor a default, or a row the database rejects,
+answers `5xx`; a body that is not valid JSON answers `400
+malformed_request`.
 
 The five `log_*_retention*` fields carry the log retention (issue
 #406, issue #424): how many days each of the three per-day JSONL
@@ -986,28 +1022,17 @@ how often the cleanup worker sweeps them, in seconds (`0` = the
 periodic sweep is off). They are ordinary content of the row: a
 changed retention moves `revision` like any other change.
 
-The node checks the ranges before it writes: a retention is `0` …
-`3650` days and the cleanup interval is `0` or `60` …
-`31536000` seconds. A value outside them is refused with
-`422 system_config_invalid` — the row keeps its old value. The bounds
-also keep the values inside the `INTEGER` the row stores them in, so
-a body can never write a row the node cannot read back.
+The bounds keep the values inside the `INTEGER` the row stores them in,
+so a body can never write a row the node cannot read back.
 
-**A KynoCDN Console that does not send the fields resets them.** The
-replace semantics apply to them like every other field of the row, so
-a KynoCDN Console that predates issue #406 — one that never learned the
-fields — puts the node back to `7` / `30` / `30` / `30` / `3600` with
-every push. A KynoCDN Console that manages the retention sends all five
-fields on every push.
-
-**The KynoCDN Console pushes the four fields only to a node that knows them.**
-The `GET` answer is how it finds out: a node whose
-`GET /api/v1/system_config` does not carry `log_access_retention_days`
-is a node that predates issue #406, and pushing the field to it is
-refused — the body carries a field the node does not know, and the
-node answers `400 malformed_request`. The KynoCDN Console reads the node's
-capabilities from the answer and leaves the field out of the push for
-a node that does not carry it.
+**A KynoCDN Console that does not send a field keeps the node's stored value.**
+The console sends the ten fields it manages on every push and never
+sends `log_process_retention_days`: that local field keeps its stored
+value (say `5`) across every push instead of being reset to its default.
+A console that predates issue #406 also leaves the retention fields
+alone now — omitting a field no longer resets it. Unknown fields from a
+newer console are ignored rather than refused, and an explicit `null`
+header clears the stored header.
 
 `revision` and `synced_revision` are the two version counters — see
 [the versions](#v3--the-kynocdn-console-owns-the-global-configuration-issue-273).
@@ -1026,7 +1051,8 @@ a node that does not carry it.
 }
 ```
 
-**Write body** — the write **replaces** the stored configuration:
+**Write body** — the write **merges** onto the stored configuration
+(issue #453):
 
 ```json
 {
@@ -1037,12 +1063,15 @@ a node that does not carry it.
 }
 ```
 
-A credential is `null` to **clear** it and a non-empty string to
-replace it; an omitted credential — or an empty one — **keeps the stored
-one**. The credential is the one exception to the replace semantics,
-because the KynoCDN Console cannot read a key back and could never restore
-one it never saw: "omitted" must not wipe a credential the KynoCDN Console
-does not even know about.
+A field the body omits keeps the stored value; an unknown
+`evidence_policy` keeps the stored one and logs a warning naming the
+field, and an unknown field is ignored with a warning. A credential is
+`null` to **clear** it and a non-empty string to replace it; an
+omitted credential — or an empty one — **keeps the stored one**. The
+KynoCDN Console cannot read a key back and could never restore one it
+never saw, so `null` is the one explicit way to clear a credential. A
+write that cannot produce or store the row answers `5xx`; a non-JSON
+body answers `400 malformed_request`.
 
 ### `InstanceView`
 
@@ -1054,10 +1083,12 @@ does not even know about.
   "dashboard_key_fingerprint": "…",
   "console_api": "https://dash.kynocdn.com/api/v1/",
   "console_enabled": true,
+  "sync_epoch": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "sync_version": "20261229-500",
   "tunnel_nodes": [
     { "name": "office", "online": true, "last_seen_at": "2026-01-01T00:00:00Z" }
   ],
-  "capabilities": ["instance", "sites", "…"]
+  "capabilities": ["instance", "sites", "sync_state", "…"]
 }
 ```
 
@@ -1094,9 +1125,31 @@ every issuance and runs the commands it receives. The switch is not a
 configuration key — the operator changes it on the node's settings
 page.
 
+`sync_epoch` and `sync_version` are the KynoCDN Console's opaque
+sync state (issue #453): the epoch (the console's 128-bit hexadecimal
+database identity) and the version token (`<YYYYMMDD>-<seq>`) the node
+last committed through `PUT /api/v1/sync_state`. Both are JSON strings
+and are echoed **verbatim** — the node never parses, validates or
+compares them. A node that holds no version reports empty strings. The
+node stores both in the `api_config` singleton (`V26` migration), so
+they survive a restart and a fresh database starts them empty.
+
+**Write endpoint** — `PUT /api/v1/sync_state`:
+
+```json
+{ "sync_epoch": "a1b2c3…", "sync_version": "20261229-500" }
+```
+
+The handler reads `sync_epoch` and `sync_version` as strings, stores
+them verbatim, seeds the `api_config` row when it does not exist yet,
+and answers `200` with the stored pair. A missing field or non-string
+value is stored as an empty string and still answers `200`; a body
+that is not JSON answers `400 malformed_request`.
+
 `capabilities` names what this node's API offers. `peer_blocks` is
 among them when the node can enforce the fleet's blocks — see
-[the peer blocks](#the-peer-blocks).
+[the peer blocks](#the-peer-blocks). `sync_state` is always listed:
+the node accepts `PUT /api/v1/sync_state` (issue #453).
 
 ### `PeerBlockView`
 
@@ -1371,59 +1424,71 @@ a hit costs no round trip and has no race.
 
 ## The write semantics
 
-Three rules, and the resource decides which one applies:
+Every content write on the `/api/v1/` channel follows the KynoCDN
+Console's staged sync write contract (issue #453). The console is the
+single source of truth; a push is a per-node batch of content commands
+that must never be refused on validation grounds. The rules:
 
-- **replace** — the body is the final set. An entry the body omits is
-  **removed**. `site_rate_limit_bots` and `site_origin_allow`.
-- **full replace** — the body replaces the resource as a whole; an
-  optional field the body omits is cleared or falls back to its
-  default. Everything else, including the two global singletons
-  `system_config` and `badbots_config` (issue #273).
-- **create or replace, keyed by the name** — the DNS provider
-  credentials. The name is the key, so the write matches the stored
-  row by the name it carries: the row was not there and the write
-  creates it (`201`), the row was there and the write replaces it
-  (`200`). A field the body omits keeps the stored value on a
-  replacement; a create needs the `kind` and that kind's credentials
-  (issue #432).
+- **Create or overwrite by natural key** — every content resource has a
+  natural key: a site's `name`, a domain's `domain`, a DNS credential's
+  `name`, a tunnel's `name`, an IP rule's `<scope>|<kind>|<cidr>`, and
+  the site's `name` for the per-site sub-resources. A `POST` of a
+  resource the node already holds overwrites it (`200`); a `PUT` of a
+  resource the node does not hold creates it (`201`). A write never
+  answers `409` and never `404` for existence or a missing target, and
+  the per-site sub-resource writes do not require the site to exist.
+- **Field resolution** — a field resolves in this order:
+  1. the body carries a usable value → the stored value is overwritten;
+  2. the body omits the field, or the value cannot be parsed or applied
+     safely (an invalid CIDR, a default route in `origin_allow`, an
+     unsafe bot id, an unparseable `expires_at`, an unknown `host_mode` /
+     `provider` / `evidence_policy`, a wrong JSON type) → the stored
+     value is kept and a warning naming the field is logged; a new
+     resource uses the field's default;
+  3. the resource as a whole cannot be produced or stored → `5xx`.
+- **Unknown fields** — ignored with a warning naming the field.
+- **Status codes** — a content write answers `2xx` or `5xx` only. The
+  sole `4xx` is `400 malformed_request` for an empty or non-JSON body;
+  `DELETE` stays idempotent and answers `2xx` even for a resource the
+  node does not hold.
+- **Explicit `null`** — keeps its meaning for the fields where `null`
+  means "clear" or "inherit": `host_custom`, `dns_provider`,
+  `challenge_kind`, the per-site provider fields, the system-config
+  headers and the badbots credentials. Only an **absent** field keeps
+  the stored value.
+- **The two list endpoints** (`site_rate_limit_bots` and
+  `site_origin_allow`) **replace** the list when the body carries it; an
+  absent list keeps the stored one, and an unusable list (an unsafe bot
+  id, a default route, an unparseable CIDR) keeps the stored list whole.
+- **The DNS provider credentials** are keyed by their name: the name is
+  the key, the write creates (`201`) or replaces (`200`), and a field
+  the body omits keeps the stored value; a create needs the `kind` and
+  that kind's credentials (issue #432).
+- **The credentials** (`badbots_config`) — `null` clears one, a
+  non-empty string replaces it, and an omitted or empty value keeps the
+  stored one. A credential is write-only: the KynoCDN Console only ever
+  sees *whether* a key is configured.
+- **References** — a write that names a site, DNS credential or scope
+  the node does not hold is stored as given; the console orders a batch
+  so the referenced resource is written first.
+- **The version state** — `PUT /api/v1/sync_state` stores the console's
+  epoch and version token verbatim and `GET /api/v1/instance` echoes
+  them; the node never parses, validates, rewrites or compares them.
 
-There is **no merge** in the two global singletons any more. Until v3
-they were merged — a field the body omitted kept the stored value — and
-the two writers of those rows each changed half of them. The KynoCDN Console is now
-the single source of truth: what it pushes is what the node gets.
-
-The API validates through the **admin UI's own parsers**, so a body
-the HTML form would reject is rejected here too — with the same
-message. What differs is only what an omitted field means.
-
-### The exceptions
-
-Four places keep the stored value instead of clearing it, because
-clearing it would be a trap:
-
-- **`enabled`** (a site and a domain) — an omitted `enabled` keeps the
-  stored value. A body that only changes the backend must not switch
-  a paused site back on. On create, an omitted `enabled` means `true`.
-- **The site's sub-objects** — `rate_limit`, `rate_limit_bots` and
-  `provider` are writes to the **sub-resources**
-  (`site_rate_limits`, `site_rate_limit_bots`, `site_providers`),
-  each of which has its own endpoint and its own semantics. An
-  omitted sub-object leaves that sub-resource alone; a present one
-  replaces it as the sub-resource's own rule says. The site's own
-  fields — `backend`, `host_mode`, `host_custom` — are replaced.
-- **The credentials** (`badbots_config`) — an omitted (or empty)
-  `abuseipdb_api_key` or `crowdsec_api_key` keeps the stored key. A
-  credential is write-only: the KynoCDN Console only ever sees *whether* a
-  key is configured, so it could never restore a key it has not read.
-- **The DNS provider credentials** — the same reason (issue #432). A
-  write that leaves a credential field out keeps the stored one, and a
-  replacement never clears a secret the KynoCDN Console cannot read
-  back.
-
-A `PUT` of a per-site sub-resource for a site that does not exist is
-a `404 site_not_found`: the sub-resource tables carry no foreign key,
-so an orphan row would attach itself to a site of that name created
-later.
+The admin UI's parsers stay the authority for what a usable value is —
+`parse_site_form`, `parse_domain_form`, `parse_dns_provider_form`,
+`parse_tun_form`, `parse_ip_rule_form`, `parse_policy`,
+`parse_site_provider`, `parse_system_config_form_replaced`,
+`parse_badbots_form_replaced`, `is_safe_bot_id`, `is_default_route` and
+`normalize_cidr` — but their refusal no longer becomes a `4xx` on this
+channel; it becomes "keep the stored value" (`2xx`) or, when nothing
+can be written, a `5xx`. This supersedes the v3 **full replace**
+semantics for writes that arrive on the `/api/v1/` channel: the console
+does not send every field the node knows (for instance
+`log_process_retention_days`), so an omitted field must keep the local
+value instead of being reset to its default. The admin UI's own write
+path is unchanged. Certificates and peer blocks keep their strict
+validation and status codes: neither is part of a sync batch.
 
 ## The logs
 
@@ -1680,15 +1745,23 @@ the exceptions (a site's `enabled`, the site's sub-objects) are the
 same as in v2, and the only shape change is the two counters the two
 singletons now carry.
 
-#### The write semantics changed
+> Issue #453 later superseded the v3 **full replace** rule on the
+> `/api/v1/` channel: an absent or unusable field keeps the stored
+> value and the two singletons **merge** again on this channel; the
+> admin UI's own write path is unchanged. See
+> [the staged sync write contract](#the-staged-sync-write-contract-issue-453)
+> and [The write semantics](#the-write-semantics).
 
-A `PUT` of a global singleton is now a **replace**: the body is the
-desired state, and a field the body does not mention is cleared or
-falls back to its default.
+#### The write semantics changed in v3
+
+In v3 a `PUT` of a global singleton was a **replace** (superseded
+by issue #453, which merges again on the `/api/v1/` channel): the body
+was the desired state, and a field the body omitted was cleared or
+fell back to its default.
 
 | resource | field | the body omits it → |
 | --- | --- | --- |
-| `system_config` | `provider` | **refused** — `422 system_config_invalid`; the enum has no "unset" member |
+| `system_config` | `provider` | refused in v3; issue #453 keeps the stored provider |
 | | `pgl_headers_enabled` | `true` |
 | | `origin_guard_enabled` | `false` |
 | | `client_ip_header`, `client_country_header`, `client_region_header` | cleared |
@@ -1782,6 +1855,42 @@ connect request, and the KynoCDN Console decides whether the key is known.
 The node keeps no state of its own about it — see
 [the credentials](#the-credentials).
 
+#### The staged sync write contract (issue #453)
+
+The KynoCDN Console's rollout model became staged: content changes are
+collected in the console and pushed to a node only on an explicit
+trigger, as one atomic per-node batch of commands followed by a version
+commit. The node's content write contract now matches it; **the protocol
+version does not move** (the canonical prefix stays `PANGOLIN-API-V4`),
+because the changes are backward compatible with a console that predates
+the staged model:
+
+- every content write **overwrites by natural key**: `POST` of an
+  existing resource replaces it and `PUT` of a missing resource creates
+  it; no content write answers `409` or `404`;
+- content writes answer `2xx` or `5xx` only — the sole `4xx` is
+  `400 malformed_request` for an empty or non-JSON body; unknown fields
+  are ignored, and an absent or unusable field keeps the stored value and
+  logs a warning naming the field;
+- `PUT /api/v1/sync_state` stores the console's `sync_epoch` and
+  `sync_version` verbatim, and `GET /api/v1/instance` reports both as
+  strings (empty on a fresh database) and lists `sync_state` in
+  `capabilities`;
+- the `V26` migration adds `sync_epoch` and `sync_version` to the
+  `api_config` singleton; `upsert_api_config` leaves the pair alone;
+- the per-site sub-resource writes (`site_rate_limits`,
+  `site_rate_limit_bots`, `site_providers`, `site_origin_allow`) no
+  longer require the site to exist, and a reference to a site, DNS
+  credential or scope the node does not hold is stored as given;
+- the two singletons `system_config` and `badbots_config` **merge** on
+  this channel again: an absent field keeps the stored value (superseding
+  the v3 full replace for `/api/v1/` writes; the admin UI's own forms
+  are unchanged).
+
+The certificate endpoints and `POST /api/v1/peer_blocks` /
+`DELETE /api/v1/peer_blocks/{site}/{ip}` keep their validation and status
+codes — neither is part of a sync batch.
+
 ### The upgrades
 
 #### A breaking shape change that did not move the version (issue #364)
@@ -1852,6 +1961,24 @@ canonical string and the signature are untouched.
 The `DELETE` answers `200` as it always did, and it now unlinks the
 domains that referenced the credential in the same transaction — the
 same rule the admin UI's own delete applies.
+
+#### The console's staged sync write contract (issue #453)
+
+Content writes on `/api/v1/` now overwrite by natural key and answer
+`2xx` or `5xx` only (except `400 malformed_request` for a non-JSON
+body); unknown fields are ignored and absent or unusable fields keep the
+stored value. `PUT /api/v1/sync_state` and the `sync_epoch` /
+`sync_version` fields of `GET /api/v1/instance` carry the console's
+version state.
+
+**The protocol version does not move.** The changes are compatible with a
+console that predates the staged model: it ignores unknown fields in the
+instance answer and tolerates `2xx` (`200`/`201`) on content writes.
+The `V26` migration adds the two `api_config` columns with an empty
+default, so an upgraded node starts at version 0 and the console pushes
+its full content on the next trigger. The node stores the epoch and the
+version token verbatim and never parses, validates, rewrites or compares
+them.
 
 #### Additive changes that did not move the version
 
@@ -2157,9 +2284,8 @@ validators are unchanged — and answers a command that is not inside
 
 The KynoCDN Console correlates the result with the command by `id`. A command
 the KynoCDN Console retried — because its answer did not arrive — is
-executed **again**: the second answer is the resource's own conflict
-(`409 site_exists`), and the first write is not undone. Treat the
-conflict as "the write happened".
+executed **again**: a content write overwrites by natural key and answers
+`2xx`, so the retry is idempotent and the first write is not undone.
 
 ### Troubleshooting
 
@@ -2175,10 +2301,10 @@ looks like, what causes it and what to do about it.
 | `invalid_access_token` | the request is refused although the timestamp is fine | the access token is not the organisation's — it was rotated, revoked, or never valid | hand the operator a fresh access token and paste it into the "KynoCDN Console" panel |
 | `replayed_nonce` | a retry is refused while a fresh request passes | the nonce was already used inside the window | a fresh nonce per request — 16 random bytes as 32 hex characters — and never reuse one |
 | `not_found` | the command is answered with a `404` | no such endpoint; a target outside `/api/v1/` is refused here too | check the namespace — the admin UI's own routes are not reachable through the channel |
-| `<resource>_not_found` | the command is answered with a `404` and a specific code | the resource does not exist — e.g. `site_not_found` | read the node's state first; a `PUT` of a per-site sub-resource for a site that does not exist is this error too |
-| `<resource>_exists` | a `POST` is answered with a `409` | the resource already exists — e.g. `site_exists` | a retried command lands here: treat the conflict as "the write happened" |
-| `<field>_invalid` | the write is refused and the error names a field | a field failed validation — e.g. `backend_invalid` | the envelope's `field` key names it; the API validates through the admin UI's own parsers, so the message is the form's own message |
-| `internal_error` | the write is refused with a `500` | something the API did not expect | the node's log has the details; the write did **not** happen — retry later |
+| `<resource>_not_found` | a read is answered with a `404` and a specific code | the resource does not exist — e.g. `site_not_found` | read the node's state first; content writes never answer `404` |
+| `peer_block_invalid`, `cert_invalid` | a peer-block or certificate write is refused with a `422` | the entry or certificate material failed validation | these endpoints keep strict validation; content writes never answer `422` |
+| `cert_mode_local`, `cert_mode_cluster` | a certificate write is refused with a `409` | the certificate mode does not allow the write | content writes never answer `409` |
+| `internal_error` | the write is refused with a `500` | the resource could not be produced or stored — e.g. missing natural key or required field | the node's log has the details; the write did **not** happen — retry later |
 
 ### Integration notes
 
@@ -2189,11 +2315,14 @@ node for the first time.
    that does not exist is a success, not a `404`. The KynoCDN Console can
    delete without reading first.
 
-2. **`PUT` is a full replace.** The body replaces the resource as a
-   whole: a field the body omits is cleared or falls back to its
-   default. Send the whole resource, or read it first and merge on the
-   KynoCDN Console side. The two exceptions — the `enabled` flag and the
-   site's sub-objects — keep the stored value; see
+2. **Content writes overwrite by natural key and keep stored values.**
+   `POST` overwrites an existing resource and `PUT` creates a missing
+   one; neither answers `409` or `404`. A field the body carries
+   replaces the stored one; a field the body omits, or a value that
+   cannot be parsed or applied safely, keeps the stored value and logs a
+   warning naming the field; unknown fields are ignored. A content
+   write answers `2xx` or `5xx` only, except `400 malformed_request` for
+   a non-JSON body. See
    [The write semantics](#the-write-semantics).
 
 3. **The result is capped at 1 MiB.** The result the node sends back

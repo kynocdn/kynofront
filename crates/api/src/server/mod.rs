@@ -284,6 +284,7 @@ async fn dispatch(ctx: Ctx<'_>) -> ApiResponse {
         ("PUT", ["site_origin_allow", site]) => write::put_site_origin_allow(&ctx, site).await,
 
         // ── The singletons ─────────────────────────────────────────
+        ("PUT", ["sync_state"]) => write::put_sync_state(&ctx).await,
         ("GET", ["system_config"]) => read::get_system_config(&ctx).await,
         ("PUT", ["system_config"]) => write::put_system_config(&ctx).await,
         ("GET", ["badbots_config"]) => read::get_badbots_config(&ctx).await,
@@ -339,4 +340,5 @@ pub const CAPABILITIES: &[&str] = &[
     "reload",
     "certs",
     "peer_blocks",
+    "sync_state",
 ];

@@ -355,32 +355,32 @@ async fn a_dns_provider_replacement_keeps_the_credentials_of_its_kind() {
     assert_eq!(config["region"], "cn-beijing");
 }
 
-/// A create without a kind is refused: the kind decides which
-/// credentials the credential needs (issue #432, R5).
+/// A create without a kind is an execution failure — the credential
+/// cannot be produced without it (issue #453, R10).
 #[tokio::test]
-async fn a_dns_provider_create_without_a_kind_is_refused() {
+async fn a_dns_provider_create_without_a_kind_is_an_error() {
     let server = start_api().await;
     let body = serde_json::json!({ "name": "cf", "api_token": "t" }).to_string();
     let (status, json) = server
         .call("POST", "/api/v1/dns_providers", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "dns_provider_invalid", "{json}");
+    assert_eq!(status, 500, "{json}");
+    assert_eq!(error_code(&json), "internal_error", "{json}");
     assert!(stored_provider(&server, "cf").await.is_none());
 }
 
-/// A create without the credentials of its kind is refused, and the
-/// row it would have written is not there afterwards (issue #432, R5
-/// and R9).
+/// A create without the credentials of its kind is an execution
+/// failure, and the row it would have written is not there afterwards
+/// (issue #453, R10).
 #[tokio::test]
-async fn a_dns_provider_create_without_the_credentials_of_its_kind_is_refused() {
+async fn a_dns_provider_create_without_the_credentials_of_its_kind_is_an_error() {
     let server = start_api().await;
     let body = serde_json::json!({ "name": "cf", "kind": "cloudflare" }).to_string();
     let (status, json) = server
         .call("POST", "/api/v1/dns_providers", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "dns_provider_invalid", "{json}");
+    assert_eq!(status, 500, "{json}");
+    assert_eq!(error_code(&json), "internal_error", "{json}");
     assert!(stored_provider(&server, "cf").await.is_none());
 }
 
@@ -404,9 +404,10 @@ async fn a_dns_provider_create_without_the_enabled_flag_is_enabled() {
     assert!(stored.enabled);
 }
 
-/// A refused write leaves the stored row alone (issue #432, R9).
+/// A field the write cannot apply safely keeps the stored row
+/// (issue #453, R9).
 #[tokio::test]
-async fn a_refused_dns_provider_write_leaves_the_stored_row_alone() {
+async fn a_dns_provider_kind_change_without_credentials_keeps_the_stored_row() {
     let server = start_api().await;
     let body = serde_json::json!({
         "name": "cf",
@@ -421,20 +422,20 @@ async fn a_refused_dns_provider_write_leaves_the_stored_row_alone() {
     assert_eq!(status, 201, "{json}");
 
     // The write changes the kind and does not bring the credentials the
-    // new kind needs.
+    // new kind needs. The stored kind and blob are kept and the write
+    // still answers 2xx.
     let body = serde_json::json!({ "kind": "tencent" }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/dns_providers/cf", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "dns_provider_invalid", "{json}");
+    assert_eq!(status, 200, "{json}");
     let stored = stored_provider(&server, "cf")
         .await
         .expect("the credential is stored");
     assert_eq!(
         stored.kind,
         pangolin_core::types::DnsProviderKind::Cloudflare,
-        "the refused write must not change the kind"
+        "the unusable kind change must not change the stored kind"
     );
     assert!(stored.enabled);
     assert_eq!(config_of(&stored)["api_token"], "the-secret");
@@ -810,6 +811,68 @@ async fn revoking_a_peer_block_is_idempotent() {
         .call("DELETE", "/api/v1/peer_blocks/example/203.0.113.7", b"")
         .await;
     assert_eq!(status, 200, "{json}");
+}
+
+/// The sync state is stored verbatim, reported by `GET /api/v1/instance`
+/// and advertised in `capabilities` (issue #453).
+#[tokio::test]
+async fn the_sync_state_is_stored_verbatim_and_reported_by_instance() {
+    let server = start_api().await;
+
+    // A node that holds no version reports empty strings.
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "");
+    assert_eq!(json["sync_version"], "");
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|c| c == "sync_state")),
+        "the capability is advertised: {json}"
+    );
+
+    // The node never parses or validates the pair.
+    let body = serde_json::json!({
+        "sync_epoch": "zz",
+        "sync_version": "not-a-token",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/sync_state", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "zz");
+    assert_eq!(json["sync_version"], "not-a-token");
+
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "zz");
+    assert_eq!(json["sync_version"], "not-a-token");
+}
+
+/// A missing or non-string commit field is stored as an empty string and
+/// still answers 200; a non-JSON body is `400 malformed_request`
+/// (issue #453).
+#[tokio::test]
+async fn sync_state_treats_missing_or_wrong_typed_fields_as_empty() {
+    let server = start_api().await;
+    let body = serde_json::json!({ "sync_epoch": "e1", "sync_version": "v1" }).to_string();
+    let (status, _) = server
+        .call("PUT", "/api/v1/sync_state", body.as_bytes())
+        .await;
+    assert_eq!(status, 200);
+
+    let body = serde_json::json!({ "sync_epoch": "e2", "sync_version": 7 }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/sync_state", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "e2");
+    assert_eq!(json["sync_version"], "");
+
+    let (status, json) = server.call("PUT", "/api/v1/sync_state", b"not json").await;
+    assert_eq!(status, 400, "{json}");
+    assert_eq!(error_code(&json), "malformed_request");
 }
 
 /// The node advertises the capability (issue #437, R16).

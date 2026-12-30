@@ -189,6 +189,10 @@ pub struct InstanceView {
     pub console_enabled: bool,
     /// The tunnel nodes registered with this gateway.
     pub tunnel_nodes: Vec<TunnelNodeView>,
+    /// The console's sync epoch, stored verbatim (issue #453).
+    pub sync_epoch: String,
+    /// The console's version token, stored verbatim (issue #453).
+    pub sync_version: String,
     /// The capabilities this API offers.
     pub capabilities: Vec<&'static str>,
 }
