@@ -881,13 +881,15 @@ async fn the_channel_dials_with_the_rotated_node_key() {
     );
 }
 
-/// A command the dashboard retries is answered with a conflict the
-/// second time — and the write of the first attempt is not undone.
+/// A command the dashboard retries succeeds the second time — the
+/// content write overwrites by natural key (issue #453) — and the
+/// write of the first attempt is not undone.
 ///
 /// The dashboard's timeout must not roll the node back: the create
-/// happened, and the retry says so (issue #262, R17).
+/// happened, and the retry answers 200 with the site still there
+/// (issue #262, R17).
 #[tokio::test]
-async fn a_retried_create_returns_conflict_and_the_dashboard_treats_it_as_success() {
+async fn a_retried_create_overwrites_and_the_dashboard_treats_it_as_success() {
     let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
     let node = start_node(dashboard.base_url(), "", ACCESS_TOKEN).await;
 
@@ -910,7 +912,7 @@ async fn a_retried_create_returns_conflict_and_the_dashboard_treats_it_as_succes
         .wait_for_result(REPORT_TIMEOUT)
         .await
         .expect("the node reports the result");
-    assert_eq!(second["status"], 409, "{second}");
+    assert_eq!(second["status"], 200, "{second}");
     assert_eq!(second["id"], "c-9");
 
     // The write of the first attempt is still there — the retry did

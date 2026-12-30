@@ -174,7 +174,7 @@ fn the_migration_applies_to_a_fresh_database() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(count, 25, "V1..V25 must be applied");
+    assert_eq!(count, 26, "V1..V26 must be applied");
 
     // The renamed column and the new tables are there.
     let cols: Vec<String> = conn
