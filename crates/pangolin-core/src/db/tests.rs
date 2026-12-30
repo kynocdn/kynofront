@@ -19,13 +19,14 @@ fn dt(s: &str) -> DateTime<Utc> {
 
 /// The `api_config` table carries exactly the columns of the
 /// outbound KynoCDN Console channel (issue #262, R10) — the node key and the
-/// access token (issue #366) — and no instance id any more (issue
-/// #364): the node id is the hostname, read at runtime.
+/// access token (issue #366), the sync state (issue #453) — and no
+/// instance id any more (issue #364): the node id is the hostname, read
+/// at runtime.
 ///
 /// The **order** of the columns is not pinned: SQLite appends a new
 /// column at the end of the table, so the physical order follows the
 /// append-only migrations. What matters is the set of columns — and
-/// that the row type carries exactly the same six.
+/// that the row type carries exactly the same eight.
 #[test]
 fn the_api_config_table_has_the_outbound_channel_columns() {
     let conn = make_conn();
@@ -44,6 +45,8 @@ fn the_api_config_table_has_the_outbound_channel_columns() {
             "console_enabled",
             "id",
             "node_key",
+            "sync_epoch",
+            "sync_version",
             "updated_at"
         ]
     );
@@ -72,7 +75,7 @@ fn the_api_config_migration_derives_the_console_state_from_the_existing_row() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
 
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert!(
@@ -95,7 +98,7 @@ fn the_api_config_migration_leaves_a_credential_less_row_unmanaged() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
 
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert!(
@@ -143,7 +146,7 @@ fn the_api_config_migration_writes_the_default_console_address() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
 
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert_eq!(
@@ -165,6 +168,49 @@ fn get_api_config_reads_any_non_zero_flag_as_enabled() {
         row.console_enabled,
         "a non-zero flag means the console manages it"
     );
+}
+
+/// The sync state lives in the `api_config` singleton (issue #453).
+///
+/// A commit survives an `upsert_api_config` call (the explicit column
+/// list must leave the pair alone) and a fresh connection to the same
+/// database (a process restart).
+#[test]
+fn set_sync_state_survives_an_upsert_and_a_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pangolin.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        let fresh = ensure_api_config(&conn).unwrap();
+        assert_eq!(fresh.sync_epoch, "", "a fresh database starts empty");
+        assert_eq!(fresh.sync_version, "", "a fresh database starts empty");
+
+        set_sync_state(&conn, "a1b2", "20261229-500").unwrap();
+        let mut row = get_api_config(&conn).unwrap().expect("the row exists");
+        row.console_api = "https://other.example.com/api/v1/".into();
+        upsert_api_config(&conn, &row).unwrap();
+    }
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        let row = get_api_config(&conn).unwrap().expect("the row survives");
+        assert_eq!(row.sync_epoch, "a1b2");
+        assert_eq!(row.sync_version, "20261229-500");
+        assert_eq!(row.console_api, "https://other.example.com/api/v1/");
+    }
+}
+
+/// A commit stores the epoch and the version token verbatim and seeds
+/// the `api_config` row when it does not exist yet (issue #453).
+#[test]
+fn set_sync_state_stores_the_pair_verbatim_and_seeds_the_row() {
+    let conn = make_conn();
+    assert!(get_api_config(&conn).unwrap().is_none());
+    set_sync_state(&conn, "zz", "not-a-token").unwrap();
+    let row = get_api_config(&conn).unwrap().expect("the row was seeded");
+    assert_eq!(row.sync_epoch, "zz");
+    assert_eq!(row.sync_version, "not-a-token");
 }
 
 /// The V16 migration keeps the instance id and drops the old
@@ -203,7 +249,7 @@ fn the_api_config_migration_keeps_the_instance_id_and_drops_the_hash() {
     // The row is read through the current row type, so the remaining
     // migrations are applied first: V19 drops the instance id, V20
     // drops the token and V21 adds the runtime mode.
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert_eq!(row.node_key, "", "the old hash cannot become the token");
     assert_eq!(
@@ -248,7 +294,7 @@ fn the_api_config_migration_drops_the_instance_id_and_keeps_the_channel_state() 
     // V20 drops the token and adds the node key — the old shared
     // secret is dead, so it is not carried over (issue #366). V21
     // adds the runtime mode (issue #371).
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
     let row = get_api_config(&conn).unwrap().expect("the row survived");
     assert_eq!(
         row.node_key, "",
@@ -276,7 +322,7 @@ fn the_api_config_migration_drops_the_token_and_adds_the_node_key() {
     )
     .unwrap();
 
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 24).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
 
     let mut stmt = conn.prepare("PRAGMA table_info(api_config)").unwrap();
     let columns: Vec<String> = stmt
@@ -514,15 +560,16 @@ fn schema_version_table_tracks_applied_migrations() {
     // registry for issue #378; V23 adds the log-retention columns
     // for issue #406; V24 renames the api_config console columns and
     // writes the default console address for issue #423; V25 adds the
-    // process log's retention column for issue #424.)
+    // process log's retention column for issue #424; V26 adds the
+    // console's sync epoch and version token for issue #453.)
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM refinery_schema_history", [], |r| {
             r.get(0)
         })
         .expect("refinery_schema_history must exist after migrate()");
     assert_eq!(
-        count, 25,
-        "expected V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22 + V23 + V24 + V25 to be applied"
+        count, 26,
+        "expected V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22 + V23 + V24 + V25 + V26 to be applied"
     );
 
     // Verify V2 is recorded.
@@ -1797,7 +1844,7 @@ fn the_v17_migration_upgrades_an_existing_row() {
     // The read reads the whole row, so the database has to be on
     // the latest schema — the later migrations do not touch the two
     // counters (issue #406, R1, issue #424, R1).
-    crate::embedded_migrations::run_migrations_up_to(&mut conn, 25).unwrap();
+    crate::embedded_migrations::run_migrations_up_to(&mut conn, 26).unwrap();
 
     let cfg = get_system_config(&conn).expect("the row survived");
     assert_eq!(cfg.provider, ProviderKey::Cloudflare);

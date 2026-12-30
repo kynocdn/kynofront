@@ -75,6 +75,8 @@ async fn start_api() -> ApiServer {
                 access_token: "the-test-access-token".into(),
                 console_api: "https://dash.example.com/api/v1/".into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -144,7 +146,7 @@ async fn a_site_is_created_read_back_and_deleted() {
 }
 
 #[tokio::test]
-async fn a_site_that_exists_is_a_conflict() {
+async fn a_site_that_exists_is_overwritten() {
     let server = start_api().await;
     let body = serde_json::json!({
         "name": "example",
@@ -153,24 +155,30 @@ async fn a_site_that_exists_is_a_conflict() {
     .to_string();
     let (status, _) = server.call("POST", "/api/v1/sites", body.as_bytes()).await;
     assert_eq!(status, 201);
+    let body = serde_json::json!({
+        "name": "example",
+        "backend": "http://127.0.0.1:9090",
+    })
+    .to_string();
     let (status, json) = server.call("POST", "/api/v1/sites", body.as_bytes()).await;
-    assert_eq!(status, 409, "{json}");
-    assert_eq!(error_code(&json), "site_exists");
+    assert_eq!(status, 200, "{json}");
+    let (status, json) = server.call("GET", "/api/v1/sites/example", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["backend"], "http://127.0.0.1:9090",
+        "the second body wins: {json}"
+    );
 }
 
 #[tokio::test]
-async fn a_site_without_a_backend_is_refused() {
-    // The admin's own message, verbatim (issue #185, R11).
+async fn a_site_without_a_backend_is_an_error() {
+    // The site cannot be produced without a backend: an execution
+    // failure, not a contract violation (issue #453, R10).
     let server = start_api().await;
     let body = serde_json::json!({ "name": "example" }).to_string();
     let (status, json) = server.call("POST", "/api/v1/sites", body.as_bytes()).await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "backend_invalid");
-    assert_eq!(
-        json["error"]["message"],
-        "Enter the backend as host:port or a file path."
-    );
-    assert_eq!(json["error"]["field"], "backend");
+    assert_eq!(status, 500, "{json}");
+    assert_eq!(error_code(&json), "internal_error");
 }
 
 // ── The namespace ───────────────────────────────────────────────────────
@@ -233,18 +241,17 @@ async fn a_tun_never_echoes_its_token_but_returns_it_once() {
 
 // ── The write semantics ─────────────────────────────────────────────────
 
-/// The global configuration is **replaced** by a dashboard write
-/// (issue #273, R1).
-///
-/// The body is the desired state: a field it does not mention is
-/// cleared or falls back to its default.
+/// The global configuration is **merged** by a dashboard write
+/// (issue #453, R8): a field the body omits keeps the stored value.
 #[tokio::test]
-async fn the_system_config_is_replaced() {
+async fn the_system_config_is_merged() {
     let server = start_api().await;
-    // Set a value first.
+    // Set values first.
     let body = serde_json::json!({
         "provider": "cloudflare",
+        "pgl_headers_enabled": false,
         "client_ip_header": "CF-Connecting-IP",
+        "client_country_header": "CF-IPCountry",
     })
     .to_string();
     let (status, json) = server
@@ -254,26 +261,24 @@ async fn the_system_config_is_replaced() {
     assert_eq!(json["provider"], "cloudflare");
     assert_eq!(json["client_ip_header"], "CF-Connecting-IP");
 
-    // A second write that does not mention the header clears it.
+    // A second write that does not mention the headers keeps them.
     let body = serde_json::json!({ "provider": "cloudflare" }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/system_config", body.as_bytes())
         .await;
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["provider"], "cloudflare");
-    assert!(
-        json["client_ip_header"].is_null(),
-        "the header the body does not mention must be cleared: {json}"
-    );
-    assert_eq!(json["client_country_header"], serde_json::Value::Null);
-    assert_eq!(json["client_region_header"], serde_json::Value::Null);
     assert_eq!(
-        json["pgl_headers_enabled"], true,
-        "an omitted switch falls back to its default: {json}"
+        json["client_ip_header"], "CF-Connecting-IP",
+        "an omitted header keeps the stored value: {json}"
     );
     assert_eq!(
-        json["origin_guard_enabled"], false,
-        "an omitted switch falls back to its default: {json}"
+        json["client_country_header"], "CF-IPCountry",
+        "an omitted header keeps the stored value: {json}"
+    );
+    assert_eq!(
+        json["pgl_headers_enabled"], false,
+        "an omitted switch keeps the stored value: {json}"
     );
 }
 
@@ -306,15 +311,20 @@ async fn the_dashboard_push_stores_the_log_retention() {
     );
 }
 
-/// The push is a **full replace**: a body that does not mention the
-/// four log-retention fields resets them to the documented defaults
-/// (issue #406, R10).
+/// An omitted field keeps the stored value (issue #453, R8).
+///
+/// The console sends the ten fields it manages and omits
+/// `log_process_retention_days`: the local value survives the push.
 #[tokio::test]
-async fn a_dashboard_push_without_the_retention_resets_it() {
+async fn a_dashboard_push_without_the_retention_keeps_it() {
     let server = start_api().await;
     let body = serde_json::json!({
         "provider": "direct",
         "log_access_retention_days": 14,
+        "log_bot_retention_days": 21,
+        "log_referer_retention_days": 60,
+        "log_process_retention_days": 5,
+        "log_cleanup_interval_secs": 120,
     })
     .to_string();
     let (status, _json) = server
@@ -322,62 +332,84 @@ async fn a_dashboard_push_without_the_retention_resets_it() {
         .await;
     assert_eq!(status, 200);
 
-    // A body without the four fields resets them.
-    let body = serde_json::json!({ "provider": "direct" }).to_string();
+    // The ten fields the console sends, without
+    // `log_process_retention_days`.
+    let body = serde_json::json!({
+        "provider": "direct",
+        "pgl_headers_enabled": true,
+        "client_ip_header": null,
+        "client_country_header": null,
+        "client_region_header": null,
+        "origin_guard_enabled": false,
+        "log_access_retention_days": 14,
+        "log_bot_retention_days": 21,
+        "log_referer_retention_days": 60,
+        "log_cleanup_interval_secs": 120,
+    })
+    .to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/system_config", body.as_bytes())
         .await;
     assert_eq!(status, 200, "{json}");
-    assert_eq!(json["log_access_retention_days"], 7, "{json}");
-    assert_eq!(json["log_bot_retention_days"], 30, "{json}");
-    assert_eq!(json["log_referer_retention_days"], 30, "{json}");
-    assert_eq!(json["log_process_retention_days"], 30, "{json}");
-    assert_eq!(json["log_cleanup_interval_secs"], 3600, "{json}");
+    assert_eq!(
+        json["log_process_retention_days"], 5,
+        "the omitted local field keeps its stored value: {json}"
+    );
+    assert_eq!(json["log_access_retention_days"], 14, "{json}");
+    assert_eq!(json["log_bot_retention_days"], 21, "{json}");
+    assert_eq!(json["log_referer_retention_days"], 60, "{json}");
+    assert_eq!(json["log_cleanup_interval_secs"], 120, "{json}");
 }
 
-/// A body that carries a field the node does not know is still
-/// refused (issue #406, R11 — unchanged behaviour).
-///
-/// The refusal happens where the body is parsed: the DTO carries
-/// `deny_unknown_fields`, so the typo is caught before the write
-/// and answers `400 malformed_request`. The point of the rule is
-/// that the node does not silently ignore a field it does not know.
+/// A body that carries a field the node does not know is ignored with
+/// a warning (issue #453, R7).
 #[tokio::test]
-async fn a_system_config_with_an_unknown_field_is_refused() {
+async fn a_system_config_with_an_unknown_field_is_ignored() {
     let server = start_api().await;
-    let body = serde_json::json!({ "provider": "direct", "log_nonsense": 1 }).to_string();
+    let body = serde_json::json!({ "provider": "direct", "future_field": 1 }).to_string();
 
     let (status, json) = server
         .call("PUT", "/api/v1/system_config", body.as_bytes())
         .await;
 
-    assert_eq!(status, 400, "{json}");
-    assert_eq!(error_code(&json), "malformed_request");
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["provider"], "direct", "{json}");
     assert!(
-        json["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("log_nonsense"),
-        "the message names the field the dashboard got wrong: {json}"
+        json.get("future_field").is_none(),
+        "the unknown field is not echoed: {json}"
     );
+    let (status, json) = server.call("GET", "/api/v1/system_config", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["provider"], "direct", "{json}");
 }
-/// The provider has no "unset" member, so a body without one is
-/// refused (issue #273, R4).
+
+/// A body without a provider keeps the stored one (issue #453, R8).
 #[tokio::test]
-async fn a_system_config_without_a_provider_is_refused() {
+async fn a_system_config_without_a_provider_keeps_the_stored_one() {
     let server = start_api().await;
+    let body = serde_json::json!({ "provider": "cloudflare" }).to_string();
+    let (status, _) = server
+        .call("PUT", "/api/v1/system_config", body.as_bytes())
+        .await;
+    assert_eq!(status, 200);
+
     let body = serde_json::json!({ "pgl_headers_enabled": false }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/system_config", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "system_config_invalid");
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["provider"], "cloudflare",
+        "the stored provider is kept: {json}"
+    );
+    assert_eq!(json["pgl_headers_enabled"], false, "{json}");
 }
 
 /// The global origin guard may not be switched on for a provider that
-/// publishes no source-IP ranges (issue #273, R6).
+/// publishes no source-IP ranges; the unusable field keeps its stored
+/// value and the write still answers 2xx (issue #453, R9).
 #[tokio::test]
-async fn a_system_config_that_opens_the_guard_for_a_provider_without_ranges_is_refused() {
+async fn a_system_config_that_opens_the_guard_for_a_provider_without_ranges_keeps_it_off() {
     let server = start_api().await;
     let body = serde_json::json!({
         "provider": "direct",
@@ -387,14 +419,11 @@ async fn a_system_config_that_opens_the_guard_for_a_provider_without_ranges_is_r
     let (status, json) = server
         .call("PUT", "/api/v1/system_config", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "system_config_invalid");
-    assert!(
-        json["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("origin guard"),
-        "the message must be the one the admin form gives: {json}"
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["provider"], "direct", "{json}");
+    assert_eq!(
+        json["origin_guard_enabled"], false,
+        "the stored guard setting is kept: {json}"
     );
 }
 
@@ -467,58 +496,89 @@ async fn a_site_provider_of_the_registry_is_written() {
 }
 
 #[tokio::test]
-async fn an_unknown_site_provider_is_refused_with_the_registry_list() {
+async fn an_unknown_site_provider_keeps_the_stored_one() {
     let server = start_api().await;
     create_site(&server, "example").await;
+    let body = serde_json::json!({ "provider": "cloudfront" }).to_string();
+    let (status, _) = server
+        .call("PUT", "/api/v1/site_providers/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200);
+
     let body = serde_json::json!({ "provider": "bogus" }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/site_providers/example", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "provider_invalid");
-    let message = json["error"]["message"].as_str().unwrap_or_default();
-    assert!(message.contains("bogus"), "{message}");
-    // The message lists every provider of the registry.
-    for key in pangolin_core::ProviderKey::all() {
-        assert!(message.contains(key.as_str()), "{message}");
-    }
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["provider"], "cloudfront",
+        "the stored provider is kept: {json}"
+    );
+    let (status, json) = server
+        .call("GET", "/api/v1/site_providers/example", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["provider"], "cloudfront", "{json}");
 }
 
 #[tokio::test]
-async fn a_default_route_is_refused_as_a_manual_range() {
+async fn a_default_route_keeps_the_stored_manual_ranges() {
     // A default route matches every address — the guard's allowlist
-    // must never hold one.
+    // must never hold one. The write keeps the stored list and answers
+    // 2xx (issue #453, R9).
     let server = start_api().await;
     create_site(&server, "example").await;
+    let body = serde_json::json!({ "cidrs": ["1.2.3.0/24"] }).to_string();
+    let (status, _) = server
+        .call("PUT", "/api/v1/site_origin_allow/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200);
+
     let body = serde_json::json!({ "cidrs": ["0.0.0.0/0"] }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/site_origin_allow/example", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "cidr_default_route");
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["cidrs"],
+        serde_json::json!(["1.2.3.0/24"]),
+        "the stored list is unchanged: {json}"
+    );
 
-    // The site's list is untouched.
     let (status, json) = server
         .call("GET", "/api/v1/site_origin_allow/example", b"")
         .await;
     assert_eq!(status, 200, "{json}");
-    assert_eq!(json["cidrs"], serde_json::json!([]));
+    assert_eq!(json["cidrs"], serde_json::json!(["1.2.3.0/24"]));
 }
 
-/// The same bad input must answer the same way on both write paths:
-/// a dashboard branches on the code, never on the message.
+/// A default route keeps the stored list on both write paths
+/// (issue #453, R9).
 #[tokio::test]
-async fn a_default_route_is_refused_the_same_way_on_both_write_paths() {
+async fn a_default_route_keeps_the_stored_list_on_both_write_paths() {
     let server = start_api().await;
     create_site(&server, "example").await;
+    let body = serde_json::json!({ "cidrs": ["1.2.3.0/24"] }).to_string();
+    let (status, _) = server
+        .call("PUT", "/api/v1/site_origin_allow/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200);
+
     let body = serde_json::json!({ "origin_allow": ["0.0.0.0/0"] }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/site_providers/example", body.as_bytes())
         .await;
-    assert_eq!(status, 422, "{json}");
-    assert_eq!(error_code(&json), "cidr_default_route");
-    // The field names the input of **this** request's body.
-    assert_eq!(json["error"]["field"], "origin_allow");
+    assert_eq!(status, 200, "{json}");
+
+    let (status, json) = server
+        .call("GET", "/api/v1/site_origin_allow/example", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["cidrs"],
+        serde_json::json!(["1.2.3.0/24"]),
+        "the stored list is unchanged: {json}"
+    );
 }
 
 #[tokio::test]
@@ -532,8 +592,20 @@ async fn a_reputation_key_is_kept_and_can_be_cleared() {
     assert_eq!(json["has_abuseipdb_api_key"], true);
     assert_eq!(json["has_crowdsec_api_key"], false);
 
-    // A write that mentions nothing keeps the key — the credential
-    // exception of the replace semantics (issue #273, R3).
+    // A write that mentions nothing keeps the stored fields
+    // (issue #453, R8).
+    let body = serde_json::json!({
+        "enabled": true,
+        "evidence_policy": "strict",
+        "abuseipdb_api_key": "key-1",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/badbots_config", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["evidence_policy"], "strict", "{json}");
+
     let body = serde_json::json!({ "enabled": false }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/badbots_config", body.as_bytes())
@@ -542,8 +614,8 @@ async fn a_reputation_key_is_kept_and_can_be_cleared() {
     assert_eq!(json["has_abuseipdb_api_key"], true);
     assert_eq!(json["enabled"], false);
     assert_eq!(
-        json["evidence_policy"], "lenient",
-        "an omitted policy falls back to its default: {json}"
+        json["evidence_policy"], "strict",
+        "an omitted policy keeps the stored value: {json}"
     );
 
     // `null` clears it.
@@ -669,7 +741,7 @@ async fn the_reputation_config_reports_its_two_versions() {
 }
 
 #[tokio::test]
-async fn an_unknown_field_is_refused() {
+async fn an_unknown_field_is_ignored() {
     let server = start_api().await;
     let body = serde_json::json!({
         "name": "example",
@@ -678,8 +750,8 @@ async fn an_unknown_field_is_refused() {
     })
     .to_string();
     let (status, json) = server.call("POST", "/api/v1/sites", body.as_bytes()).await;
-    assert_eq!(status, 400, "{json}");
-    assert_eq!(error_code(&json), "malformed_request");
+    assert_eq!(status, 201, "{json}");
+    assert_eq!(json["name"], "example");
 }
 
 // ── The instance and the logs ───────────────────────────────────────────
@@ -708,6 +780,20 @@ async fn the_instance_describes_the_node() {
         "the dashboard address is gone: {json}"
     );
     assert!(json["capabilities"].is_array(), "{json}");
+    assert_eq!(
+        json["sync_epoch"], "",
+        "a node with no committed version reports an empty epoch: {json}"
+    );
+    assert_eq!(
+        json["sync_version"], "",
+        "a node with no committed version reports an empty token: {json}"
+    );
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|c| c == "sync_state")),
+        "sync_state is advertised as a capability: {json}"
+    );
 }
 
 #[tokio::test]
@@ -866,16 +952,35 @@ async fn an_ip_rule_is_deleted_by_its_natural_key() {
 }
 
 #[tokio::test]
-async fn a_per_site_write_for_a_site_that_does_not_exist_is_refused() {
-    // The sub-resource tables carry no foreign key, so an orphan row
-    // would attach itself to a site of that name created later.
+async fn a_per_site_write_for_a_site_that_does_not_exist_is_written() {
+    // The console writes a per-site sub-resource without requiring the
+    // site to exist; an orphan row is accepted (issue #453, R6).
     let server = start_api().await;
     let body = serde_json::json!({ "enabled": true }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/site_rate_limits/nope", body.as_bytes())
         .await;
-    assert_eq!(status, 404, "{json}");
-    assert_eq!(error_code(&json), "site_not_found");
+    assert_eq!(status, 200, "{json}");
+
+    let body = serde_json::json!({ "bots": ["gptbot"] }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/site_rate_limit_bots/nope", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["bots"], serde_json::json!(["gptbot"]));
+
+    let body = serde_json::json!({ "provider": "direct" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/site_providers/nope", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let body = serde_json::json!({ "cidrs": ["1.2.3.0/24"] }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/site_origin_allow/nope", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["cidrs"], serde_json::json!(["1.2.3.0/24"]));
 }
 
 // ── The DNS provider credentials are keyed by their name (issue #432) ─────
@@ -946,4 +1051,521 @@ async fn a_dns_provider_put_creates_the_credential_the_node_does_not_hold() {
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["name"], "cf");
     assert_eq!(json["has_api_token"], true);
+}
+
+// ── The staged sync write contract (issue #453) ─────────────────────────
+
+/// A PUT of a resource that is not there creates it (issue #453, R5).
+#[tokio::test]
+async fn put_creates_the_resource_the_node_does_not_hold() {
+    let server = start_api().await;
+
+    let body = serde_json::json!({ "backend": "http://127.0.0.1:8080" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/sites/new-site", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let (status, json) = server.call("GET", "/api/v1/sites/new-site", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["name"], "new-site");
+
+    let body = serde_json::json!({ "site_name": "new-site" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/domains/new.example", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let (status, json) = server.call("GET", "/api/v1/domains/new.example", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["site_name"], "new-site");
+
+    let body = serde_json::json!({ "enabled": true }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/tun/new-tun", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let (status, json) = server.call("GET", "/api/v1/tun/new-tun", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["name"], "new-tun");
+}
+
+/// Overwriting a tunnel without a token keeps the stored token, so its
+/// clients do not lose their connection (issue #453, R5).
+#[tokio::test]
+async fn a_tun_overwrite_keeps_the_stored_token() {
+    let server = start_api().await;
+    let body = serde_json::json!({ "name": "office" }).to_string();
+    let (status, json) = server.call("POST", "/api/v1/tun", body.as_bytes()).await;
+    assert_eq!(status, 201, "{json}");
+    let token = json["token"]
+        .as_str()
+        .expect("the created tunnel returns its token")
+        .to_string();
+
+    // A second POST overwrites by name and carries no token.
+    let body = serde_json::json!({ "name": "office", "enabled": false }).to_string();
+    let (status, json) = server.call("POST", "/api/v1/tun", body.as_bytes()).await;
+    assert_eq!(status, 200, "{json}");
+    assert!(
+        json.get("token").is_none(),
+        "an overwrite must not return a fresh token: {json}"
+    );
+    assert_eq!(json["tun"]["has_token"], true, "{json}");
+
+    let db = server.app.db.lock().await;
+    assert!(
+        pangolin_core::db::auth_tun(&db, "office", &token)
+            .expect("the lookup")
+            .is_some(),
+        "the stored token survives the overwrite"
+    );
+}
+
+/// A write that names a site or DNS credential the node does not hold
+/// is stored as given (issue #453, R5).
+#[tokio::test]
+async fn a_domain_write_stores_references_the_node_does_not_hold() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "domain": "dangling.example",
+        "site_name": "ghost-site",
+        "dns_provider": "ghost-provider",
+        "challenge_kind": "dns-01",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/domains", body.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+
+    // An unknown challenge kind keeps the stored one.
+    let body = serde_json::json!({ "challenge_kind": "nonsense" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/domains/dangling.example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let (status, json) = server
+        .call("GET", "/api/v1/domains/dangling.example", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["site_name"], "ghost-site", "{json}");
+    assert_eq!(json["dns_provider"], "ghost-provider", "{json}");
+    assert_eq!(json["challenge_kind"], "dns-01", "{json}");
+}
+
+/// A body with an extra field answers 2xx on every content write
+/// endpoint (issue #453, R7).
+#[tokio::test]
+async fn a_content_write_with_unknown_fields_is_accepted_everywhere() {
+    let server = start_api().await;
+    let cases: Vec<(&str, &str, &str)> = vec![
+        (
+            "POST",
+            "/api/v1/sites",
+            r#"{"name":"example","backend":"http://127.0.0.1:8080","future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/sites/example",
+            r#"{"enabled":true,"future_field":1}"#,
+        ),
+        (
+            "POST",
+            "/api/v1/domains",
+            r#"{"domain":"example.com","site_name":"example","future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/domains/other.example",
+            r#"{"site_name":"example","future_field":1}"#,
+        ),
+        (
+            "POST",
+            "/api/v1/dns_providers",
+            r#"{"name":"cf","kind":"cloudflare","api_token":"t","future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/dns_providers/cf",
+            r#"{"api_token":"t2","future_field":1}"#,
+        ),
+        (
+            "POST",
+            "/api/v1/tun",
+            r#"{"name":"office","future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/tun/office",
+            r#"{"enabled":false,"future_field":1}"#,
+        ),
+        (
+            "POST",
+            "/api/v1/ip_rules",
+            r#"{"scope":"global","kind":"whitelist","cidr":"1.2.3.0/24","future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/site_rate_limits/example",
+            r#"{"enabled":true,"future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/site_rate_limit_bots/example",
+            r#"{"bots":["gptbot"],"future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/site_providers/example",
+            r#"{"provider":"direct","future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/site_origin_allow/example",
+            r#"{"cidrs":["1.2.3.0/24"],"future_field":1}"#,
+        ),
+        ("PUT", "/api/v1/system_config", r#"{"future_field":1}"#),
+        (
+            "PUT",
+            "/api/v1/badbots_config",
+            r#"{"enabled":true,"future_field":1}"#,
+        ),
+        (
+            "PUT",
+            "/api/v1/sync_state",
+            r#"{"sync_epoch":"e","sync_version":"v","future_field":1}"#,
+        ),
+    ];
+    for (method, path, body) in cases {
+        let (status, json) = server.call(method, path, body.as_bytes()).await;
+        assert!(
+            (200..300).contains(&status),
+            "{method} {path} must answer 2xx, got {status}: {json}"
+        );
+    }
+}
+
+/// A wrong JSON type or an unknown enum value keeps the stored value
+/// while the other fields of the body still apply (issue #453, R9).
+#[tokio::test]
+async fn a_wrong_json_type_or_unknown_enum_keeps_the_stored_value() {
+    let server = start_api().await;
+    create_site(&server, "example").await;
+    let body = serde_json::json!({
+        "host_mode": "backend",
+        "backend": "http://127.0.0.1:8080",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/sites/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["host_mode"], "backend", "{json}");
+
+    let body = serde_json::json!({
+        "host_mode": "nonsense",
+        "backend": "http://x",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/sites/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["host_mode"], "backend",
+        "an unknown enum keeps the stored value: {json}"
+    );
+    assert_eq!(
+        json["backend"], "http://x",
+        "the other usable field is applied: {json}"
+    );
+
+    let body = serde_json::json!({
+        "enabled": "not-a-bool",
+        "backend": "http://y",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/sites/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["enabled"], true,
+        "a wrong JSON type keeps the stored value: {json}"
+    );
+    assert_eq!(json["backend"], "http://y", "{json}");
+}
+
+/// An unparseable tunnel expiry keeps the stored expiry (issue #453,
+/// R9).
+#[tokio::test]
+async fn an_unparseable_tunnel_expiry_keeps_the_stored_one() {
+    let server = start_api().await;
+    let body = serde_json::json!({
+        "name": "office",
+        "expires_at": "2030-01-01T00:00:00Z",
+    })
+    .to_string();
+    let (status, json) = server.call("POST", "/api/v1/tun", body.as_bytes()).await;
+    assert_eq!(status, 201, "{json}");
+    let (status, stored) = server.call("GET", "/api/v1/tun/office", b"").await;
+    assert_eq!(status, 200, "{stored}");
+
+    let body = serde_json::json!({ "expires_at": "not-a-date" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/tun/office", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let (status, json) = server.call("GET", "/api/v1/tun/office", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["expires_at"], stored["expires_at"],
+        "the stored expiry is unchanged: {json}"
+    );
+}
+
+/// An unsafe bot id keeps the stored bot list and answers 2xx
+/// (issue #453, R9).
+#[tokio::test]
+async fn an_unsafe_bot_id_keeps_the_stored_bot_list() {
+    let server = start_api().await;
+    create_site(&server, "example").await;
+    let body = serde_json::json!({ "bots": ["gptbot"] }).to_string();
+    let (status, _) = server
+        .call(
+            "PUT",
+            "/api/v1/site_rate_limit_bots/example",
+            body.as_bytes(),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    let body = serde_json::json!({ "bots": ["gptbot", "../evil"] }).to_string();
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/site_rate_limit_bots/example",
+            body.as_bytes(),
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(
+        json["bots"],
+        serde_json::json!(["gptbot"]),
+        "the stored list is unchanged: {json}"
+    );
+    let (status, json) = server
+        .call("GET", "/api/v1/site_rate_limit_bots/example", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["bots"], serde_json::json!(["gptbot"]));
+}
+
+/// An absent field on a per-site sub-resource keeps the stored value
+/// (issue #453, R8).
+#[tokio::test]
+async fn an_absent_field_keeps_the_stored_per_site_fields() {
+    let server = start_api().await;
+    create_site(&server, "example").await;
+
+    let body = serde_json::json!({ "enabled": true, "req_limit": 10 }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/site_rate_limits/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let body = serde_json::json!({ "req_limit": 20 }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/site_rate_limits/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["policy"]["enabled"], true, "{json}");
+    assert_eq!(json["policy"]["req_limit"], 20, "{json}");
+    assert_eq!(json["policy"]["req_window_secs"], 60, "{json}");
+
+    let body = serde_json::json!({
+        "provider": "cloudfront",
+        "client_ip_header": "CF-Connecting-IP",
+    })
+    .to_string();
+    let (status, _) = server
+        .call("PUT", "/api/v1/site_providers/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200);
+    let body = serde_json::json!({ "country_header": "CF-IPCountry" }).to_string();
+    let (status, json) = server
+        .call("PUT", "/api/v1/site_providers/example", body.as_bytes())
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["provider"], "cloudfront", "{json}");
+    assert_eq!(json["client_ip_header"], "CF-Connecting-IP", "{json}");
+    assert_eq!(json["country_header"], "CF-IPCountry", "{json}");
+}
+
+/// A content write that cannot produce or store the resource answers
+/// 5xx; only a non-JSON body answers 400 malformed_request
+/// (issue #453, R10).
+#[tokio::test]
+async fn a_content_write_that_cannot_produce_the_resource_is_an_error() {
+    let server = start_api().await;
+
+    let body = serde_json::json!({ "backend": "http://127.0.0.1:8080" }).to_string();
+    let (status, json) = server.call("POST", "/api/v1/sites", body.as_bytes()).await;
+    assert_eq!(status, 500, "{json}");
+    assert_eq!(error_code(&json), "internal_error", "{json}");
+
+    let body = serde_json::json!({
+        "scope": "global",
+        "kind": "whitelist",
+        "cidr": "not-a-cidr",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/ip_rules", body.as_bytes())
+        .await;
+    assert_eq!(status, 500, "{json}");
+    assert_eq!(error_code(&json), "internal_error", "{json}");
+
+    let (status, json) = server
+        .call("PUT", "/api/v1/system_config", b"not json")
+        .await;
+    assert_eq!(status, 400, "{json}");
+    assert_eq!(error_code(&json), "malformed_request", "{json}");
+}
+
+/// DELETE of a resource the node does not hold is idempotent
+/// (issue #453, R11).
+#[tokio::test]
+async fn a_delete_of_an_unknown_site_is_a_success() {
+    let server = start_api().await;
+    let (status, json) = server.call("DELETE", "/api/v1/sites/not-there", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["deleted"], true, "{json}");
+}
+
+/// The commit persists the epoch and version verbatim and the instance
+/// reports them (issue #453, R1, R2, R4, R13).
+#[tokio::test]
+async fn the_sync_state_is_committed_and_reported_by_the_instance() {
+    let server = start_api().await;
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/sync_state",
+            br#"{"sync_epoch":"a1b2","sync_version":"20261229-500"}"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "a1b2", "{json}");
+    assert_eq!(json["sync_version"], "20261229-500", "{json}");
+
+    // The node never parses, validates or rewrites the pair.
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/sync_state",
+            br#"{"sync_epoch":"zz","sync_version":"not-a-token"}"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "zz", "{json}");
+    assert_eq!(json["sync_version"], "not-a-token", "{json}");
+
+    let (status, json) = server.call("PUT", "/api/v1/sync_state", b"not json").await;
+    assert_eq!(status, 400, "{json}");
+    assert_eq!(error_code(&json), "malformed_request", "{json}");
+}
+
+/// A fresh database reports empty sync state (issue #453, R2, R3).
+#[tokio::test]
+async fn a_fresh_database_reports_empty_sync_state() {
+    let server = start_api().await;
+    {
+        let db = server.app.db.lock().await;
+        db.execute("DELETE FROM api_config", [])
+            .expect("clear the api_config row");
+    }
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "", "{json}");
+    assert_eq!(json["sync_version"], "", "{json}");
+}
+
+/// The committed pair survives a process restart (issue #453, R1, R3).
+#[tokio::test]
+async fn a_sync_state_commit_survives_a_restart() {
+    let server = start_api().await;
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/sync_state",
+            br#"{"sync_epoch":"a1b2","sync_version":"20261229-500"}"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{json}");
+
+    let ApiServer {
+        app,
+        state,
+        _dir: dir,
+    } = server;
+    drop(state);
+    drop(app);
+
+    let db_path = dir.path().join("pangolin.db");
+    let mut config = pangolin_core::Config::default();
+    config.log.bot.dir = dir.path().join("logs/bots");
+    config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
+    config.log.referer.dir = dir.path().join("logs/referers");
+    let app = Arc::new(
+        App::new(
+            db_path.to_str().expect("utf8"),
+            config,
+            CertManager::default(),
+        )
+        .expect("App::new"),
+    );
+    let state = ApiState::new(app.clone(), api::protocol::signature::dashboard_key());
+    let server = ApiServer {
+        app,
+        state,
+        _dir: dir,
+    };
+    let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["sync_epoch"], "a1b2", "{json}");
+    assert_eq!(json["sync_version"], "20261229-500", "{json}");
+}
+
+/// Commands are applied in arrival order: a batch whose site write
+/// precedes its domain write attaches the domain to that site
+/// (issue #453, R12).
+#[tokio::test]
+async fn a_site_written_before_its_domain_is_attached() {
+    let server = start_api().await;
+    let site = serde_json::json!({
+        "name": "ordered",
+        "backend": "http://127.0.0.1:8080",
+    })
+    .to_string();
+    let (status, json) = server.call("POST", "/api/v1/sites", site.as_bytes()).await;
+    assert_eq!(status, 201, "{json}");
+    let domain = serde_json::json!({
+        "domain": "ordered.example",
+        "site_name": "ordered",
+    })
+    .to_string();
+    let (status, json) = server
+        .call("POST", "/api/v1/domains", domain.as_bytes())
+        .await;
+    assert_eq!(status, 201, "{json}");
+    let (status, json) = server
+        .call("GET", "/api/v1/domains/ordered.example", b"")
+        .await;
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["site_name"], "ordered", "{json}");
 }

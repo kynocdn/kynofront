@@ -97,6 +97,8 @@ async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> No
                 // The node dials the dashboard, so it is a cluster
                 // node (issue #371).
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -879,13 +881,15 @@ async fn the_channel_dials_with_the_rotated_node_key() {
     );
 }
 
-/// A command the dashboard retries is answered with a conflict the
-/// second time — and the write of the first attempt is not undone.
+/// A command the dashboard retries succeeds the second time — the
+/// content write overwrites by natural key (issue #453) — and the
+/// write of the first attempt is not undone.
 ///
 /// The dashboard's timeout must not roll the node back: the create
-/// happened, and the retry says so (issue #262, R17).
+/// happened, and the retry answers 200 with the site still there
+/// (issue #262, R17).
 #[tokio::test]
-async fn a_retried_create_returns_conflict_and_the_dashboard_treats_it_as_success() {
+async fn a_retried_create_overwrites_and_the_dashboard_treats_it_as_success() {
     let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
     let node = start_node(dashboard.base_url(), "", ACCESS_TOKEN).await;
 
@@ -908,7 +912,7 @@ async fn a_retried_create_returns_conflict_and_the_dashboard_treats_it_as_succes
         .wait_for_result(REPORT_TIMEOUT)
         .await
         .expect("the node reports the result");
-    assert_eq!(second["status"], 409, "{second}");
+    assert_eq!(second["status"], 200, "{second}");
     assert_eq!(second["id"], "c-9");
 
     // The write of the first attempt is still there — the retry did
@@ -1202,6 +1206,8 @@ async fn cluster_node_with_a_certificate(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1310,6 +1316,8 @@ async fn cluster_node_with_a_domain(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1375,6 +1383,8 @@ async fn cluster_node_without_the_identifiers_domain(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1586,6 +1596,8 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
                 console_api: dashboard.base_url().into(),
                 // The node is a standalone node — and it does not dial.
                 console_enabled: false,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1707,6 +1719,8 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )
@@ -1973,6 +1987,8 @@ async fn cluster_node_with_an_expired_covering_certificate(
                 access_token: ACCESS_TOKEN.into(),
                 console_api: dashboard.base_url().into(),
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )

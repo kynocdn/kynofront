@@ -133,6 +133,8 @@ async fn seed(app: &Arc<App>, console_api: &str) {
                 // The node dials the KynoCDN Console, so it is a cluster node
                 // (issue #371).
                 console_enabled: true,
+                sync_epoch: String::new(),
+                sync_version: String::new(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         )

@@ -9,7 +9,7 @@ use http_body_util::Full;
 use crate::{App, redirect_response};
 use pangolin_core::types::Tun;
 
-use super::helpers::{generate_token, parse_datetime};
+use super::helpers::{TunNameError, generate_token, parse_datetime, validate_tun_name};
 use super::pages::{render_create_page_with_error, render_edit_page_with_error};
 use crate::i18n::Lang;
 use crate::routes::helpers::{bad_request_page, parse_form};
@@ -46,19 +46,15 @@ pub fn parse_tun_form(
 ) -> Result<TunForm, String> {
     // The name is the primary key, so it is only checked when the row
     // is created — an edit cannot change it.
-    if existing.is_none() {
-        if name.is_empty() {
-            return Err(lang.t("tunnels.error.name_required").into_owned());
+    if existing.is_none()
+        && let Err(err) = validate_tun_name(name)
+    {
+        return Err(match err {
+            TunNameError::Required => lang.t("tunnels.error.name_required"),
+            TunNameError::TooLong => lang.t("tunnels.error.name_too_long"),
+            TunNameError::Charset => lang.t("tunnels.error.name_charset"),
         }
-        if name.len() > 64 {
-            return Err(lang.t("tunnels.error.name_too_long").into_owned());
-        }
-        if !name
-            .chars()
-            .all(|c| c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' || c == '-')
-        {
-            return Err(lang.t("tunnels.error.name_charset").into_owned());
-        }
+        .into_owned());
     }
 
     let token = params.get("token").cloned().filter(|t| !t.is_empty());
