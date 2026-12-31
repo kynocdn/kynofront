@@ -1,30 +1,30 @@
 Package: kyno-front
-Version: 0.0.14-1
+Version: 0.0.15-1
 Architecture: arm64
 Maintainer: KynoFront maintainers <noreply@github.com>
 Installed-Size: 32012
 Depends: libc6 (>= 2.34), ca-certificates
-Filename: pool/main/k/kyno-front/kyno-front_0.0.14-1_arm64.deb
-Size: 15331122
-MD5sum: e684c0f5a60d8a754c2600eee549a324
-SHA1: 02e4549ca0647933d3bedf839c59a15ef805580a
-SHA256: 6f42a97607d700be2a638f613d3fb654298abdc679b8a9515a6ae781ed99cc86
+Filename: pool/main/k/kyno-front/kyno-front_0.0.15-1_arm64.deb
+Size: 15326584
+MD5sum: d0b676132775be258dba2758ca2bb935
+SHA1: bfba355bf997c8b691549a43b1fbadc31d918b9c
+SHA256: 611234651937afbab4dd8e871852fa6db3393484ff89e3b907ab19f1e1ebe503
 Section: net
 Priority: optional
 Homepage: https://github.com/kynocdn/kynofront
 Description: KynoFront gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting
 
 Package: kyno-tun
-Version: 0.0.14-1
+Version: 0.0.15-1
 Architecture: arm64
 Maintainer: KynoFront maintainers <noreply@github.com>
-Installed-Size: 4875
+Installed-Size: 4879
 Depends: libc6 (>= 2.34), ca-certificates
-Filename: pool/main/k/kyno-tun/kyno-tun_0.0.14-1_arm64.deb
-Size: 2412264
-MD5sum: 8e3209c9c98142262e28a8de1ebdfed9
-SHA1: 316aec1ba65227b2781c730e80cc4f846dd5c60d
-SHA256: 59f14836999d4c05c6855dacf176cbc2379be1d94d74d9bfbee715538b6d4f45
+Filename: pool/main/k/kyno-tun/kyno-tun_0.0.15-1_arm64.deb
+Size: 2413500
+MD5sum: 8a2c5392f43083f2682e08626c6e96da
+SHA1: 83cbf8080d4a71336c95fd7c8bd05c0ae3010845
+SHA256: 6baacee9a5762d4c33fcd02e1c70ff6838d39c8e12a9c5127775f86cf17adb51
 Section: net
 Priority: optional
 Homepage: https://github.com/kynocdn/kynofront
