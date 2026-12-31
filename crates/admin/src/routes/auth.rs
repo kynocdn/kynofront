@@ -38,11 +38,11 @@ pub async fn render_login(next: Option<&str>, lang: Lang) -> http::Result<Respon
 }
 
 /// Whether `a` and `b` are the same secret, without revealing where they
-/// differ or how long the configured one is.
+/// differ.
 ///
-/// Both sides are hashed so the fold always runs over 32 bytes: a
-/// length check or a short-circuit would leak the secret's shape
-/// through timing (issue #468).
+/// Both sides are hashed so the fold always runs over 32 bytes, with no
+/// length comparison or short-circuit (issue #468). Hashing itself still
+/// costs one block per 64 bytes of each input.
 fn secret_eq(a: &str, b: &str) -> bool {
     let da = Sha256::digest(a.as_bytes());
     let db = Sha256::digest(b.as_bytes());

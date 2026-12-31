@@ -182,7 +182,9 @@ The admin listener itself is plain HTTP. The login sets the
 `kynofront_session` and `kynofront_csrf` cookies — and the logout expires
 them — with the `Secure` attribute when the TLS terminator in front of
 the listener sends `X-Forwarded-Proto: https` (the first element of the
-header decides, case-insensitively). A terminator that does not send the
+header decides, case-insensitively; the terminator must overwrite a
+client-supplied header rather than append to it, so a request cannot
+choose the deciding element). A terminator that does not send the
 header gets no `Secure`: the browser also sends that cookie over a
 plain-HTTP request to the same host, which is what an attacker who can
 inject one needs to capture it. Configure the terminator to send the

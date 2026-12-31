@@ -46,8 +46,9 @@ use templates::NotFoundTemplate;
 ///
 /// The admin listener is plain HTTP inside the process, so the request
 /// itself cannot say whether the browser's connection was encrypted.
-/// The terminator says it in `X-Forwarded-Proto`; a chain appends, so
-/// the first element is the connection the browser used.
+/// The terminator says it in `X-Forwarded-Proto`; the first element
+/// decides, so the terminator must overwrite a client-supplied header
+/// rather than append to it.
 fn is_https(forwarded_proto: Option<&str>) -> bool {
     forwarded_proto
         .and_then(|v| v.split(',').next())
