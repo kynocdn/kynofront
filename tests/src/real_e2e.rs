@@ -1603,6 +1603,37 @@ async fn real_e2e_static_file_percent_encoded_path() {
     assert_eq!(resp.body, b"hello world".to_vec());
 }
 
+/// A request path with a dot-prefixed directory is refused before the
+/// file backend joins it with the document root, so `.git` inside a
+/// site root is not served while ordinary files still are.
+#[tokio::test]
+async fn real_e2e_static_file_rejects_dot_prefixed_path_component() {
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
+        let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
+        let conn = Connection::open(db_path).expect("open db");
+        seed_site(&conn, "static-site", &backend);
+        seed_domain(&conn, "static.example.com", "static-site");
+
+        let static_dir = db_path.parent().unwrap().join("data").join("static");
+        let git_dir = static_dir.join(".git");
+        std::fs::create_dir_all(&git_dir).expect("mkdir .git");
+        std::fs::write(static_dir.join("index.html"), b"<h1>ok</h1>").expect("write index.html");
+        std::fs::write(git_dir.join("config"), b"[core]\n").expect("write config");
+    })
+    .await;
+
+    let addr = format!("127.0.0.1:{}", front.http_port);
+    let refused =
+        raw_request_raw(&addr, "static.example.com", "GET", "/.git/config", b"", &[]).await;
+    assert_eq!(refused.status, 403, "front log:\n{}", front.log_string());
+    assert_ne!(refused.body, b"[core]\n".to_vec());
+
+    let served = raw_request_raw(&addr, "static.example.com", "GET", "/index.html", b"", &[]).await;
+    assert_eq!(served.status, 200, "front log:\n{}", front.log_string());
+    assert_eq!(served.body, b"<h1>ok</h1>".to_vec());
+}
+
 /// A conditional GET that carries the `ETag` of the representation is
 /// answered with a 304.
 #[tokio::test]
