@@ -745,7 +745,7 @@ the gateway does.
 | The index file | — | takes part in the conditional request like any other file |
 | A `Range` header | RFC 9110 §14.1, §14.2 | only GET has one; see the table below |
 | `If-Range` | RFC 9110 §13.1.5 | a validator that does not match makes the gateway ignore the range and send the whole representation |
-| The path | RFC 3986 §6.2.2.2, nginx's `ngx_http_parse_complex_uri` | percent-decoded **before** the guards run on it; an illegal escape, an encoded slash (`%2F`) and an encoded NUL (`%00`) are a 400; `..` and hidden files are still refused after the decoding |
+| The path | RFC 3986 §6.2.2.2, nginx's `ngx_http_parse_complex_uri` | percent-decoded **before** the guards run on it; an illegal escape, an encoded slash (`%2F`) and an encoded NUL (`%00`) are a 400; `..` is refused, and any dot-prefixed path component (`.git`, `.env`, …) is refused with a 403 before any filesystem call — except `.well-known` as the **first** component, which is served; a component that is exactly `.` names the directory itself and is allowed; the document root's own path is not checked |
 | The decoded path | — | has to be valid UTF-8: the gateway names its files in UTF-8, and bytes that are not a UTF-8 string name no file it can serve (nginx, which works on bytes, serves them) |
 | `+` in the path | nginx's `plus_in_uri` | stays a `+` — it only means a space in a query string |
 | The errors | RFC 9110 §15 | `text/plain; charset=utf-8` with a correct `Content-Length`, and **no** `Connection` header: the header is hop-by-hop (RFC 9113 §8.2.2 forbids it in an h2 response) and the connection belongs to the transport |
@@ -779,7 +779,7 @@ The errors the backend synthesises are:
 | 400 | `Bad Request: encoded slash in path` |
 | 400 | `Bad Request: invalid percent-encoding in path` |
 | 400 | `Bad Request: NUL byte in path` |
-| 403 | `Forbidden: hidden file` |
+| 403 | `Forbidden: hidden path` |
 | 404 | `Not Found` |
 | 405 | `Method Not Allowed` (with `Allow: GET, HEAD`) |
 | 416 | `Range Not Satisfiable` (with `Content-Range: bytes */<length>`) |
@@ -831,7 +831,7 @@ published crate's own unit tests.
 | I-6  | `parse_backend_to_target` round-trips every `parse_backend` case | `parse_backend_to_target_roundtrips` |
 | I-7  | The `CONNECT <host>:<port>` instruction round-trips, and the tun's `OK` / `ERR` reply decodes | `connect_instruction_roundtrips`, `connect_reply_roundtrips` (in the published `pangolin-tun` crate) |
 | I-8  | `serve_file_target` rejects `..` segments | `serve_file_rejects_traversal` |
-| I-9  | `serve_file_target` rejects hidden files | `serve_file_rejects_hidden` |
+| I-9  | `serve_file_target` refuses any request path with a dot-prefixed component with 403 `Forbidden: hidden path` before touching the filesystem — whether or not the path exists — with `.well-known` allowed only as the first component and a lone `.` allowed; a dot-prefixed document root still serves | `serve_file_rejects_hidden`, `serve_file_rejects_dot_prefixed_directory_component`, `serve_file_rejects_nested_dot_prefixed_component`, `serve_file_rejects_encoded_dot_prefixed_directory`, `serve_file_rejects_absent_dot_prefixed_component`, `serve_file_serves_well_known_as_first_component`, `serve_file_rejects_well_known_after_first_component`, `serve_file_allows_single_dot_component`, `serve_file_allows_dot_prefixed_document_root`, `real_e2e_static_file_rejects_dot_prefixed_path_component` |
 | I-10 | `serve_file_target` returns 404 on missing | `serve_file_404_on_missing` |
 | I-11 | `serve_file_target` returns index.html for `/` | `serve_file_index_html` |
 | I-12 | `serve_file_target` returns 304 on ETag match | `serve_file_etag_304` |
@@ -862,7 +862,7 @@ published crate's own unit tests.
 | I-37 | A `file://` answer answers the `Range` header the way RFC 9110 §14 defines it, and honours `If-Range` (§8.3) | `serve_file_range`, `serve_file_range_unsatisfiable_is_416`, `serve_file_range_invalid_is_416`, `serve_file_range_suffix`, `serve_file_range_end_is_clamped`, `serve_file_range_unknown_unit_is_ignored`, `serve_file_range_on_empty_file_is_ignored`, `serve_file_range_is_ignored_for_head`, `serve_file_range_is_ignored_when_etag_matches`, `serve_file_if_range_match_applies_range`, `serve_file_if_range_mismatch_ignores_range`, `real_e2e_static_file_range_not_satisfiable` |
 | I-38 | A HEAD on a `file://` backend carries the headers of the GET and no body, and does not read the file | `serve_file_head_has_no_body`, `serve_file_head_content_length_matches_get`, `real_e2e_static_file_head` |
 | I-39 | A `file://` backend serves GET and HEAD only; every other method gets a 405 that carries `Allow: GET, HEAD` | `serve_file_method_not_allowed`, `real_e2e_static_file_method_not_allowed` |
-| I-40 | The path of a `file://` request is percent-decoded **before** the guards run on it: an illegal escape, an encoded slash and an encoded NUL are a 400, the decoded path has to be valid UTF-8, and `..` and hidden files are still refused | `serve_file_decodes_percent_escapes`, `serve_file_rejects_encoded_traversal`, `serve_file_rejects_encoded_slash`, `serve_file_rejects_invalid_percent_escape`, `serve_file_rejects_nul_byte`, `serve_file_rejects_a_non_utf8_path`, `serve_file_hidden_file_after_decoding_is_forbidden`, `real_e2e_static_file_percent_encoded_path` |
+| I-40 | The path of a `file://` request is percent-decoded **before** the guards run on it: an illegal escape, an encoded slash and an encoded NUL are a 400, the decoded path has to be valid UTF-8, and `..` and dot-prefixed path components are still refused with 403 `Forbidden: hidden path` (with `.well-known` allowed only as the first component) | `serve_file_decodes_percent_escapes`, `serve_file_rejects_encoded_traversal`, `serve_file_rejects_encoded_slash`, `serve_file_rejects_invalid_percent_escape`, `serve_file_rejects_nul_byte`, `serve_file_rejects_a_non_utf8_path`, `serve_file_hidden_file_after_decoding_is_forbidden`, `serve_file_rejects_encoded_dot_prefixed_directory`, `real_e2e_static_file_percent_encoded_path` |
 | I-41 | A `file://` error carries no `Connection` header, and the 304 carries the same `Cache-Control` as the 200 | `serve_file_errors_carry_no_connection_header`, `serve_file_304_carries_cache_control` |
 | I-42 | The access log carries the status the **client** received: a file the gateway cannot open is a 500 the log knows about, not a 500 only the client sees | `a_file_body_that_cannot_be_opened_becomes_a_500`, `access_log_file_backend_reports_the_status_the_client_got` |
 | I-43 | The transport does not change the answer: an HTTP/3 request comes out of the gateway with the same status code, the same body and the same `Kyno-*` gateway headers as the HTTP/1.1 request for the same site | `real_e2e_http3_matches_the_h1_response` |

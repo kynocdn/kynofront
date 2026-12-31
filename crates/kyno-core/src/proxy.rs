@@ -620,7 +620,8 @@ impl ResponseBody {
 ///   - Percent-decode the request path, then join it with
 ///     `doc_root`.
 ///   - Reject any `..` segment (path traversal guard).
-///   - Reject hidden files (basename starting with `.`).
+///   - Reject any dot-prefixed path component (`.well-known` is allowed
+///     as the first component only; a lone `.` names the directory).
 ///   - Directory request → try `index.html` then `index.htm`.
 ///   - 404 on missing (no `try_files` fallback).
 ///   - 304 on `If-None-Match` (ETag) / `If-Modified-Since` (mtime).
@@ -674,6 +675,13 @@ async fn serve_file_target_impl(request: &HttpRequest, doc_root: &std::path::Pat
         return error_response(400, "Bad Request: path contains '..'");
     }
 
+    // Dot-prefixed path guard: refuse before joining with doc_root
+    // and before any filesystem call, so the answer does not depend
+    // on whether the hidden path exists (issue #470).
+    if has_hidden_component(&decoded) {
+        return error_response(403, "Forbidden: hidden path");
+    }
+
     // Join with doc_root.
     let rel = decoded.trim_start_matches('/');
     let fs_path = if rel.is_empty() {
@@ -686,7 +694,7 @@ async fn serve_file_target_impl(request: &HttpRequest, doc_root: &std::path::Pat
     // Every `stat` the request needs happens in one go, on the
     // blocking pool: the worker thread must not wait on the disk
     // (issue #332).
-    let resolved = match tokio::task::spawn_blocking({
+    let (path, meta) = match tokio::task::spawn_blocking({
         let fs_path = fs_path.clone();
         move || resolve_file(&fs_path)
     })
@@ -695,20 +703,6 @@ async fn serve_file_target_impl(request: &HttpRequest, doc_root: &std::path::Pat
         Ok(Ok(resolved)) => resolved,
         Ok(Err(e)) => return e.into_response(),
         Err(e) => return error_response(500, &format!("metadata error: {e}")),
-    };
-
-    let (path, meta) = match resolved {
-        Resolved::File { path, meta } => {
-            // The hidden-file guard applies to the requested path,
-            // and only when that path **is** a file: the directory
-            // branch answered before it (the behaviour the gateway
-            // has always had).
-            if is_hidden_file(&path) {
-                return error_response(403, "Forbidden: hidden file");
-            }
-            (path, meta)
-        }
-        Resolved::Index { path, meta } => (path, meta),
     };
 
     let mime = mime_guess::from_path(&path)
@@ -815,21 +809,6 @@ async fn serve_file_target_impl(request: &HttpRequest, doc_root: &std::path::Pat
     }
 }
 
-/// The file a request resolves to.
-enum Resolved {
-    /// The requested path is a file.
-    File {
-        path: PathBuf,
-        meta: std::fs::Metadata,
-    },
-    /// The requested path is a directory and its index file was
-    /// found.
-    Index {
-        path: PathBuf,
-        meta: std::fs::Metadata,
-    },
-}
-
 /// Why a path did not resolve.
 enum ResolveError {
     /// Nothing is there.
@@ -852,14 +831,11 @@ impl ResolveError {
 ///
 /// Every `stat` the request needs happens here, so the caller can
 /// run the whole resolution on the blocking pool in one go.
-fn resolve_file(fs_path: &std::path::Path) -> Result<Resolved, ResolveError> {
+fn resolve_file(fs_path: &std::path::Path) -> Result<(PathBuf, std::fs::Metadata), ResolveError> {
     match std::fs::metadata(fs_path) {
         Ok(meta) => {
             if !meta.is_dir() {
-                return Ok(Resolved::File {
-                    path: fs_path.to_path_buf(),
-                    meta,
-                });
+                return Ok((fs_path.to_path_buf(), meta));
             }
             match index_file(fs_path) {
                 Some(resolved) => Ok(resolved),
@@ -874,25 +850,32 @@ fn resolve_file(fs_path: &std::path::Path) -> Result<Resolved, ResolveError> {
 }
 
 /// The index file of `dir`: `index.html`, then `index.htm`.
-fn index_file(dir: &std::path::Path) -> Option<Resolved> {
+fn index_file(dir: &std::path::Path) -> Option<(PathBuf, std::fs::Metadata)> {
     for name in ["index.html", "index.htm"] {
         let candidate = dir.join(name);
         if let Ok(meta) = std::fs::metadata(&candidate) {
-            return Some(Resolved::Index {
-                path: candidate,
-                meta,
-            });
+            return Some((candidate, meta));
         }
     }
     None
 }
 
-/// Whether `path` names a hidden file (a basename starting with a
-/// dot).
-fn is_hidden_file(path: &std::path::Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|name| name.starts_with('.'))
+/// Whether `decoded` names a dot-prefixed component the backend must not serve.
+///
+/// `.well-known` is the one exception, and only as the first component:
+/// `security.txt`, `apple-app-site-association` and friends live there and
+/// are public by design. A component that is exactly `.` names the
+/// directory itself and exposes nothing.
+fn has_hidden_component(decoded: &str) -> bool {
+    decoded
+        .split('/')
+        .filter(|component| !component.is_empty())
+        .enumerate()
+        .any(|(index, component)| {
+            component.len() > 1
+                && component.starts_with('.')
+                && !(index == 0 && component == ".well-known")
+        })
 }
 
 /// Why a request path does not decode.

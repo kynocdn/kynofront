@@ -885,6 +885,132 @@ async fn serve_file_hidden_file_after_decoding_is_forbidden() {
     assert!(resp.status_line.starts_with("403"));
 }
 
+/// A request path with a dot-prefixed directory is refused before the
+/// path is joined, so `/.git/config` never reaches the file system.
+#[tokio::test]
+async fn serve_file_rejects_dot_prefixed_directory_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let git_dir = dir.path().join(".git");
+    std::fs::create_dir_all(&git_dir).expect("mkdir .git");
+    std::fs::write(git_dir.join("config"), b"[core]\n").expect("write config");
+    let req = mk("GET", "/.git/config", &[], &[]);
+    let resp = serve_file_target(&req, dir.path()).await;
+    assert_eq!(resp.status_line, "403 Forbidden: hidden path");
+    assert_eq!(body_bytes(&resp), b"Forbidden: hidden path");
+    assert_ne!(body_bytes(&resp), b"[core]\n");
+}
+
+/// A dot-prefixed component is refused wherever it appears, not only
+/// as the basename.
+#[tokio::test]
+async fn serve_file_rejects_nested_dot_prefixed_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hidden = dir.path().join("a").join(".hidden");
+    std::fs::create_dir_all(&hidden).expect("mkdir a/.hidden");
+    std::fs::write(hidden.join("b.txt"), b"secret").expect("write b.txt");
+    let req = mk("GET", "/a/.hidden/b.txt", &[], &[]);
+    let resp = serve_file_target(&req, dir.path()).await;
+    assert_eq!(resp.status_line, "403 Forbidden: hidden path");
+    assert_ne!(body_bytes(&resp), b"secret");
+}
+
+/// The dot-prefixed guard runs on the **decoded** path: an encoded
+/// `g` or dot does not bypass it.
+#[tokio::test]
+async fn serve_file_rejects_encoded_dot_prefixed_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let git_dir = dir.path().join(".git");
+    std::fs::create_dir_all(&git_dir).expect("mkdir .git");
+    std::fs::write(git_dir.join("config"), b"[core]\n").expect("write config");
+    for target in ["/.%67it/config", "/%2Egit/config"] {
+        let req = mk("GET", target, &[], &[]);
+        let resp = serve_file_target(&req, dir.path()).await;
+        assert_eq!(
+            resp.status_line, "403 Forbidden: hidden path",
+            "the target {target:?} must be refused"
+        );
+        assert_ne!(body_bytes(&resp), b"[core]\n");
+    }
+}
+
+/// The refusal does not depend on whether the hidden path exists:
+/// `/.env` answers 403 even when the file is absent (was 404).
+#[tokio::test]
+async fn serve_file_rejects_absent_dot_prefixed_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let req = mk("GET", "/.env", &[], &[]);
+    let resp = serve_file_target(&req, dir.path()).await;
+    assert_eq!(resp.status_line, "403 Forbidden: hidden path");
+}
+
+/// `.well-known` is served as the first path component.
+#[tokio::test]
+async fn serve_file_serves_well_known_as_first_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let well_known = dir.path().join(".well-known");
+    std::fs::create_dir_all(&well_known).expect("mkdir .well-known");
+    std::fs::write(
+        well_known.join("security.txt"),
+        b"Contact: mailto:sec@example.com",
+    )
+    .expect("write security.txt");
+    let req = mk("GET", "/.well-known/security.txt", &[], &[]);
+    let resp = serve_file_target(&req, dir.path()).await;
+    assert_eq!(resp.status_line, "200 OK");
+    assert_eq!(body_bytes(&resp), b"Contact: mailto:sec@example.com");
+}
+
+/// `.well-known` nested deeper in the tree is refused like any other
+/// dot-prefixed component.
+#[tokio::test]
+async fn serve_file_rejects_well_known_after_first_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let well_known = dir.path().join("a").join(".well-known");
+    std::fs::create_dir_all(&well_known).expect("mkdir a/.well-known");
+    std::fs::write(well_known.join("security.txt"), b"secret").expect("write security.txt");
+    let req = mk("GET", "/a/.well-known/security.txt", &[], &[]);
+    let resp = serve_file_target(&req, dir.path()).await;
+    assert_eq!(resp.status_line, "403 Forbidden: hidden path");
+    assert_ne!(body_bytes(&resp), b"secret");
+}
+
+/// A component that is exactly `.` names the directory itself and is
+/// not refused.
+#[tokio::test]
+async fn serve_file_allows_single_dot_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.html"), b"<h1>hi</h1>").expect("write index.html");
+    let a_dir = dir.path().join("a");
+    std::fs::create_dir_all(&a_dir).expect("mkdir a");
+    std::fs::write(a_dir.join("b.html"), b"<p>ok</p>").expect("write b.html");
+    for (target, expected) in [
+        ("/./index.html", b"<h1>hi</h1>".as_slice()),
+        ("/a/./b.html", b"<p>ok</p>".as_slice()),
+    ] {
+        let req = mk("GET", target, &[], &[]);
+        let resp = serve_file_target(&req, dir.path()).await;
+        assert_eq!(
+            resp.status_line, "200 OK",
+            "the target {target:?} must be served"
+        );
+        assert_eq!(body_bytes(&resp), expected);
+    }
+}
+
+/// The document root's own path is not checked: a `.build` directory
+/// in it does not make the site unservable.
+#[tokio::test]
+async fn serve_file_allows_dot_prefixed_document_root() {
+    let base = tempfile::tempdir().expect("tempdir");
+    let doc_root = base.path().join(".build");
+    std::fs::create_dir_all(&doc_root).expect("mkdir .build");
+    std::fs::write(doc_root.join("a.txt"), b"hello").expect("write a.txt");
+    let req = mk("GET", "/a.txt", &[], &[]);
+    let resp = serve_file_target(&req, &doc_root).await;
+    assert_eq!(resp.status_line, "200 OK");
+    assert_eq!(body_bytes(&resp), b"hello");
+}
+
 // ── The body ──────────────────────────────────────────────────
 
 /// A body that is bigger than the threshold is streamed: the reader
