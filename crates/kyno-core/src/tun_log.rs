@@ -107,7 +107,7 @@ pub struct TunLogEntry {
     /// The machine-readable classification of a failure.
     ///
     /// One of [`error_kind`]'s spellings, or one of
-    /// [`TunErrorKind`](crate::types::TunErrorKind)'s five handshake
+    /// [`TunErrorKind`](crate::types::TunErrorKind)'s four handshake
     /// spellings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<String>,
