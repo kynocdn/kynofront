@@ -1243,7 +1243,7 @@ pub struct TunProcess {
 impl TunProcess {
     /// Spawn `kyno-tun` pointing at the given front instance.
     /// Waits for the transport session to come up before returning
-    /// (the tun logs "tun X connected to front ... over <transport>" on
+    /// (the tun logs "tun X connected to ngx ... over <transport>" on
     /// success; if the auth fails the log captures the rejection).
     ///
     /// The tun uses its default transport selector (`auto`): it tries
@@ -1383,11 +1383,11 @@ gateways:
         cmd.env("TUN_LOCK_DIR", &lock_dir);
         let (child, log, log_tasks) = spawn_with_log_capture(cmd);
 
-        // The tun's own "connected to front ... over <transport>" log is
+        // The tun's own "connected to ngx ... over <transport>" log is
         // the cleanest readiness signal — it fires AFTER the
         // transport session is up (the WebSocket upgrade succeeded, or
         // the QUIC handshake and the AUTH control line both went
-        // through). Earlier we waited for "connected to front", which
+        // through). Earlier we waited for "connected to ngx", which
         // fires after the TCP/WS handshake but before the yamux
         // open-stream exchange — on cold CI runners that gap is
         // enough for the test's first request to race ahead and hit
@@ -1409,15 +1409,15 @@ gateways:
         // observed warm-cache local finish of <1s.
         let deadline = Instant::now() + Duration::from_secs(15);
         // One session per entry: the tun is ready when every entry
-        // has logged its own "connected to front".
+        // has logged its own "connected to ngx".
         let wanted = gateways.len();
         loop {
             let log_s = String::from_utf8_lossy(&log.lock().unwrap()).into_owned();
-            if log_s.matches("connected to front").count() >= wanted {
+            if log_s.matches("connected to ngx").count() >= wanted {
                 break;
             }
             // Legacy fallback for older tun builds that don't log the
-            // "connected to front" marker. Keep this so a freshly-built
+            // "connected to ngx" marker. Keep this so a freshly-built
             // test crate running against an old `bin/kyno-tun` still
             // finds the tun ready.
             if log_s.contains("yamux session live") {

@@ -1084,7 +1084,7 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
     let tun = TunProcess::start_with_transport(&front, "office", "test-token", "quic").await;
 
     // Wait for the **gateway** to report the session before the
-    // handshake. The tun's own "connected to front" line fires on the
+    // handshake. The tun's own "connected to ngx" line fires on the
     // AUTH reply, which the gateway sends *before* it registers the
     // session — and the ALPN decision reads the registered transport.
     // Without this wait the handshake could land in that window, see

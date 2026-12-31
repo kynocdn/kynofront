@@ -1669,7 +1669,7 @@ async fn real_e2e_tunnel_full() {
     let tun = TunProcess::start(&front, "office", "test-token").await;
     let log = tun.log_string();
     assert!(
-        log.contains("connected to front"),
+        log.contains("connected to ngx"),
         "tun did not complete WS upgrade + auth. log:\n{}",
         log
     );
@@ -1723,11 +1723,11 @@ async fn real_e2e_two_sessions_of_one_tunnel_node_coexist() {
     let first = TunProcess::start(&front, "office", "test-token").await;
     let second = TunProcess::start(&front, "office", "test-token").await;
     assert!(
-        first.log_string().contains("connected to front"),
+        first.log_string().contains("connected to ngx"),
         "the first tun did not connect"
     );
     assert!(
-        second.log_string().contains("connected to front"),
+        second.log_string().contains("connected to ngx"),
         "the second tun did not connect"
     );
 

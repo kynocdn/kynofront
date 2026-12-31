@@ -193,7 +193,7 @@ async fn read_stream(
 
 /// Wait until the gateway has **registered** the tun's session.
 ///
-/// The tun's own "connected to front" line fires before the gateway
+/// The tun's own "connected to ngx" line fires before the gateway
 /// registers the session — the gateway answers the tun's handshake
 /// first — so a test that depends on the tun being *usable* has to
 /// wait for the gateway's own line.
