@@ -54,6 +54,10 @@ fn secret_eq(a: &str, b: &str) -> bool {
 }
 
 /// Handle POST /admin/login form submission.
+///
+/// An empty configured password refuses every login: the form's empty
+/// password would otherwise compare equal to it and open a session
+/// with no credential configured.
 pub async fn handle_login(
     app: &App,
     sessions: &SessionStore,
@@ -81,9 +85,12 @@ pub async fn handle_login(
         }
     }
 
+    let configured = app.config.admin.password.as_str();
+    let password_configured = !configured.is_empty();
     let username_ok = secret_eq(&form_username, &app.config.admin.username);
-    let password_ok = secret_eq(&form_password, &app.config.admin.password);
-    if username_ok & password_ok {
+    let password_ok = secret_eq(&form_password, configured);
+    let credentials_ok = password_configured & username_ok & password_ok;
+    if credentials_ok {
         let (token, csrf) = sessions.create_session(&form_username).await;
         let redirect_to = i18n::sanitize_next(Some(&form_next));
         let mut resp = Response::new(Full::new(Buf::from("Redirecting...")));

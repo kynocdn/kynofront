@@ -176,7 +176,7 @@ server. Two things follow from that:
 | ----------- | -------- | ---------------- | -------- | ----- |
 | `addr`      | `string` | `0.0.0.0:9081`   | no       | Full `host:port` string for the admin HTTP server. Override to `127.0.0.1:9081` for local-only access. A hostname is accepted: the gateway resolves it and takes the first answer, the same way `kyno-front --check` validates it. |
 | `username`  | `string` | `admin`          | no       | HTTP basic auth user. |
-| `password`  | `string` | `admin`          | no       | HTTP basic auth password. **Security**: stored in plaintext in `front.yml`; use `FRONT_ADMIN__PASSWORD` env var to avoid committing secrets. Restrict port 9081 access via firewall (`ufw` / `iptables`) if exposing to untrusted networks. |
+| `password`  | `string` | `admin`          | no       | HTTP basic auth password. **An empty value makes every login fail** (for example `password: ""` or `FRONT_ADMIN__PASSWORD=""`), so the operator has to set a non-empty one. **Security**: stored in plaintext in `front.yml`; use `FRONT_ADMIN__PASSWORD` env var to avoid committing secrets. Restrict port 9081 access via firewall (`ufw` / `iptables`) if exposing to untrusted networks. |
 
 The admin listener itself is plain HTTP. The login sets the
 `kynofront_session` and `kynofront_csrf` cookies — and the logout expires
