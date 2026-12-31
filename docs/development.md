@@ -620,6 +620,18 @@ cargo test --features integration -p kyno-integration-tests real_e2e_tunnel
 binary or to Pebble. Without it, those tests are filtered out
 (quietly — no error).
 
+A proxy in the environment breaks the KynoDash tier on its own. The
+node's subscription is an SSE stream, and `reqwest` sends it through
+`HTTP_PROXY`/`HTTPS_PROXY`: a proxy that buffers the stream leaves the
+node waiting for a command that never arrives, and the `api_e2e`
+tests fail with "the node reports the result" while the rest of the
+suite is green. Exclude the loopback address from the proxy —
+`reqwest` honours `NO_PROXY`, so the exemption is enough:
+
+```bash
+NO_PROXY=127.0.0.1,localhost make test-e2e
+```
+
 When you change only one crate, scope clippy to that crate:
 
 ```bash
