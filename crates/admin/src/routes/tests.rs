@@ -80,6 +80,7 @@ async fn the_admin_anonymous_surface_is_the_status_endpoints() {
             method,
             None,
             None,
+            None,
             Bytes::new(),
             Bytes::new(),
         )
@@ -119,6 +120,7 @@ async fn the_login_page_and_its_assets_stay_anonymous() {
             &sessions,
             path,
             "GET",
+            None,
             None,
             None,
             Bytes::new(),

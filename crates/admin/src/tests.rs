@@ -46,3 +46,17 @@ fn the_csrf_token_is_stripped_of_anything_that_would_break_out() {
     );
     assert!(html.contains(r#"value="abcscript""#), "{html}");
 }
+
+/// Only the first `X-Forwarded-Proto` element decides whether the
+/// cookies are `Secure`, case-insensitively (issue #468).
+#[test]
+fn the_forwarded_proto_decision_reads_the_first_element() {
+    assert!(is_https(Some("https")));
+    assert!(is_https(Some("HTTPS")));
+    assert!(is_https(Some("https, http")));
+    assert!(is_https(Some(" https , http ")));
+    assert!(!is_https(Some("http")));
+    assert!(!is_https(Some("http, https")));
+    assert!(!is_https(Some("")));
+    assert!(!is_https(None));
+}

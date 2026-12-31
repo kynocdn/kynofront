@@ -241,6 +241,67 @@ async fn login_correct_sets_cookies() {
     assert!(has_csrf, "missing kynofront_csrf cookie");
 }
 
+/// The session and CSRF cookies are `Secure` when the terminator in
+/// front of the admin listener says the browser used https, and not
+/// otherwise (issue #468).
+#[tokio::test]
+async fn login_cookies_follow_the_forwarded_protocol() {
+    let front = start_front().await;
+
+    let client = new_client_no_redirect();
+    let resp = client
+        .post(&front.admin_url("/login"))
+        .header("X-Forwarded-Proto", "https")
+        .form(&[("username", "admin"), ("password", "admin")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 302);
+    let secure: Vec<_> = resp
+        .headers()
+        .get_all("set-cookie")
+        .into_iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(
+        secure.len(),
+        2,
+        "expected session and CSRF cookies: {secure:?}"
+    );
+    for cookie in &secure {
+        assert!(
+            cookie.contains("; Secure"),
+            "cookie must be Secure: {cookie}"
+        );
+    }
+
+    let client = new_client_no_redirect();
+    let resp = client
+        .post(&front.admin_url("/login"))
+        .form(&[("username", "admin"), ("password", "admin")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 302);
+    let plain: Vec<_> = resp
+        .headers()
+        .get_all("set-cookie")
+        .into_iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(
+        plain.len(),
+        2,
+        "expected session and CSRF cookies: {plain:?}"
+    );
+    for cookie in &plain {
+        assert!(
+            !cookie.contains("Secure"),
+            "cookie must not be Secure: {cookie}"
+        );
+    }
+}
+
 // ── §5 — The overview page renders after login ──────────────────────────────
 //
 // The nav entry and the page itself are both called "Overview" (issue

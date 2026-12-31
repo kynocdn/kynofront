@@ -463,9 +463,11 @@ async fn handle_request(
     // because HTMX hx-vals sends the CSRF token in the DELETE
     // request body.
     //
-    // The browser's language preference is read before the body is
-    // consumed: the request is gone once the body has been taken.
+    // The browser's language preference and the terminator's protocol
+    // are read before the body is consumed: the request is gone once
+    // the body has been taken.
     let accept_language = header_value(&req, "accept-language");
+    let forwarded_proto = header_value(&req, "x-forwarded-proto");
     let body = if matches!(method.as_str(), "GET" | "HEAD") {
         vec![]
     } else {
@@ -499,6 +501,7 @@ async fn handle_request(
         &method,
         cookie.as_deref(),
         accept_language.as_deref(),
+        forwarded_proto.as_deref(),
         Bytes::from(body),
         Bytes::from(merged),
     )

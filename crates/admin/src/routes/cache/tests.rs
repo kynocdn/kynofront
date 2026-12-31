@@ -91,6 +91,7 @@ async fn the_cache_page_needs_a_session() {
         "GET",
         None,
         None,
+        None,
         Bytes::new(),
         Bytes::new(),
     )
@@ -124,6 +125,7 @@ async fn the_cache_entries_fragment_needs_a_session() {
         "GET",
         None,
         None,
+        None,
         Bytes::new(),
         Bytes::new(),
     )
@@ -150,6 +152,7 @@ async fn the_purge_needs_a_session() {
         &sessions,
         "/cache/purge",
         "POST",
+        None,
         None,
         None,
         Bytes::new(),
@@ -182,13 +185,14 @@ async fn the_purge_needs_a_csrf_token() {
     let (_dir, app) = make_test_app();
     let sessions = crate::state::SessionStore::default();
     let (token, _csrf) = sessions.create_session("admin").await;
-    let cookie = crate::state::make_session_cookie(&token);
+    let cookie = crate::state::make_session_cookie(&token, false);
     let resp = crate::handle(
         app,
         &sessions,
         "/cache/purge",
         "POST",
         Some(&cookie),
+        None,
         None,
         Bytes::new(),
         Bytes::from_static(b"scope=entry&digest=00"),
