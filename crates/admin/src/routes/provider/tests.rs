@@ -112,6 +112,31 @@ async fn the_provider_view_reports_the_header_trust_state() {
     );
 }
 
+/// R10: the error re-render folds the submitted manual ranges even when
+/// the form carries no provider override (`parsed.over == None`).
+#[tokio::test]
+async fn the_error_rerender_folds_submitted_manual_ranges_without_an_override() {
+    let (_dir, app) = make_test_app();
+    let mut cfg = (*app.system_config.load_full()).clone();
+    cfg.provider = ProviderKey::CustomLb;
+    app.system_config.store(Arc::new(cfg));
+
+    let params = form(&[("origin_allow", "203.0.113.0/24\nnot-a-cidr")]);
+    let parsed = parse_site_provider(&params, Lang::En);
+    assert!(parsed.over.is_none(), "no provider override was submitted");
+    assert!(parsed.error.is_some(), "the malformed CIDR is reported");
+    assert!(parsed.origin_allow_present);
+
+    let view = provider_view_from_submitted(&app, None, &parsed).await;
+    assert_eq!(view.header_trust, "verified");
+    assert!(
+        !view.allowlist_empty,
+        "the submitted manual ranges are part of the effective allowlist"
+    );
+    assert_eq!(view.manual_range_count, 1);
+    assert_eq!(view.origin_allow, "203.0.113.0/24\nnot-a-cidr");
+}
+
 fn form(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs
         .iter()

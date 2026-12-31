@@ -556,6 +556,24 @@ pub fn provider_header_trust_state(
     }
 }
 
+/// Resolve the global defaults plus the site override and fold the
+/// manual ranges into the effective config. Shared by the stored view
+/// and the error re-render so the trust state and the empty-allowlist
+/// hint see the same effective allowlist.
+fn effective_provider_config(
+    global: &GlobalProviderConfig,
+    over: &SiteProviderOverride,
+    ranges: &[String],
+) -> SiteProviderConfig {
+    let mut effective = global.resolve(over);
+    for cidr in ranges {
+        if let Err(e) = effective.manual_ranges.insert(cidr) {
+            log::warn!("site provider view: invalid manual range {cidr:?}: {e}");
+        }
+    }
+    effective
+}
+
 /// The provider view of a site, built from an explicit override and
 /// the manual ranges.
 ///
@@ -567,15 +585,7 @@ async fn provider_view_for(
     over: SiteProviderOverride,
     ranges: Vec<String>,
 ) -> crate::templates::sites::SiteProviderView {
-    let mut effective = global.resolve(&over);
-    // The stored manual ranges are part of the effective allowlist:
-    // the trust state and the guard's empty-allowlist hint both need
-    // them (the override alone carries no ranges).
-    for cidr in &ranges {
-        if let Err(e) = effective.manual_ranges.insert(cidr) {
-            log::warn!("site provider view: invalid manual range {cidr:?}: {e}");
-        }
-    }
+    let effective = effective_provider_config(&global, &over, &ranges);
     let (range_count, last_fetch) = provider_range_state(app, effective.provider).await;
     // The published table, read once — a provider without ranges
     // answers with the shared empty set (issue #331).
@@ -634,18 +644,14 @@ pub async fn provider_view_from_submitted(
     view.origin_guard = parsed.submitted.origin_guard.clone();
     view.origin_allow = parsed.submitted.origin_allow.clone();
 
-    // The effective state is recomputed from the parsed override —
-    // but only when the parse succeeded. Otherwise the stored view's
-    // effective state is the honest answer.
-    if let Some(over) = &parsed.over {
+    // The effective state is recomputed from the submitted values. An
+    // absent override is not a parse failure: it means the form inherits
+    // every provider default, while its manual ranges still apply.
+    if parsed.over.is_some() || parsed.origin_allow_present {
         let global_cfg = app.system_config.load_full();
         let global = GlobalProviderConfig::from_system_config(&global_cfg);
-        let mut effective = global.resolve(over);
-        for cidr in &parsed.manual_ranges {
-            if let Err(e) = effective.manual_ranges.insert(cidr) {
-                log::warn!("site provider view: invalid manual range {cidr:?}: {e}");
-            }
-        }
+        let over = parsed.over.clone().unwrap_or_default();
+        let effective = effective_provider_config(&global, &over, &parsed.manual_ranges);
         let (range_count, last_fetch) = provider_range_state(app, effective.provider).await;
         let published = app.provider_ranges.load_full();
         let provider_ranges = ranges_for(&published, effective.provider);

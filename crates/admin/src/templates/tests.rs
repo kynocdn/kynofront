@@ -21,6 +21,7 @@ use super::settings::ConsoleStatusView;
 use super::settings::LogDirsView;
 use super::settings::LogRetentionView;
 use crate::i18n::Lang;
+use crate::templates::sites::SiteProviderView;
 use askama::Template;
 use chrono::{Duration, Utc};
 use kyno_core::ChannelState;
@@ -1904,6 +1905,66 @@ fn the_edit_domain_form_scoped_to_a_site_returns_to_that_site() {
         !hrefs.iter().any(|href| href == "/domains"),
         "the scoped form must not leave for the global list: {main}"
     );
+}
+
+/// The site form renders the provider-header trust hint for each
+/// non-`direct` state and hides it for `direct` (issue #465, R10).
+#[test]
+fn the_site_form_shows_the_provider_header_trust_hint() {
+    fn render(effective_provider: &str, header_trust: &str) -> String {
+        SitesNewTemplate {
+            site: None,
+            action: "create",
+            error: None,
+            field_error: None,
+            active_nav: "sites",
+            tunnels: Vec::new(),
+            rate_limit: RateLimitPolicy::default(),
+            known_bots: Vec::new(),
+            rate_limit_bots: Default::default(),
+            provider_view: SiteProviderView {
+                effective_provider: effective_provider.to_string(),
+                header_trust: header_trust.to_string(),
+                ..Default::default()
+            },
+            providers: Vec::new(),
+            active_tab: "cdn",
+            lang: Lang::En,
+        }
+        .render()
+        .expect("the site form renders")
+    }
+
+    // Askama HTML-escapes the apostrophe in the catalog strings.
+    let verified = "Provider headers (client IP, country, region) are believed only from peers inside this site&#39;s allowlist.";
+    let unverifiable = "This provider publishes no source ranges and the site has no manual ranges, so provider headers are believed from any peer. Add the provider&#39;s ranges below to verify them.";
+    let not_fetched = "The provider&#39;s published source range list has not been fetched yet, so provider headers are not believed until it is.";
+
+    let html = render("cloudflare", "verified");
+    assert!(html.contains(verified), "missing verified hint: {html}");
+    assert!(!html.contains(unverifiable));
+    assert!(!html.contains(not_fetched));
+
+    let html = render("custom_lb", "unverifiable");
+    assert!(
+        html.contains(unverifiable),
+        "missing unverifiable hint: {html}"
+    );
+    assert!(!html.contains(verified));
+    assert!(!html.contains(not_fetched));
+
+    let html = render("cloudflare", "not_fetched");
+    assert!(
+        html.contains(not_fetched),
+        "missing not-fetched hint: {html}"
+    );
+    assert!(!html.contains(verified));
+    assert!(!html.contains(unverifiable));
+
+    let html = render("direct", "unverifiable");
+    assert!(!html.contains(verified));
+    assert!(!html.contains(unverifiable));
+    assert!(!html.contains(not_fetched));
 }
 
 /// The new-domain form of the global list keeps its current behaviour:
