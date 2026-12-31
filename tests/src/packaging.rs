@@ -308,10 +308,10 @@ fn the_ansible_gateway_config_carries_the_pid_file() {
          number there (issue #233)"
     );
 
-    // The rendered value: the template's own default.
+    // The rendered value: the template's own default (to_json quotes it).
     let rendered = block.replace(
-        "{{ front_pid_file | default('/usr/local/kynofront/kyno-front.pid') }}",
-        "/usr/local/kynofront/kyno-front.pid",
+        "{{ front_pid_file | default('/usr/local/kynofront/kyno-front.pid') | to_json }}",
+        "\"/usr/local/kynofront/kyno-front.pid\"",
     );
     let parsed: serde_yaml::Value = serde_yaml::from_str(&rendered)
         .expect("the pid block of the ansible template must be YAML");
@@ -338,6 +338,115 @@ fn the_ansible_gateway_config_carries_the_pid_file() {
 /// The template is Jinja and the suite has no Jinja renderer, so the
 /// key is checked as it is written: the key's name, the variable it
 /// reads and the default it renders.
+/// The Ansible gateway template must not emit the retired
+/// `log.bot.enabled` key: `BotLogConfig` has no such field, so the
+/// gateway would ignore it and log a retired-key warning on every start.
+#[test]
+fn the_ansible_gateway_template_omits_the_retired_bot_enable_key() {
+    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
+    assert!(
+        !template.contains("log.bot.enabled"),
+        "the header must not document the retired key"
+    );
+    assert!(
+        !template.contains("front_log_bot_enabled"),
+        "the template must not render the retired key"
+    );
+    assert!(
+        !template
+            .lines()
+            .any(|line| line.trim() == "enabled: {{ front_log_bot_enabled | default(true) }}"),
+        "the bot section must not carry an enabled key"
+    );
+}
+
+/// Every `front_log_*` / `front_tls_*` variable the template reads has
+/// to be bridged from `.env` by the playbook; otherwise an operator's
+/// `FRONT_LOG__*` override silently falls back to the template default.
+#[test]
+fn the_ansible_gateway_playbook_bridges_every_log_and_tls_variable() {
+    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
+    let playbook = read_repo_file("deploy/playbooks/front.yml");
+    let mut missing = Vec::new();
+    for line in template.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        for token in trimmed.split("{{").skip(1) {
+            let name = token
+                .trim_start()
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or("");
+            if (name.starts_with("front_log_") || name.starts_with("front_tls_"))
+                && !playbook.contains(&format!("{name}:"))
+            {
+                missing.push(name.to_string());
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "the playbook does not bridge template variables: {missing:?}"
+    );
+}
+
+/// String scalars carrying credentials, paths or user input are emitted
+/// quoted (JSON is valid YAML) so a `#`, `:` or leading `*` cannot
+/// truncate or break the rendered configuration.
+#[test]
+fn the_ansible_gateway_template_quotes_string_scalars() {
+    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
+    for key in [
+        "http:",
+        "https:",
+        "host:",
+        "addr:",
+        "ws_path:",
+        "username:",
+        "password:",
+        "pid_file:",
+        "email:",
+        "cert_dir:",
+        "acme_directory:",
+        "key_type:",
+        "level:",
+        "file:",
+        "access_log_dir:",
+        "dir:",
+    ] {
+        let line = template
+            .lines()
+            .find(|line| line.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("the template has no `{key}` line"));
+        assert!(
+            line.contains("| to_json"),
+            "the `{key}` scalar must be quoted with to_json: {line}"
+        );
+    }
+}
+
+/// The gateway configuration holds the admin password, so the role
+/// writes it 0600 (the tunnel role's config already does) and refuses
+/// the compiled `admin`/empty credential before touching the host.
+#[test]
+fn the_ansible_gateway_role_protects_the_config_and_admin_password() {
+    let tasks = read_repo_file("deploy/playbooks/roles/front/tasks/main.yml");
+    let upload = tasks
+        .split("- name: Upload front config")
+        .nth(1)
+        .expect("the upload config task");
+    assert!(
+        upload.contains("mode: 0600"),
+        "the front config must be readable only by the service user"
+    );
+    assert!(
+        tasks.contains("Refuse the default admin password"),
+        "the role must refuse the compiled default admin password"
+    );
+}
+
 #[test]
 fn the_ansible_gateway_config_carries_the_access_log_directory() {
     let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");

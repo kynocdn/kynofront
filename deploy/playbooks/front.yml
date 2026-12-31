@@ -40,6 +40,14 @@
     front_acme_renew_check_interval_hours: "{{ lookup('env', 'FRONT_ACME__RENEW_CHECK_INTERVAL_HOURS') | default('6', true) }}"
     front_acme_key_type: "{{ lookup('env', 'FRONT_ACME__KEY_TYPE') | default('ecdsa', true) }}"
     front_log_level: "{{ lookup('env', 'FRONT_LOG__LEVEL') | default('info', true) }}"
+    front_log_file: "{{ lookup('env', 'FRONT_LOG__FILE') | default('', true) }}"
+    front_log_access_log_recent: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_RECENT') | default('100', true) }}"
+    front_log_access_log_capacity: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_CAPACITY') | default('1000', true) }}"
+    front_log_access_log_dir: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_DIR') | default('/usr/local/kynofront/logs/access', true) }}"
+    front_log_bot_recent: "{{ lookup('env', 'FRONT_LOG__BOT__RECENT') | default('200', true) }}"
+    front_log_bot_capacity: "{{ lookup('env', 'FRONT_LOG__BOT__CAPACITY') | default('1000', true) }}"
+    front_log_bot_dir: "{{ lookup('env', 'FRONT_LOG__BOT__DIR') | default('/usr/local/kynofront/logs/bots', true) }}"
+    front_tls_enable_h2: "{{ lookup('env', 'FRONT_TLS__ENABLE_H2') | default('true', true) }}"
     front_pid_file: "{{ lookup('env', 'FRONT_PID__PID_FILE') | default('/usr/local/kynofront/kyno-front.pid', true) }}"
 
   roles:

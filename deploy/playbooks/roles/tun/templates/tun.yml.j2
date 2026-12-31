@@ -17,7 +17,7 @@
 # put the entries in the `tun_gateways` var.
 #
 # Required fields (validated at load — startup fails fast if invalid):
-#   server     front address (e.g. "front.example.com:8080")
+#   server     front address (e.g. "front.example.com:9001")
 #   token      auth token (whitelisted in front's `tokens` table)
 #   name       tun name; matches ^[a-z0-9_-]+$, 1..=32 chars,
 #              non-purely-numeric
@@ -35,7 +35,7 @@
 
 {% set single_gateway = [
   {
-    'server': tun_server | default('front.example.com:8080'),
+    'server': tun_server | default('localhost:9001'),
     'token': tun_token | default(''),
     'name': tun_name | default('default'),
   }
