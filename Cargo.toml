@@ -83,7 +83,7 @@ futures-util = "0.3"
 #     holds it for a single VecDeque bound check + push_back.
 #   - The parsed-certificate cache's publish/invalidate gate (issue
 #     #328), in `crates/front/src/cert_cache.rs`.
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 # arc-swap publishes the request path's read-only snapshots (issue
 # #331): `App::indexes`, `App::system_config`, `App::badbots` and
