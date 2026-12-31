@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "KynoFront dashboard-facing management API (issue #185)"
+description = "KynoDash-facing management API (issue #185)"
 
 [lib]
 name = "api"

@@ -21,10 +21,11 @@ This document is the KynoDash integration specification. The reference
 client is in `crates/api/src/client.rs`. The end-to-end suite
 (`tests/src/api_e2e.rs`) verifies the contract against a mock KynoDash.
 
-**The protocol version is v4.** The v4 protocol is a **breaking
-change**: it renames the endpoints, removes signatures from node
-requests, and uses an access token to enroll the node.
-A v3 KynoDash and a v4 node do not interoperate — see
+**The protocol version is v5.** The v5 protocol is a **breaking
+change**: the canonical prefix and the channel header names moved
+with the KynoFront rebrand, and the `system_config` field
+`pgl_headers_enabled` is now `kyno_headers_enabled`.
+A v4 KynoDash and a v5 node do not interoperate — see
 [the versions](#the-versions).
 
 [The onboarding guide](#the-onboarding-guide) explains node enrollment,
@@ -138,7 +139,7 @@ included** — so no field can contain a newline and no two different
 requests share a canonical string.
 
 ```text
-KYNOFRONT-API-V4\n
+KYNOFRONT-API-V5\n
 {METHOD}\n
 {PATH}\n
 {TS}\n
@@ -160,7 +161,7 @@ A worked example — `GET /api/v1/connect` with the node key `secret`
 and an empty body:
 
 ```text
-KYNOFRONT-API-V4\n
+KYNOFRONT-API-V5\n
 GET\n
 /api/v1/connect\n
 1700000000\n
@@ -258,7 +259,7 @@ The signature covers the canonical string of the **connect request**,
 with the KynoDash's own timestamp and the echoed nonce:
 
 ```text
-KYNOFRONT-API-V4\n
+KYNOFRONT-API-V5\n
 GET\n
 /api/v1/connect\n
 {the console's ts}\n
@@ -615,7 +616,7 @@ The peer blocks are **additive**: one new capability, three new
 endpoints on the node, one new endpoint on the console side and one
 new resource. No existing endpoint changes shape, no existing field
 changes type or meaning, and the canonical prefix stays
-`KYNOFRONT-API-V4`. The protocol version does not move.
+`PANGOLIN-API-V4`. The protocol version does not move.
 
 ## The resources
 
@@ -1715,7 +1716,7 @@ What changed:
 | listener | `api.listen` in `front.yml` | none |
 | node's signature | — | HMAC-SHA256 under the token |
 | the KynoDash's signature | Ed25519 | Ed25519 |
-| canonical prefix | `KYNOFRONT-API-V1` | `KYNOFRONT-API-V2` |
+| canonical prefix | `PANGOLIN-API-V1` | `PANGOLIN-API-V2` |
 | the token | stored as a digest | stored in cleartext (the node signs with it) |
 | the switch | `api_config.enabled` | none |
 | `GET /api/v1/instance` | reported the KynoDash's address | reports the KynoDash API base address |
@@ -1740,7 +1741,7 @@ singletons:
 
 | | v2 | v3 |
 | --- | --- | --- |
-| canonical prefix | `KYNOFRONT-API-V2` | `KYNOFRONT-API-V3` |
+| canonical prefix | `PANGOLIN-API-V2` | `PANGOLIN-API-V3` |
 | `PUT /api/v1/system_config` | merge | **full replace** |
 | `PUT /api/v1/badbots_config` | merge | **full replace** |
 | the version counters | — | `revision`, `synced_revision` on both singletons |
@@ -1835,9 +1836,9 @@ endpoints were renamed.
 | | v3 | v4 |
 | --- | --- | --- |
 | endpoints | `GET {console_api}join`, `POST {console_api}report` | `GET {console_api}connect`, `POST {console_api}result` |
-| canonical prefix | `KYNOFRONT-API-V3` | `KYNOFRONT-API-V4` |
+| canonical prefix | `PANGOLIN-API-V3` | `PANGOLIN-API-V4` |
 | the node's credential | a shared token, signed with HMAC-SHA256 | the **node key**, presented as the bearer credential |
-| the node's signature | `Kyno-Node-Sig` | — gone |
+| the node's signature | `X-Pangolin-Node-Sig` | — gone |
 | enrolment | the operator pasted the KynoDash's token into the panel | the node presents the organisation's **access token** and the KynoDash registers the node key |
 | the old shared token | the node's credential | dropped — the KynoDash does not know it any more |
 | the KynoDash's signature | Ed25519 | Ed25519 |
@@ -1866,7 +1867,7 @@ The KynoDash's rollout model became staged: content changes are
 collected in the console and pushed to a node only on an explicit
 trigger, as one atomic per-node batch of commands followed by a version
 commit. The node's content write contract now matches it; **the protocol
-version does not move** (the canonical prefix stays `KYNOFRONT-API-V4`),
+version does not move** (the canonical prefix stays `PANGOLIN-API-V4`),
 because the changes are backward compatible with a console that predates
 the staged model:
 
@@ -1895,6 +1896,31 @@ the staged model:
 The certificate endpoints and `POST /api/v1/peer_blocks` /
 `DELETE /api/v1/peer_blocks/{site}/{ip}` keep their validation and status
 codes — neither is part of a sync batch.
+
+### v5 — the KynoFront rebrand
+
+The product, the canonical prefix and the channel headers were
+renamed. The shape of the canonical string, the endpoints, the
+resource shapes and the write semantics did not change.
+
+| | v4 | v5 |
+| --- | --- | --- |
+| canonical prefix | `PANGOLIN-API-V4` | `KYNOFRONT-API-V5` |
+| node timestamp | `X-Pangolin-Node-Ts` | `Kyno-Node-Ts` |
+| node nonce | `X-Pangolin-Node-Nonce` | `Kyno-Node-Nonce` |
+| access token | `X-Pangolin-Access-Token` | `Kyno-Access-Token` |
+| node hostname | `X-Pangolin-Node-Hostname` | `Kyno-Node-Hostname` |
+| KynoDash timestamp | `X-Pangolin-Dashboard-Ts` | `Kyno-Dash-Ts` |
+| KynoDash nonce | `X-Pangolin-Dashboard-Nonce` | `Kyno-Dash-Nonce` |
+| KynoDash signature | `X-Pangolin-Dashboard-Sig` | `Kyno-Dash-Sig` |
+| `system_config` switch | `pgl_headers_enabled` | `kyno_headers_enabled` |
+
+**A KynoDash written against v4 must not be used against a v5 node.**
+The prefix is what makes the mismatch visible: the KynoDash signs
+its answers with the v4 prefix and the node verifies them against
+the v5 one, so the handshake fails at the signature. The header
+names changed as well, so a v4 KynoDash does not find the v5 ones.
+The node and the KynoDash have to be shipped together.
 
 ### The upgrades
 
@@ -2002,6 +2028,25 @@ protocol changed, so the version stays at **v3**: a KynoDash that
 ignores the four keys keeps working, and one that reads them needs no
 new signature. The `V18` migration adds the columns behind them.
 
+#### To v5 (the KynoFront rebrand)
+
+The node and the KynoDash have to be upgraded together. After the
+upgrade:
+
+- the canonical prefix is `KYNOFRONT-API-V5` (it was `PANGOLIN-API-V4`);
+- the channel headers are `Kyno-Node-Ts`, `Kyno-Node-Nonce`,
+  `Kyno-Access-Token`, `Kyno-Node-Hostname`, `Kyno-Dash-Ts`,
+  `Kyno-Dash-Nonce` and `Kyno-Dash-Sig` (they were the `X-Pangolin-*`
+  names);
+- `GET`/`PUT /api/v1/system_config` use `kyno_headers_enabled`
+  (the field was `pgl_headers_enabled`).
+
+The `V27` migration renames the stored column. There is no alias
+for the old field: a v4 KynoDash cannot complete the v5 handshake.
+
+**There is no downgrade path** for the protocol: a v4 peer and a v5
+peer do not interoperate.
+
 #### To v4 (issue #366)
 
 The `V20` migration **drops** `api_config.token` and adds
@@ -2033,7 +2078,7 @@ KynoDash that it has to push its desired state once — which it needs
 anyway, because the write semantics changed with it.
 
 Nothing else has to be done on the node. On the KynoDash side the
-canonical prefix becomes `KYNOFRONT-API-V3` and the two `PUT`s become
+canonical prefix becomes `PANGOLIN-API-V3` and the two `PUT`s become
 replaces.
 
 #### To v2 (issue #262)
@@ -2128,7 +2173,7 @@ request it is answering:
 
 ```text
 canonical(method, path, ts, nonce, bearer, body) =
-    "KYNOFRONT-API-V4\n"
+    "KYNOFRONT-API-V5\n"
   + upper(method) + "\n"
   + path + "\n"
   + ts + "\n"
@@ -2256,7 +2301,7 @@ The signature covers the canonical string of the **connect** request,
 with the KynoDash's own timestamp and the node's nonce echoed back:
 
 ```text
-KYNOFRONT-API-V4\n
+KYNOFRONT-API-V5\n
 GET\n
 /api/v1/connect\n
 {the console's ts}\n

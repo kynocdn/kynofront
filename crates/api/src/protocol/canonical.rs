@@ -7,7 +7,7 @@
 //! string.
 //!
 //! ```text
-//! KYNOFRONT-API-V4\n
+//! KYNOFRONT-API-V5\n
 //! {METHOD}\n
 //! {PATH}\n
 //! {TS}\n
@@ -29,19 +29,19 @@
 //! * `sha256_hex(body)` — the SHA-256 hex digest of the raw request
 //!   body. An empty body hashes the empty string.
 //!
-//! The **v4** prefix marks the enrolment protocol of issue #366: the
-//! endpoints were renamed, the node's requests are no longer signed,
-//! and the node key is the node's own identity. The shape of the
-//! string did not change otherwise — the version line names the
-//! protocol so a future change to the shape cannot be produced by an
-//! old client by accident.
+//! The **v5** prefix marks the KynoFront rebrand: the canonical
+//! prefix and the channel header names changed, so a v4 peer's
+//! signature cannot verify. The shape of the string did not change
+//! otherwise — the version line names the protocol so a future
+//! change to the shape cannot be produced by an old client by
+//! accident.
 
 use sha2::{Digest, Sha256};
 
 /// The first line of every canonical string. It names the protocol
 /// version, so a future v5 can change the shape without a v4 client
 /// ever producing a v5 string by accident.
-pub const CANONICAL_PREFIX: &str = "KYNOFRONT-API-V4";
+pub const CANONICAL_PREFIX: &str = "KYNOFRONT-API-V5";
 
 /// How far the request's timestamp may be from the node's clock, in
 /// seconds. A request older or newer than that is refused.

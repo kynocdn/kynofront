@@ -16,7 +16,7 @@ fn the_canonical_string_is_the_documented_bytes() {
     // The exact bytes are the contract with the KynoDash — a
     // regression here silently breaks every client.
     let expected = format!(
-        "KYNOFRONT-API-V4\nGET\n/api/v1/sites\n1700000000\n0123456789abcdef0123456789abcdef\n{}\n{}\n",
+        "KYNOFRONT-API-V5\nGET\n/api/v1/sites\n1700000000\n0123456789abcdef0123456789abcdef\n{}\n{}\n",
         sha256_hex(b"s3cr3t"),
         sha256_hex(b""),
     );
@@ -24,13 +24,13 @@ fn the_canonical_string_is_the_documented_bytes() {
 }
 
 #[test]
-fn the_protocol_prefix_is_v4() {
-    // v4 is the version of the **enrolment** protocol (issue #366):
-    // the endpoints were renamed and the node's requests are no
-    // longer signed. A KynoDash that still speaks v3 has to be told,
-    // not silently accepted — the two protocols do not interoperate.
-    assert_eq!(CANONICAL_PREFIX, "KYNOFRONT-API-V4");
-    assert!(canonical_string(&req(b"")).starts_with("KYNOFRONT-API-V4\n"));
+fn the_protocol_prefix_is_v5() {
+    // v5 is the version of the **KynoFront rebrand**: the canonical
+    // prefix and the channel headers changed, so a v4 peer has to be
+    // told, not silently accepted — the two protocols do not
+    // interoperate.
+    assert_eq!(CANONICAL_PREFIX, "KYNOFRONT-API-V5");
+    assert!(canonical_string(&req(b"")).starts_with("KYNOFRONT-API-V5\n"));
 }
 
 #[test]
