@@ -26,18 +26,30 @@
 //! a bypassing client can forge, so comparing it would not stop a
 //! bypass.
 //!
-//! ## The two capabilities
+//! ## Provider headers and the verified peer
 //!
-//! A registry entry defines two independent sets of inputs:
+//! A provider header is believed only when the gateway can tell the
+//! connection came from that provider. The site's effective allowlist —
+//! the provider's published ranges ∪ the site's manual ranges — is
+//! what the **TCP peer** is checked against; [`HeaderTrust`] names
+//! the three outcomes:
 //!
-//! * **Client IP resolution:** the header name and value format (see
-//!   [`ClientIpShape`]). In `direct` mode the resolver uses the peer IP.
-//! * **Origin protection:** provider IP ranges, when published. A site
-//!   can also use its own ranges.
+//! * [`HeaderTrust::Verified`] — a verifiable source exists and the
+//!   peer is inside it: the provider's headers supply the client IP,
+//!   country and region.
+//! * [`HeaderTrust::Untrusted`] — a verifiable source exists and the
+//!   peer is outside it, or there is no peer: no provider header is
+//!   read; the TCP peer is the visitor and the geo values stay empty.
+//! * [`HeaderTrust::Unverifiable`] — the provider publishes no range
+//!   list and the site has no manual ranges: nothing could ever be
+//!   verified, so the headers are believed from any peer. Availability
+//!   comes first; the operator's remedy is to enter the load
+//!   balancer's ranges in `site_origin_allow`.
 //!
-//! The two halves never depend on each other: a provider without a
-//! published list still yields the real visitor IP, and a provider
-//! with one cannot make the visitor IP wrong.
+//! The origin guard is a separate question: `allows_peer` decides
+//! whether to answer `403` and fails open on an empty allowlist,
+//! whereas [`SiteProviderConfig::header_trust`] decides which value the
+//! gateway believes. Neither rejects, delays or drops a request.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -48,6 +60,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::cidr::CidrSet;
 use crate::types::SystemConfig;
+
+/// What the gateway can say about a provider header sent on a
+/// connection from `peer`.
+///
+/// The classification gates every provider header read (client IP,
+/// client IPv6, country and region); the origin guard's `allows_peer`
+/// is a separate question and is not derived from this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderTrust {
+    /// The provider publishes no range list and the site has no manual
+    /// ranges: nothing could ever be verified, so the header is
+    /// believed. The operator's remedy is `site_origin_allow`.
+    Unverifiable,
+    /// A verifiable source exists and `peer` is inside it.
+    Verified,
+    /// A verifiable source exists and `peer` is outside it — or there
+    /// is no peer at all. The provider header is not read.
+    Untrusted,
+}
 
 /// A front-end CDN or load balancer.
 ///
@@ -893,6 +924,40 @@ impl SiteProviderConfig {
     /// so the caller is expected to warn the operator.
     pub fn has_empty_allowlist(&self, provider_ranges: &CidrSet) -> bool {
         provider_ranges.is_empty() && self.manual_ranges.is_empty()
+    }
+
+    /// Whether the site has anything to check a peer against right
+    /// now: its manual ranges, or a published list the registry
+    /// declares **and** the fetched table holds.
+    ///
+    /// The registry half separates "this provider can never be
+    /// verified" from "this provider's list has not been fetched yet":
+    /// the first is an operator decision (fail open, keep the visitor
+    /// IP), the second is a fetch failure (fail closed, the warning
+    /// names it).
+    pub fn has_verifiable_source(&self, provider_ranges: &CidrSet) -> bool {
+        !self.manual_ranges.is_empty()
+            || (self.spec().ranges.is_some() && !provider_ranges.is_empty())
+    }
+
+    /// The trust classification of a provider header sent from `peer`.
+    ///
+    /// Unlike [`Self::allows_peer`] this never fails open on an
+    /// *existing* source: `allows_peer` decides whether to reject a
+    /// request, this decides whether to believe what a header claims.
+    /// A provider that publishes a list the table does not hold yet is
+    /// `Untrusted` (fail closed); only a provider with no list and a
+    /// site with no manual ranges is `Unverifiable` (fail open).
+    pub fn header_trust(&self, peer: Option<IpAddr>, provider_ranges: &CidrSet) -> HeaderTrust {
+        if !self.has_verifiable_source(provider_ranges) && self.spec().ranges.is_none() {
+            return HeaderTrust::Unverifiable;
+        }
+        match peer {
+            Some(peer) if provider_ranges.contains(peer) || self.manual_ranges.contains(peer) => {
+                HeaderTrust::Verified
+            }
+            _ => HeaderTrust::Untrusted,
+        }
     }
 
     /// Whether `peer` is inside the site's effective allowlist.

@@ -8,6 +8,14 @@ fn cf_ranges() -> CidrSet {
     set
 }
 
+fn ranges_with(provider: ProviderKey, cidr: &str) -> ProviderRanges {
+    let mut set = CidrSet::new();
+    set.insert(cidr).unwrap();
+    let mut table: ProviderRanges = HashMap::new();
+    table.insert(provider, Arc::new(set));
+    table
+}
+
 #[test]
 fn the_cloudflare_spec_carries_its_headers_and_range_urls() {
     let s = spec(ProviderKey::Cloudflare);
@@ -390,8 +398,11 @@ fn a_custom_lb_site_with_no_header_names_has_no_visitor_ip() {
     assert_eq!(cfg.client_ip_header, None);
 
     let peer: SocketAddr = "1.2.3.4:5555".parse().unwrap();
+    let no_provider_ranges = ProviderRanges::new();
     let authoritative =
-        crate::client_ip::resolve_authoritative(&cfg, Some(peer), |_| Some("9.9.9.9"));
+        crate::client_ip::resolve_authoritative(&cfg, Some(peer), &no_provider_ranges, |_| {
+            Some("9.9.9.9")
+        });
     assert_eq!(authoritative, None, "there is no authoritative visitor IP");
 
     // The access log falls back to the peer.
@@ -442,6 +453,79 @@ fn an_empty_allowlist_fails_open() {
     assert!(cfg.allows_peer(Some("192.0.2.7".parse().unwrap()), &CidrSet::new()));
 }
 
+/// R5: the guard still fails open on an empty allowlist, while the
+/// header-trust classification fails closed for a provider that
+/// publishes a list (its table has not been fetched yet) and fails
+/// open only for a provider with nothing to verify against.
+#[test]
+fn header_trust_distinguishes_unfetched_lists_from_unverifiable_providers() {
+    let empty = CidrSet::new();
+    let peer: IpAddr = "192.0.2.7".parse().unwrap();
+
+    // A publishing provider with an empty allowlist: allows_peer fails
+    // open (no 403), header_trust is Untrusted (fail closed).
+    let publishing = SiteProviderConfig {
+        provider: ProviderKey::Cloudflare,
+        origin_guard_enabled: true,
+        ..Default::default()
+    };
+    assert!(publishing.allows_peer(Some(peer), &empty));
+    assert_eq!(
+        publishing.header_trust(Some(peer), &empty),
+        HeaderTrust::Untrusted
+    );
+    assert_eq!(
+        publishing.header_trust(None, &empty),
+        HeaderTrust::Untrusted
+    );
+    assert!(!publishing.has_verifiable_source(&empty));
+
+    // A non-publishing provider with no manual ranges: nothing could
+    // ever be verified, so the header is believed (Unverifiable).
+    let unverifiable = SiteProviderConfig {
+        provider: ProviderKey::CustomLb,
+        origin_guard_enabled: true,
+        ..Default::default()
+    };
+    assert!(unverifiable.allows_peer(Some(peer), &empty));
+    assert_eq!(
+        unverifiable.header_trust(Some(peer), &empty),
+        HeaderTrust::Unverifiable
+    );
+    assert_eq!(
+        unverifiable.header_trust(None, &empty),
+        HeaderTrust::Unverifiable
+    );
+    assert!(!unverifiable.has_verifiable_source(&empty));
+
+    // Once the table holds the provider's fetched ranges, the peer
+    // inside is Verified and the peer outside is Untrusted.
+    let table = cf_ranges();
+    assert!(publishing.has_verifiable_source(&table));
+    assert_eq!(
+        publishing.header_trust(Some("203.0.113.7".parse().unwrap()), &table),
+        HeaderTrust::Verified
+    );
+    assert_eq!(
+        publishing.header_trust(Some(peer), &table),
+        HeaderTrust::Untrusted
+    );
+
+    // A manual range turns a non-publishing provider into a verifiable
+    // one: inside is Verified, outside is Untrusted.
+    let mut manual = unverifiable.clone();
+    manual.manual_ranges.insert("198.51.100.0/24").unwrap();
+    assert!(manual.has_verifiable_source(&empty));
+    assert_eq!(
+        manual.header_trust(Some("198.51.100.7".parse().unwrap()), &empty),
+        HeaderTrust::Verified
+    );
+    assert_eq!(
+        manual.header_trust(Some(peer), &empty),
+        HeaderTrust::Untrusted
+    );
+}
+
 #[test]
 fn a_site_without_manual_ranges_accepts_only_the_provider_ranges() {
     let cfg = SiteProviderConfig {
@@ -471,13 +555,15 @@ fn a_direct_site_in_a_cloudflare_deployment_resolves_the_peer() {
     };
     let cfg = global.resolve(&over);
     let peer: SocketAddr = "1.2.3.4:5555".parse().unwrap();
-    let ip = crate::client_ip::resolve_authoritative(&cfg, Some(peer), |name| {
-        if name == "CF-Connecting-IP" {
-            Some("203.0.113.7")
-        } else {
-            None
-        }
-    });
+    let no_provider_ranges = ProviderRanges::new();
+    let ip =
+        crate::client_ip::resolve_authoritative(&cfg, Some(peer), &no_provider_ranges, |name| {
+            if name == "CF-Connecting-IP" {
+                Some("203.0.113.7")
+            } else {
+                None
+            }
+        });
     assert_eq!(ip, Some("1.2.3.4".parse().unwrap()));
 }
 
@@ -496,7 +582,9 @@ fn a_cloudflare_site_in_a_direct_deployment_reads_the_header() {
     };
     let cfg = global.resolve(&over);
     let peer: SocketAddr = "1.2.3.4:5555".parse().unwrap();
-    let ip = crate::client_ip::resolve_authoritative(&cfg, Some(peer), |name| {
+    // The header is believed because the table holds the peer's range.
+    let table = ranges_with(ProviderKey::Cloudflare, "1.2.3.0/24");
+    let ip = crate::client_ip::resolve_authoritative(&cfg, Some(peer), &table, |name| {
         if name == "CF-Connecting-IP" {
             Some("203.0.113.7")
         } else {

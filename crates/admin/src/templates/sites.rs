@@ -58,6 +58,10 @@ pub struct SiteProviderView {
     pub allowlist_empty: bool,
     /// The number of manual allow ranges the site has.
     pub manual_range_count: usize,
+    /// The static trust state of the provider headers: `verified`,
+    /// `unverifiable` or `not_fetched`. No peer is involved here, so
+    /// the form can only describe the configuration state.
+    pub header_trust: String,
 }
 
 // ─── List page (GET /sites) ────────────────────────────────────────────────────

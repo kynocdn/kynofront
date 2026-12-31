@@ -450,6 +450,21 @@
         {{ lang.t("sites.form.guard_empty_hint") }}
       </p>
       {%- endif %}
+      {%- if provider_view.effective_provider != "direct" %}
+      {%- if provider_view.header_trust == "unverifiable" %}
+      <p class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+        {{ lang.t("sites.form.provider_trust_unverifiable") }}
+      </p>
+      {%- else if provider_view.header_trust == "not_fetched" %}
+      <p class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+        {{ lang.t("sites.form.provider_trust_not_fetched") }}
+      </p>
+      {%- else %}
+      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+        {{ lang.t("sites.form.provider_trust_verified") }}
+      </p>
+      {%- endif %}
+      {%- endif %}
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
