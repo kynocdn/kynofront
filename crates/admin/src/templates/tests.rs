@@ -845,6 +845,10 @@ fn the_brand_lockup_carries_the_kynocdn_byline() {
         "the sidebar does not restore a stored collapse choice before paint: {html}"
     );
     assert!(
+        html.contains("window.__KYNO_FRONT_I18N"),
+        "the base layout does not write the dictionary app.js reads: {html}"
+    );
+    assert!(
         html.contains("href=\"/favicon.ico\""),
         "the page does not name the favicon: {html}"
     );

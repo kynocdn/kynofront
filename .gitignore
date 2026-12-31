@@ -60,6 +60,12 @@ Cargo.lock.bak
 /kynofront.db
 /kynofront.db-shm
 /kynofront.db-wal
+# A checkout that ran the previous release still has the old database
+# next to the old config; keep ignoring it so `git add -A` cannot
+# commit admin credentials and tunnel tokens.
+/pangolin.db
+/pangolin.db-shm
+/pangolin.db-wal
 
 # The edge cache's disk tier (issue #259).  A run from the repository
 # root leaves it next to `front.yml`, under the default `cache.dir`.

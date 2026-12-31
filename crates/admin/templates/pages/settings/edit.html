@@ -501,12 +501,12 @@
   </section>
 
   {# ── The KynoDash panel ───────────────────────────────────── #}
-  {# The console's settings (issue #185, reworked by issue #262, #366, #}
-  {# #368 and #423). A separate form: the token and the console API live #}
+  {# The KynoDash settings (issue #185, reworked by issue #262, #366, #}
+  {# #368 and #423). A separate form: the token and the KynoDash API live #}
   {# in the database, not in `front.yml`, and a failure to save them must  #}
   {# not block the other panels.                                          #}
   {#                                                                        #}
-  {# One column, two groups: the connection to the console and the node's #}
+  {# One column, two groups: the connection to the KynoDash and the node's #}
   {# own identity on it. The page already carries the global left        #}
   {# navigation, so a second column next to it reads badly.               #}
   <section id="settings-panel-dashboard" {% if active_tab != "dashboard" %}hidden{% endif %}

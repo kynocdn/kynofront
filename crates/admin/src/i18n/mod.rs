@@ -21,9 +21,6 @@
 //! - the `quality` module — the gates that keep the Chinese catalog
 //!   from rotting into a machine translation. They are a test-only
 //!   module: nothing in the running process needs them.
-//! - the `naming` module — the gate that keeps the old product name
-//!   out of the catalogs and the templates. It is a test-only module
-//!   as well.
 //!
 //! ## The fallback chain
 //!

@@ -199,7 +199,7 @@ knownbots = { version = "0.4.0", features = ["full"] }
 # provider the crate ships: the five list publishers (Spamhaus,
 # DShield, Blocklist.de, steeman, CINS Army) and the two keyed lookup
 # providers (AbuseIPDB, CrowdSec). A provider is only *queried* when
-# the gateway enables it — see `kyno_core::badbots`.
+# the gateway enables it — see `kyno_core::reputation`.
 badbots = { version = "0.1.4", features = ["full"] }
 
 # The tunnel's wire protocol and its client (issue #159). The crate is
@@ -283,7 +283,7 @@ env_logger = "0.11"
 anyhow = "1"
 thiserror = "1"
 
-# MIME + HTTP date helpers (used by kyno-core::file_serve)
+# MIME + HTTP date helpers (used by kyno-core::proxy)
 mime_guess = "2"
 httpdate = "1"
 
