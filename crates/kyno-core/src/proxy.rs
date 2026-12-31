@@ -862,14 +862,15 @@ fn index_file(dir: &std::path::Path) -> Option<(PathBuf, std::fs::Metadata)> {
 
 /// Whether `decoded` names a dot-prefixed component the backend must not serve.
 ///
-/// `.well-known` is the one exception, and only as the first component:
-/// `security.txt`, `apple-app-site-association` and friends live there and
-/// are public by design. A component that is exactly `.` names the
-/// directory itself and exposes nothing.
+/// `.well-known` is the one exception, and only as the first component
+/// that is neither empty nor `.`: `security.txt`,
+/// `apple-app-site-association` and friends live there and are public by
+/// design. A component that is exactly `.` names the directory itself and
+/// exposes nothing.
 fn has_hidden_component(decoded: &str) -> bool {
     decoded
         .split('/')
-        .filter(|component| !component.is_empty())
+        .filter(|component| !component.is_empty() && *component != ".")
         .enumerate()
         .any(|(index, component)| {
             component.len() > 1

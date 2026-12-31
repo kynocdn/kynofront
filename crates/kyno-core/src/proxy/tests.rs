@@ -943,7 +943,8 @@ async fn serve_file_rejects_absent_dot_prefixed_component() {
     assert_eq!(resp.status_line, "403 Forbidden: hidden path");
 }
 
-/// `.well-known` is served as the first path component.
+/// `.well-known` is served as the first non-empty, non-`.` path
+/// component.
 #[tokio::test]
 async fn serve_file_serves_well_known_as_first_component() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -954,10 +955,20 @@ async fn serve_file_serves_well_known_as_first_component() {
         b"Contact: mailto:sec@example.com",
     )
     .expect("write security.txt");
-    let req = mk("GET", "/.well-known/security.txt", &[], &[]);
-    let resp = serve_file_target(&req, dir.path()).await;
-    assert_eq!(resp.status_line, "200 OK");
-    assert_eq!(body_bytes(&resp), b"Contact: mailto:sec@example.com");
+    for target in [
+        "/.well-known/security.txt",
+        "//.well-known/security.txt",
+        "/./.well-known/security.txt",
+        "/.well-known/./security.txt",
+    ] {
+        let req = mk("GET", target, &[], &[]);
+        let resp = serve_file_target(&req, dir.path()).await;
+        assert_eq!(
+            resp.status_line, "200 OK",
+            "the target {target:?} must be served"
+        );
+        assert_eq!(body_bytes(&resp), b"Contact: mailto:sec@example.com");
+    }
 }
 
 /// `.well-known` nested deeper in the tree is refused like any other
@@ -968,10 +979,18 @@ async fn serve_file_rejects_well_known_after_first_component() {
     let well_known = dir.path().join("a").join(".well-known");
     std::fs::create_dir_all(&well_known).expect("mkdir a/.well-known");
     std::fs::write(well_known.join("security.txt"), b"secret").expect("write security.txt");
-    let req = mk("GET", "/a/.well-known/security.txt", &[], &[]);
-    let resp = serve_file_target(&req, dir.path()).await;
-    assert_eq!(resp.status_line, "403 Forbidden: hidden path");
-    assert_ne!(body_bytes(&resp), b"secret");
+    for target in [
+        "/a/.well-known/security.txt",
+        "/a/./.well-known/security.txt",
+    ] {
+        let req = mk("GET", target, &[], &[]);
+        let resp = serve_file_target(&req, dir.path()).await;
+        assert_eq!(
+            resp.status_line, "403 Forbidden: hidden path",
+            "the target {target:?} must be refused"
+        );
+        assert_ne!(body_bytes(&resp), b"secret");
+    }
 }
 
 /// A component that is exactly `.` names the directory itself and is
