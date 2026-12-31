@@ -19,14 +19,14 @@ default = []
 # Enable integration tests (requires Pebble ACME test server running on port 14000).
 # Run with: cargo test --features integration -p front
 integration = []
-# The **mock** dashboard key (issue #262) — see the `api` crate's
+# The **mock** KynoDash key (issue #262) — see the `api` crate's
 # feature of the same name for what it does and what it costs.
 test-dashboard-key = ["api/test-dashboard-key"]
 
 [dependencies]
 kyno-core = { path = "../kyno-core" }
 admin = { path = "../admin" }
-# The dashboard-facing management API (issue #185).
+# The KynoDash-facing management API (issue #185).
 api = { path = "../api" }
 # The `cache` feature brings in pingora-cache — the crate that holds
 # the HTTP cache engine: the state machine, the Cache-Control parser,

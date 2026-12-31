@@ -164,7 +164,7 @@ jobs:
         # check is enough to stop the whole release.
         run: |
           set -euo pipefail
-          key_file=crates/api/src/console.pub
+          key_file=crates/api/src/dash.pub
           placeholder=439a24963d8250a37a685231546de534176238a9b43e7e1ce23c48d01b3795ea
           key=$(grep -v '^[[:space:]]*#' "$key_file" | tr -d '[:space:]')
           if [[ "$key" == "$placeholder" ]]; then

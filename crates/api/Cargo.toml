@@ -12,16 +12,16 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# The **mock** dashboard key (issue #262).
+# The **mock** KynoDash key (issue #262).
 #
-# The production build verifies the dashboard's Ed25519 signature
+# The production build verifies the KynoDash's Ed25519 signature
 # against the public key compiled into the binary. This feature swaps
 # that verifier for a mock that accepts one sentinel signature — so
 # the end-to-end suite never needs a real key pair and never touches
 # the production key.
 #
 # A build with this feature **must not** be pointed at a real
-# dashboard: it says so loudly on startup.
+# KynoDash: it says so loudly on startup.
 test-dashboard-key = []
 
 [dependencies]
