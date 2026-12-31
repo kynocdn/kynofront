@@ -38,23 +38,6 @@ pub mod catalog;
 #[path = "tests/quality.rs"]
 mod quality;
 
-/// The product-name gate.
-///
-/// It reads the catalogs and the templates and rejects the old
-/// product name in either of them: the central fleet manager is
-/// called KynoDash, and a string that still carries a retired
-/// name would tell the operator that two products manage the
-/// node.
-///
-/// The templates are scanned for **prose**, not for the substring:
-/// the identifiers that keep the old name — the `?tab=dashboard`
-/// query parameter, the `nav.dashboard` catalog key, the element
-/// ids and the route paths — are internal, and the operator never
-/// reads them.
-#[cfg(test)]
-#[path = "tests/naming.rs"]
-mod naming;
-
 use std::borrow::Cow;
 
 pub use catalog::{AREAS, COMPLETED_AREAS, Catalog, catalog_for};

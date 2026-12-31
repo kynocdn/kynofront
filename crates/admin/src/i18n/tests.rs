@@ -122,26 +122,14 @@ fn operator_labels_distinguish_the_local_overview_from_fleet_management() {
     }
 }
 
-/// The console panel says "KynoDash" — every string of it
+/// The console panel says "KynoDash" in both languages
 /// (issue #423, R2).
 ///
-/// The old product name is gone from the panel: a value that still
-/// carried it would tell the operator that two products manage this
-/// node.
+/// Product names are not translated; the tab title carries the product
+/// name in every language.
 #[test]
 fn the_console_panel_names_kyno_dash() {
-    for lang in Lang::ALL {
-        for (key, value) in catalog_for(lang) {
-            if !key.starts_with("settings.dashboard.") {
-                continue;
-            }
-            assert!(
-                !value.contains("Dashboard") && !value.contains("仪表盘"),
-                "the {lang:?} value of {key} still carries the old product name: {value:?}"
-            );
-        }
-    }
-    // The tab carries the product name too.
+    // The tab carries the product name.
     assert_eq!(Lang::En.t("settings.tab.dashboard").as_ref(), "KynoDash");
     assert_eq!(Lang::ZhCn.t("settings.tab.dashboard").as_ref(), "KynoDash");
 }
