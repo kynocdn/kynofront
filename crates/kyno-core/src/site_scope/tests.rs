@@ -68,8 +68,7 @@ fn site_scope_of_an_unknown_site_matches_nothing() {
     assert!(!scope.matches("x.a.example.com"));
 }
 
-/// The scope carries only the selected site's own domains — the
-/// router's map is never copied whole.
+/// The public map carries only the selected site's own domains.
 #[test]
 fn site_scope_carries_only_the_selected_site() {
     let scope = SiteScope::from_index("web", &index());
@@ -78,4 +77,19 @@ fn site_scope_carries_only_the_selected_site() {
     assert!(scope.domains.contains_key("a.example.com"));
     assert!(scope.domains.contains_key("*.a.example.com"));
     assert!(!scope.domains.contains_key("shop.example.net"));
+}
+
+/// A broader wildcard of the selected site must not claim a host that
+/// another site's more specific wildcard owns — the router resolves
+/// wildcards longest-suffix-first over the full index.
+#[test]
+fn site_scope_follows_the_router_wildcard_precedence() {
+    let mut index = index();
+    index.insert("*.b.example.com".to_string(), Arc::new(site("blog")));
+    let scope = SiteScope::from_index("web", &index);
+    assert!(
+        !scope.matches("x.b.example.com"),
+        "the more specific wildcard belongs to blog, not web"
+    );
+    assert!(scope.matches("x.a.example.com"));
 }
