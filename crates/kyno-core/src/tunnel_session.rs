@@ -323,12 +323,13 @@ impl SessionRegistry {
         session.id = id;
         let name = session.name.clone();
         let node = state.nodes.entry(name).or_default();
-        // A node whose Active session is gone — or is closing — has
-        // nobody to carry the traffic: the new session takes over.
+        // A node whose Active session is gone, is closing, or has no
+        // transport yet has nobody to carry the traffic: the new
+        // session takes over.
         let has_active = node
             .active
             .and_then(|active| node.sessions.get(&active))
-            .is_some_and(|entry| !entry.closing);
+            .is_some_and(|entry| !entry.closing && entry.session.transport_handle.is_some());
         let is_active = !has_active;
         if is_active {
             node.active = Some(id);
@@ -706,12 +707,14 @@ pub fn log_session_failover(from: &TunSession, to: &TunSession) {
 /// two readers of the same state pick the same session
 /// (issue #291, R5).
 ///
-/// A session that is **closing** (its closer was taken out) is never
-/// picked: it is on its way out and cannot carry a stream.
+/// A session that is **closing** (its closer was taken out) or has no
+/// transport yet (its handshake has not published one) is never picked:
+/// it cannot carry a stream, and promoting it would blackhole the node
+/// until it attaches or dies.
 fn pick_active(node: &NodeSessions) -> Option<TunSession> {
     node.sessions
         .values()
-        .filter(|entry| !entry.closing)
+        .filter(|entry| !entry.closing && entry.session.transport_handle.is_some())
         .max_by(|a, b| {
             a.session
                 .connected_at
