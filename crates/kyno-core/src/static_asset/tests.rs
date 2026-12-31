@@ -113,3 +113,13 @@ fn the_extension_reader_returns_the_lower_cased_extension() {
     assert!(lower_extension("/v1.2/page").is_none());
     assert!(lower_extension("/file.").is_none());
 }
+
+/// A longer operator-configured cache type is still resolved, even
+/// though it does not fit the inline stack buffer.
+#[test]
+fn the_extension_reader_keeps_an_extension_longer_than_the_inline_cap() {
+    assert_eq!(
+        lower_extension("/app.webmanifest").map(|e| e.as_str().to_string()),
+        Some("webmanifest".to_string())
+    );
+}
