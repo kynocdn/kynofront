@@ -64,8 +64,9 @@ use kyno_core::{
 };
 use pangolin_tun::{
     TUNNEL_HOSTNAME_HEADER, TUNNEL_PID_HEADER, TUNNEL_PROTOCOL_VERSION, TUNNEL_VERSION_HEADER,
-    TransportKind, TunnelRole, TunnelTransport, bearer_token, protocol_version_mismatch,
-    read_ws_upgrade_request, tunnel_over_websocket, write_http_error, write_ws_accept_response,
+    TransportKind, TunnelRole, TunnelTransport, WsUpgradeRequest, bearer_token,
+    protocol_version_mismatch, read_ws_upgrade_request, tunnel_over_websocket, write_http_error,
+    write_ws_accept_response,
 };
 
 use crate::App;
@@ -430,10 +431,47 @@ pub(crate) async fn mark_every_tun_offline(app: &App) {
 
 // ---- Main tunnel server ----
 
+/// How long a connection may spend in the pre-auth phase before it is closed.
+///
+/// The upgrade request is a few hundred bytes the tun writes at once, and the
+/// token check is one indexed query, so a client that needs longer is not a
+/// tun. Without this a connection that sends nothing holds a task and a socket
+/// for as long as it likes (issue #471).
+const TCP_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
+
+/// How many connections may be in the pre-auth phase at once, per listener.
+///
+/// A tun fleet reconnects in bursts, so the cap has to be far above the number
+/// of nodes a gateway serves; it exists to bound what an unauthenticated peer
+/// can make the process allocate (issue #471).
+pub(crate) const MAX_CONCURRENT_HANDSHAKES: usize = 64;
+
 pub async fn start_tunnel_server(
     app: Arc<App>,
     addr: &str,
     shutdown: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    start_tunnel_server_with_bounds(
+        app,
+        addr,
+        shutdown,
+        MAX_CONCURRENT_HANDSHAKES,
+        Duration::from_secs(TCP_HANDSHAKE_TIMEOUT_SECS),
+    )
+    .await
+}
+
+/// Start the WebSocket/TCP tunnel listener with explicit pre-auth bounds.
+///
+/// Split from [`start_tunnel_server`] so a test can use a small cap and
+/// deadline (issue #471, R6); the public entry point supplies the production
+/// constants.
+async fn start_tunnel_server_with_bounds(
+    app: Arc<App>,
+    addr: &str,
+    shutdown: tokio_util::sync::CancellationToken,
+    max_concurrent_handshakes: usize,
+    handshake_timeout: Duration,
 ) -> anyhow::Result<()> {
     let addr: SocketAddr = addr
         .parse()
@@ -448,8 +486,33 @@ pub async fn start_tunnel_server(
 
     info!("tunnel server listening on {}", addr);
 
+    // One slot per connection allowed to be in the pre-auth phase at
+    // once. The slot is acquired before `accept` so a connection that
+    // cannot start its pre-auth phase stays in the kernel's accept
+    // backlog: it is neither refused nor accepted and spawned for
+    // (issue #471, R3).
+    let handshake_slots = Arc::new(tokio::sync::Semaphore::new(max_concurrent_handshakes));
+
     loop {
-        tokio::select! {
+        // Waiting for a slot is backpressure, not a refusal; the
+        // shutdown branch stays polled while every slot is held
+        // (issue #471, R5).
+        let handshake_slot = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                info!("tunnel: shutdown requested, stopping accept loop");
+                return Ok(());
+            }
+            slot = handshake_slots.clone().acquire_owned() => {
+                match slot {
+                    Ok(slot) => slot,
+                    // The semaphore is owned by this loop and never closed.
+                    Err(_) => return Ok(()),
+                }
+            }
+        };
+
+        let (tcp_stream, client_addr) = tokio::select! {
             biased;
             _ = shutdown.cancelled() => {
                 info!("tunnel: shutdown requested, stopping accept loop");
@@ -457,20 +520,29 @@ pub async fn start_tunnel_server(
             }
             accept = listener.accept() => {
                 match accept {
-                    Ok((tcp_stream, client_addr)) => {
-                        let app = app.clone();
-                        tokio::spawn(async move {
-                            if let Err(e) = handle_client(app, tcp_stream, client_addr).await {
-                                warn!("client {} error: {}", client_addr, e);
-                            }
-                        });
-                    }
+                    Ok(connection) => connection,
                     Err(e) => {
                         error!("accept error: {}", e);
+                        continue;
                     }
                 }
             }
-        }
+        };
+
+        let app = app.clone();
+        tokio::spawn(async move {
+            if let Err(e) = handle_client(
+                app,
+                tcp_stream,
+                client_addr,
+                handshake_timeout,
+                handshake_slot,
+            )
+            .await
+            {
+                warn!("client {} error: {}", client_addr, e);
+            }
+        });
     }
 }
 
@@ -495,32 +567,35 @@ impl crate::runtime::Service for TunnelService {
     }
 }
 
-/// Handle a single tun client: WebSocket upgrade, auth, then the
-/// session joins the registry on `App`.
-async fn handle_client(
-    app: Arc<App>,
-    mut tcp_stream: tokio::net::TcpStream,
-    client_addr: SocketAddr,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Nagle is off on the gateway's end of the tunnel's own connection
-    // too (issue #347): the tun writes the upgrade request and the
-    // tunnel's bytes afterwards, and the second write would otherwise
-    // wait for the first one's acknowledgement.
-    //
-    // The tun's end still has Nagle on: the `tun` crate turns the
-    // option off on the tun's connection to the **backend**, not on
-    // the tunnel connection to the gateway. So this only covers the
-    // gateway's half of the connection.
-    if let Err(e) = tcp_stream.set_nodelay(true) {
-        warn!("tunnel: could not turn Nagle off on {client_addr}: {e}");
-    }
+/// What the post-authentication half of the WebSocket/TCP handshake
+/// takes from the pre-authentication half.
+struct TcpHandshake {
+    /// The parsed upgrade request, for the diagnostics headers.
+    request: WsUpgradeRequest,
+    /// The tunnel node's name.
+    tun_name: String,
+    /// The WebSocket key the `101` response is computed from.
+    sec_key: String,
+}
+
+/// Run the pre-auth phase of a WebSocket/TCP connection: read and
+/// validate the upgrade request, check the protocol version, and
+/// authenticate the token.
+///
+/// Returns `Ok(None)` when the connection was refused and answered
+/// with an HTTP error. The caller bounds this future with the
+/// handshake deadline (issue #471, R1).
+async fn tcp_pre_auth(
+    app: &App,
+    tcp_stream: &mut tokio::net::TcpStream,
+) -> Result<Option<TcpHandshake>, Box<dyn std::error::Error + Send + Sync>> {
     // Read the WS upgrade request and validate it.
-    let req = read_ws_upgrade_request(&mut tcp_stream).await?;
+    let req = read_ws_upgrade_request(tcp_stream).await?;
     let token = match bearer_token(req.authorization.as_deref()) {
         Some(t) => t,
         None => {
-            write_http_error(&mut tcp_stream, 401, "Unauthorized").await?;
-            return Ok(());
+            write_http_error(tcp_stream, 401, "Unauthorized").await?;
+            return Ok(None);
         }
     };
     info!(
@@ -557,14 +632,14 @@ async fn handle_client(
         // now, treat any tun that does NOT supply `?name=`
         // as a hard reject (we can't authorise without a
         // name).
-        write_http_error(&mut tcp_stream, 400, "Bad Request: missing name").await?;
-        return Ok(());
+        write_http_error(tcp_stream, 400, "Bad Request: missing name").await?;
+        return Ok(None);
     };
 
     if !req.target.starts_with("/tunnel") {
         debug!("tunnel: wrong path, closing");
-        write_http_error(&mut tcp_stream, 404, "Not Found").await?;
-        return Ok(());
+        write_http_error(tcp_stream, 404, "Not Found").await?;
+        return Ok(None);
     }
 
     // The protocol version rides in the upgrade request. A tun that
@@ -580,31 +655,26 @@ async fn handle_client(
     if let Err(msg) = check_protocol_version(peer_version) {
         warn!("tunnel {}: {}", tun_name, msg);
         record_tun_error(
-            &app,
+            app,
             &tun_name,
             TunErrorKind::ProtocolVersion,
             &msg,
             TransportKind::Tcp,
         )
         .await;
-        write_http_error(&mut tcp_stream, 400, &msg).await?;
-        return Ok(());
+        write_http_error(tcp_stream, 400, &msg).await?;
+        return Ok(None);
     }
 
     let sec_key = match req.sec_websocket_key.as_deref() {
         Some(k) => k.to_string(),
         None => {
-            write_http_error(
-                &mut tcp_stream,
-                400,
-                "Bad Request: missing Sec-WebSocket-Key",
-            )
-            .await?;
-            return Ok(());
+            write_http_error(tcp_stream, 400, "Bad Request: missing Sec-WebSocket-Key").await?;
+            return Ok(None);
         }
     };
 
-    match authenticate(&app, &token, &tun_name, TransportKind::Tcp).await {
+    match authenticate(app, &token, &tun_name, TransportKind::Tcp).await {
         Ok(()) => {}
         Err(failure) => {
             warn!(
@@ -616,10 +686,69 @@ async fn handle_client(
                 403 => "Forbidden",
                 _ => "Internal Server Error",
             };
-            write_http_error(&mut tcp_stream, failure.status, reason).await?;
-            return Ok(());
+            write_http_error(tcp_stream, failure.status, reason).await?;
+            return Ok(None);
         }
     }
+
+    Ok(Some(TcpHandshake {
+        request: req,
+        tun_name,
+        sec_key,
+    }))
+}
+
+/// Handle a single tun client: WebSocket upgrade, auth, then the
+/// session joins the registry on `App`.
+async fn handle_client(
+    app: Arc<App>,
+    mut tcp_stream: tokio::net::TcpStream,
+    client_addr: SocketAddr,
+    handshake_timeout: Duration,
+    handshake_slot: tokio::sync::OwnedSemaphorePermit,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Nagle is off on the gateway's end of the tunnel's own connection
+    // too (issue #347): the tun writes the upgrade request and the
+    // tunnel's bytes afterwards, and the second write would otherwise
+    // wait for the first one's acknowledgement.
+    //
+    // The tun's end still has Nagle on: the `tun` crate turns the
+    // option off on the tun's connection to the **backend**, not on
+    // the tunnel connection to the gateway. So this only covers the
+    // gateway's half of the connection.
+    if let Err(e) = tcp_stream.set_nodelay(true) {
+        warn!("tunnel: could not turn Nagle off on {client_addr}: {e}");
+    }
+
+    // Everything through the token check is the pre-auth phase, and
+    // it is bounded by the deadline: a connection that sends nothing
+    // or half an upgrade request would otherwise hold a task and a
+    // socket forever (issue #471, R1).
+    let pre_auth =
+        match tokio::time::timeout(handshake_timeout, tcp_pre_auth(&app, &mut tcp_stream)).await {
+            Ok(result) => result?,
+            Err(_) => {
+                debug!(
+                    "tunnel: {client_addr} did not complete the WebSocket handshake within {}s",
+                    handshake_timeout.as_secs()
+                );
+                return Ok(());
+            }
+        };
+
+    // The pre-auth phase is over: release the slot before the session
+    // is registered (issue #471, R4). The refusal and timeout paths
+    // above drop the permit as they return.
+    drop(handshake_slot);
+
+    let Some(TcpHandshake {
+        request: req,
+        tun_name,
+        sec_key,
+    }) = pre_auth
+    else {
+        return Ok(());
+    };
 
     // The diagnostics the tun reported. Both are optional, and both
     // are cleaned again on this side: the gateway does not trust what

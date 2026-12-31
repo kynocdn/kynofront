@@ -138,6 +138,44 @@ the fleet opens its connection in the same second — and the ones that
 do not fit in the accept queue are dropped and retried. The backlog
 belongs to the **TCP** listener only: a UDP socket has no backlog.
 
+### Bounded pre-auth work
+
+Both listeners accept connections from anywhere, and a connection is
+unauthenticated until its token has been checked against the `tun`
+table (issue #471). Two bounds stop an unauthenticated peer from
+holding a task, a socket or memory indefinitely:
+
+- **Handshake deadline (WebSocket/TCP).** A connection's pre-auth
+  phase — reading the upgrade request, checking the protocol version
+  and authenticating the token — is bounded by **10 seconds**
+  (`TCP_HANDSHAKE_TIMEOUT_SECS` in `crates/front/src/tunnel.rs`). A
+  connection that has not finished it is closed and its task ends. The
+  deadline covers the pre-auth phase only: an established session is
+  long-lived by design and is not timed.
+
+  The QUIC listener keeps its per-step timeouts instead of one outer
+  deadline: **10 seconds** around accepting the control stream and
+  **10 seconds** around reading the `AUTH` line (`AUTH_TIMEOUT_SECS`
+  in `crates/front/src/tunnel/quic.rs`), plus the transport's own
+  30-second idle timeout during the QUIC handshake
+  (`pangolin_tun::transport_config`).
+
+- **Handshake slot cap (both listeners).** Each listener admits at
+  most **64** connections into the pre-auth phase at once
+  (`MAX_CONCURRENT_HANDSHAKES`). The accept loop acquires a slot
+  before it spawns the connection task, so connections beyond the cap
+  wait in the kernel's accept backlog (or, for QUIC, are not accepted
+  yet) — they are neither refused nor spawned for. A slot is released
+  as soon as the pre-auth phase ends: after `authenticate` returns and
+  before `register_tun_session`, on success, refusal, timeout and
+  panic alike. An established session holds no slot.
+
+The cap is per listener, not process-wide: a stalled QUIC table does
+not delay WebSocket/TCP handshakes, and vice versa. The deadline and
+the cap are constants rather than configuration keys — they bound
+unauthenticated work, not an operator's policy, and a misconfiguration
+would restore the defect.
+
 ### How many streams a session carries
 
 Both transports carry one stream per request, and a request may be a

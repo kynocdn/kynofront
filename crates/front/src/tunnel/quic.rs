@@ -147,94 +147,149 @@ impl Service for QuicService {
     }
 
     async fn run(&self, ctx: ServiceContext) -> anyhow::Result<()> {
-        let cert = match QuicCert::load_or_generate(&self.cert_dir) {
-            Ok(cert) => cert,
-            Err(e) => {
-                // A degraded mode, not an outage: the WebSocket/TCP
-                // fallback still works.
-                warn!(
-                    "tunnel: the QUIC certificate could not be prepared ({}); \
-                     serving the WebSocket/TCP tunnel only",
+        start_quic_server_with_bounds(
+            ctx.app,
+            self.addr,
+            self.cert_dir.clone(),
+            ctx.shutdown,
+            crate::tunnel::MAX_CONCURRENT_HANDSHAKES,
+            self.fatal_on_bind_failure,
+        )
+        .await
+    }
+}
+
+/// Run the QUIC tunnel listener with an explicit handshake-slot cap.
+///
+/// Split from [`QuicService::run`] so a test can use a small cap
+/// (issue #471, R6); the service supplies the production constant.
+pub(crate) async fn start_quic_server_with_bounds(
+    app: Arc<App>,
+    addr: SocketAddr,
+    cert_dir: PathBuf,
+    shutdown: tokio_util::sync::CancellationToken,
+    max_concurrent_handshakes: usize,
+    fatal_on_bind_failure: bool,
+) -> anyhow::Result<()> {
+    let cert = match QuicCert::load_or_generate(&cert_dir) {
+        Ok(cert) => cert,
+        Err(e) => {
+            // A degraded mode, not an outage: the WebSocket/TCP
+            // fallback still works.
+            warn!(
+                "tunnel: the QUIC certificate could not be prepared ({}); \
+                 serving the WebSocket/TCP tunnel only",
+                e
+            );
+            return Ok(());
+        }
+    };
+    // The operator compares this fingerprint with the tun's log to
+    // confirm that the first contact was not intercepted.
+    info!(
+        "tunnel: QUIC certificate fingerprint {} ({})",
+        cert.fingerprint,
+        cert_dir.display()
+    );
+
+    let endpoint = match bind_quic_endpoint(addr, &cert) {
+        Ok(endpoint) => endpoint,
+        Err(e) => {
+            if fatal_on_bind_failure {
+                // The handover has to fail: the incoming generation
+                // must not come up without its primary transport.
+                anyhow::bail!(
+                    "tunnel: could not bind the QUIC listener on udp {} ({}); \
+                     refusing to hand over to a generation without its QUIC endpoint",
+                    addr,
                     e
                 );
-                return Ok(());
             }
-        };
-        // The operator compares this fingerprint with the tun's log to
-        // confirm that the first contact was not intercepted.
-        info!(
-            "tunnel: QUIC certificate fingerprint {} ({})",
-            cert.fingerprint,
-            self.cert_dir.display()
-        );
-
-        let endpoint = match bind_quic_endpoint(self.addr, &cert) {
-            Ok(endpoint) => endpoint,
-            Err(e) => {
-                if self.fatal_on_bind_failure {
-                    // The handover has to fail: the incoming
-                    // generation must not come up without its primary
-                    // transport.
-                    anyhow::bail!(
-                        "tunnel: could not bind the QUIC listener on udp {} ({}); \
-                         refusing to hand over to a generation without its QUIC endpoint",
-                        self.addr,
-                        e
-                    );
-                }
-                warn!(
-                    "tunnel: could not bind the QUIC listener on udp {} ({}); \
-                     serving the WebSocket/TCP tunnel only",
-                    self.addr, e
-                );
-                return Ok(());
-            }
-        };
-        info!("tunnel: QUIC listener on udp {}", self.addr);
-
-        loop {
-            tokio::select! {
-                biased;
-                _ = ctx.shutdown.cancelled() => {
-                    info!("tunnel: shutdown requested, stopping the QUIC accept loop");
-                    // The endpoint outlives the accept loop: the
-                    // established QUIC sessions live on its UDP
-                    // socket, and the socket has to stay open until
-                    // the drain closes them. Without this the
-                    // sessions would die with the loop, and the
-                    // requests travelling through them would fail.
-                    // The drain closes it in turn — see
-                    // `close_endpoint`.
-                    *ENDPOINT.lock().expect("the endpoint slot") = Some(endpoint);
-                    return Ok(());
-                }
-                incoming = endpoint.accept() => {
-                    let Some(incoming) = incoming else {
-                        // The endpoint is gone — nothing left to accept.
-                        return Ok(());
-                    };
-                    let app = ctx.app.clone();
-                    tokio::spawn(async move {
-                        match incoming.await {
-                            Ok(connection) => {
-                                if let Err(e) = handle_quic_client(app, connection).await {
-                                    warn!("tunnel: QUIC client error: {}", e);
-                                }
-                            }
-                            Err(e) => {
-                                warn!("tunnel: QUIC handshake failed: {}", e);
-                            }
-                        }
-                    });
-                }
-            }
+            warn!(
+                "tunnel: could not bind the QUIC listener on udp {} ({}); \
+                 serving the WebSocket/TCP tunnel only",
+                addr, e
+            );
+            return Ok(());
         }
+    };
+    info!("tunnel: QUIC listener on udp {}", addr);
+
+    // One slot per connection allowed to be in the pre-auth phase at
+    // once. It is acquired before the incoming connection is accepted
+    // and spawned for, so the cap bounds the tasks and QUIC handshakes
+    // an unauthenticated peer can start (issue #471, R2/R3).
+    let handshake_slots = Arc::new(tokio::sync::Semaphore::new(max_concurrent_handshakes));
+
+    loop {
+        // Waiting for a slot is backpressure, not a refusal; the
+        // shutdown branch stays polled while every slot is held
+        // (issue #471, R5).
+        let handshake_slot = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                info!("tunnel: shutdown requested, stopping the QUIC accept loop");
+                return park_endpoint(endpoint);
+            }
+            slot = handshake_slots.clone().acquire_owned() => {
+                match slot {
+                    Ok(slot) => slot,
+                    // The semaphore is owned by this loop and never closed.
+                    Err(_) => return Ok(()),
+                }
+            }
+        };
+
+        let incoming = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                info!("tunnel: shutdown requested, stopping the QUIC accept loop");
+                return park_endpoint(endpoint);
+            }
+            incoming = endpoint.accept() => incoming,
+        };
+        let Some(incoming) = incoming else {
+            // The endpoint is gone — nothing left to accept.
+            return Ok(());
+        };
+        let app = app.clone();
+        tokio::spawn(async move {
+            match incoming.await {
+                Ok(connection) => {
+                    if let Err(e) = handle_quic_client(app, connection, handshake_slot).await {
+                        warn!("tunnel: QUIC client error: {}", e);
+                    }
+                }
+                Err(e) => {
+                    warn!("tunnel: QUIC handshake failed: {}", e);
+                }
+            }
+        });
     }
+}
+
+/// Park the endpoint in [`ENDPOINT`] when the accept loop stops.
+///
+/// The endpoint outlives the accept loop because the established QUIC
+/// sessions live on its UDP socket; the drain closes it in turn — see
+/// [`close_endpoint`].
+fn park_endpoint(endpoint: quinn::Endpoint) -> anyhow::Result<()> {
+    *ENDPOINT.lock().expect("the endpoint slot") = Some(endpoint);
+    Ok(())
 }
 
 /// Authenticate one QUIC connection and register it as the tun's
 /// session.
-async fn handle_quic_client(app: Arc<App>, connection: quinn::Connection) -> anyhow::Result<()> {
+///
+/// The `handshake_slot` is released when the pre-auth phase ends —
+/// after `authenticate` returns and before the session is registered
+/// (issue #471, R4). Early returns above that point drop it with the
+/// task.
+async fn handle_quic_client(
+    app: Arc<App>,
+    connection: quinn::Connection,
+    handshake_slot: tokio::sync::OwnedSemaphorePermit,
+) -> anyhow::Result<()> {
     // The tun's control stream is the only stream the tun opens.
     let (send, recv) = tokio::time::timeout(
         std::time::Duration::from_secs(AUTH_TIMEOUT_SECS),
@@ -268,6 +323,9 @@ async fn handle_quic_client(app: Arc<App>, connection: quinn::Connection) -> any
             TransportKind::Quic,
         )
         .await;
+        // The pre-auth phase ends here: release the slot before
+        // replying and closing (issue #471, R4).
+        drop(handshake_slot);
         let _ = control.write_all(&encode_auth_reply(Err(&msg))).await;
         let _ = control.flush().await;
         connection.close(0u32.into(), msg.as_bytes());
@@ -280,7 +338,12 @@ async fn handle_quic_client(app: Arc<App>, connection: quinn::Connection) -> any
     let (client_pid, client_hostname) =
         crate::tunnel::client_metadata(auth.pid, auth.hostname.as_deref());
 
-    match authenticate(&app, &token, &tun_name, TransportKind::Quic).await {
+    let auth_result = authenticate(&app, &token, &tun_name, TransportKind::Quic).await;
+    // The pre-auth phase ends when `authenticate` returns: release the
+    // slot before the refusal reply or session registration (issue
+    // #471, R4).
+    drop(handshake_slot);
+    match auth_result {
         Ok(()) => {}
         Err(failure) => {
             let reason = match failure.status {
