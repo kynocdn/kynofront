@@ -551,7 +551,6 @@ impl CertStatus {
                 | CertStatus::Pending
                 | CertStatus::Skipped
                 | CertStatus::RateLimited
-                | CertStatus::Permanent
         )
     }
 
