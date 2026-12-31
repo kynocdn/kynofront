@@ -87,10 +87,10 @@ const SPILL_SLOTS: usize = 16;
 
 /// The magic at the head of an entry's metadata file.
 ///
-/// The previous format's magic was `KYNM`. A file that does not
+/// The previous format's magic was `PGLM`. A file that does not
 /// carry this one belongs to a format this gateway does not
 /// understand, and the startup sweep discards it (issue #418).
-const META_MAGIC: [u8; 4] = *b"KYNF";
+const META_MAGIC: [u8; 4] = *b"PGLN";
 
 /// The version of the metadata format.
 ///

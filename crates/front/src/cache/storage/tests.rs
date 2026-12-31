@@ -1294,7 +1294,7 @@ async fn the_sweep_discards_the_old_format() {
     let shard = dir.path().join(&old_digest[..2]);
     fs::create_dir_all(&shard).expect("the shard");
     let old_meta = shard.join(format!("{old_digest}.meta"));
-    fs::write(&old_meta, b"KYNM\x00\x00\x00\x00body").expect("the old metadata");
+    fs::write(&old_meta, b"PGLM\x00\x00\x00\x00body").expect("the old metadata");
     fs::write(shard.join(format!("{old_digest}.body")), b"the old body").expect("the old body");
 
     // The tier opens over the directory: the old pair is discarded.

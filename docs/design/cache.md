@@ -311,7 +311,7 @@ An entry is **two files**, both under
 The digest is derived from the cache key alone: no user input
 reaches a path, so there is no path-traversal surface.
 
-The `.meta` header is the magic `KYNF` (4 bytes), the version (u8),
+The `.meta` header is the magic `PGLN` (4 bytes), the version (u8),
 the flags (u8), the length of the label (u32), the length of the body
 (u64), the creation time (u64), the fresh-until time (u64), the
 length of the internal metadata (u32) and the length of the header
@@ -361,9 +361,9 @@ file. It is **discarded, not read**: the upgrade starts with a cold
 disk cache, and no request is answered from a file the gateway does
 not understand.
 
-The format before the label carried the magic `KYNM` and no address.
+The format before the label carried the magic `PGLM` and no address.
 Its entries are discarded the same way: the sweep reads the first
-four bytes of every `.meta` file, and a magic other than `KYNF`
+four bytes of every `.meta` file, and a magic other than `PGLN`
 means the pair belongs to a format this gateway does not understand.
 The disk cache starts cold on the upgrade — the same precedent as the
 change from the `.bin` format.
