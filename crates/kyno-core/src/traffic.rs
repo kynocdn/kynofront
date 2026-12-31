@@ -386,19 +386,14 @@ impl TrafficHub {
         }
     }
 
-    /// Latest published snapshot. Clones an `Arc` under a brief
-    /// read lock; never waits on aggregation.
+    /// Latest published snapshot. Clones the published snapshot under
+    /// a brief read lock; never waits on aggregation.
     pub fn snapshot(&self) -> Arc<TrafficSnapshot> {
-        let mut snap = self.published.read().clone();
-        // Stamp live atomics so the admin page sees inflight /
-        // dropped even if the aggregator is between ticks.
-        if let Some(s) = Arc::get_mut(&mut snap) {
-            s.active_requests = self.active.load(Ordering::Relaxed);
-            s.dropped_samples = self.dropped.load(Ordering::Relaxed);
-            s.enabled = self.enabled;
-            s.uptime_secs = self.started_at.elapsed().as_secs();
-            return snap;
-        }
+        let snap = self.published.read().clone();
+        // The lock keeps its own reference, so `Arc::get_mut` could
+        // never succeed here: stamp a fresh copy with the live atomics
+        // so the admin page sees inflight / dropped even if the
+        // aggregator is between ticks.
         let mut owned = (*snap).clone();
         owned.active_requests = self.active.load(Ordering::Relaxed);
         owned.dropped_samples = self.dropped.load(Ordering::Relaxed);
