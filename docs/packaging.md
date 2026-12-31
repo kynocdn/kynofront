@@ -114,10 +114,13 @@ gpg --show-keys --with-fingerprint /etc/apt/keyrings/kynofront-archive-keyring.g
 ```
 pub   rsa4096 2026-12-15 [SC]
       8F20 3336 C201 90AA B01D  4C36 2181 D83D 6610 8B18
-uid                      KynoFront Archive Key <noreply@github.com>
+uid                      Pangolin Archive Key <noreply@github.com>
 ```
 
 **指纹：`8F203336C20190AAB01D4C362181D83D66108B18`**
+
+UID 里的那个旧名字早于改名：这把密钥没有重新签发，`gpg` 显示的仍是它当初的
+用户标识。核对时以指纹为准。
 
 这把归档密钥用于签署 apt 和 RPM 仓库元数据及仓库中的 RPM 包，不用于签署发布归档，也不属于任何个人。轮换流程见[发布流程](./release.md#packages-and-the-repository)。
 

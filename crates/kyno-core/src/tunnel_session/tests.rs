@@ -392,6 +392,61 @@ fn the_log_line_names_the_session_and_no_credential() {
     assert!(!line.contains("token"), "{line}");
 }
 
+/// Failover must not promote a registered session whose handshake
+/// has not published its transport yet while a ready Standby exists.
+#[test]
+fn failover_skips_a_session_without_a_transport_yet() {
+    let registry = SessionRegistry::new();
+    let first = registry.register(session("office", TransportKind::Quic), None);
+    let second = registry.register(session("office", TransportKind::Tcp), None);
+    let not_ready = registry
+        .register(
+            TunSession::new(
+                "office",
+                TransportKind::Tcp,
+                "127.0.0.1:4001".parse().unwrap(),
+                None,
+                None,
+            ),
+            None,
+        )
+        .id;
+
+    let removal = registry.remove(first.id).expect("the session is removed");
+    assert_eq!(
+        removal.promoted.as_ref().map(|s| s.id),
+        Some(second.id),
+        "the newest ready standby takes over, not the unattached one"
+    );
+    assert!(registry.active_transport("office").is_some());
+    let _ = not_ready;
+}
+
+/// A session that is ready takes over from an Active session that is
+/// still waiting for its handshake to publish a transport.
+#[test]
+fn a_ready_session_takes_over_from_an_unattached_active_one() {
+    let registry = SessionRegistry::new();
+    let pending = registry.register(
+        TunSession::new(
+            "office",
+            TransportKind::Tcp,
+            "127.0.0.1:4000".parse().unwrap(),
+            None,
+            None,
+        ),
+        None,
+    );
+    assert!(pending.is_active);
+
+    let ready = registry.register(session("office", TransportKind::Quic), None);
+    assert!(
+        ready.is_active,
+        "a ready session takes over from one that cannot carry traffic yet"
+    );
+    assert!(registry.active_transport("office").is_some());
+}
+
 /// The four events of a session's life are told in four
 /// different lines, and every one of them names the session, its
 /// address and the diagnostics — and none of them carries a token

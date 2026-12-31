@@ -19,14 +19,18 @@
 # admin UI under "DNS Providers"). See docs/configuration.md and the
 # v2 design doc for the full model.
 #
-#   addr.http            HTTP listen addr (default `0.0.0.0:80`)
-#   addr.https           HTTPS listen addr (default `0.0.0.0:443`); ":0" disables
+#   addr.http            HTTP listen addr (compiled default `0.0.0.0:8000`)
+#   addr.https           HTTPS listen addr (compiled default `0.0.0.0:8443`); ":0" disables
 #   host                 virtual host used to resolve per-domain cert
 #                        (default `None` → "default"). UNRELATED to [addr].
 #   workers              pingora worker count (default = CPU count)
-#   tunnel.addr          WS listener for tun clients (default `127.0.0.1:9001`)
+#   tunnel.addr          WS listener for tun clients (compiled default `0.0.0.0:9001`)
 #   tunnel.ws_path       WS endpoint path (default "/tunnel")
-#   admin.addr           admin UI bind addr (default `127.0.0.1:9081`)
+#   admin.addr           admin UI bind addr (compiled default `0.0.0.0:9081`)
+#
+# The rendered values below are the production defaults this template
+# overrides: `:80` / `:443` for the public listener and the writable
+# paths under `/usr/local/kynofront`.
 #   admin.username       admin UI basic-auth user
 #   admin.password       admin UI basic-auth password
 #   acme.cert_dir        where CertManager looks for cert blobs
@@ -48,12 +52,6 @@
 #                           `access-YYYY-MM-DD.jsonl` (UTC daily
 #                           rotation). Created lazily on first write;
 #                           the writer never blocks a request.
-#   log.bot.enabled         master switch for the searchenginebots
-#                           side-channel (search-engine / AI / social /
-#                           monitoring bot detection). When false,
-#                           App::push_access_log short-circuits before
-#                           invoking the detector — zero overhead.
-#                           Default true.
 #   log.bot.recent          ring-buffer depth for /logs/bots late-join
 #                           replay (default 200; 0 disables replay,
 #                           live SSE + JSONL still work).
@@ -69,49 +67,53 @@
 #                           deployment names it explicitly, because
 #                           its configuration lives in a directory
 #                           the service user cannot write to.
+#
+# Every string scalar below is emitted through `to_json`: JSON is a
+# valid YAML double-quoted scalar, so a `#`, a `:` or a leading `*` in
+# an inventory value cannot truncate or break the rendered file.
 
 # ── Proxy listen (top level) ────────────────────────────────────────────
 addr:
-  http: {{ front_addr_http | default('0.0.0.0:80') }}
-  https: {{ front_addr_https | default('0.0.0.0:443') }}
+  http: {{ front_addr_http | default('0.0.0.0:80') | to_json }}
+  https: {{ front_addr_https | default('0.0.0.0:443') | to_json }}
 {% if front_host is defined and front_host %}
-host: {{ front_host }}
+host: {{ front_host | to_json }}
 {% endif %}
 
 # ── WebSocket endpoint for tun clients ──────────────────────────────────
 tunnel:
-  addr: {{ front_tunnel_addr | default('0.0.0.0:9001') }}
-  ws_path: {{ front_tunnel_ws_path | default('/tunnel') }}
+  addr: {{ front_tunnel_addr | default('0.0.0.0:9001') | to_json }}
+  ws_path: {{ front_tunnel_ws_path | default('/tunnel') | to_json }}
 
 admin:
   # Default binds 0.0.0.0:9081 so a remote admin (e.g. via SSH
   # port forward) works without an explicit override. Set the
   # password directly in this file; restrict access via
   # ufw/iptables if exposing to a non-trusted network.
-  addr: {{ front_admin_addr | default('0.0.0.0:9081') }}
-  username: {{ front_admin_username | default('admin') }}
-  password: {{ front_admin_password | default('admin') }}
+  addr: {{ front_admin_addr | default('0.0.0.0:9081') | to_json }}
+  username: {{ front_admin_username | default('admin') | to_json }}
+  password: {{ front_admin_password | default('admin') | to_json }}
 
 # The PID file the gateway writes its process number into. Named
 # explicitly because the derived path would follow the configuration
 # file's name (`front.yml` -> `front.pid`) — which happens to land in
 # this directory, but only as long as the file stays here.
 pid:
-  pid_file: {{ front_pid_file | default('/usr/local/kynofront/kyno-front.pid') }}
+  pid_file: {{ front_pid_file | default('/usr/local/kynofront/kyno-front.pid') | to_json }}
 
 acme:
-  email: {{ front_acme_email | default('') }}
-  cert_dir: {{ front_acme_cert_dir | default('/usr/local/kynofront/certs') }}
-  acme_directory: {{ front_acme_directory | default('https://acme-v02.api.letsencrypt.org/directory') }}
+  email: {{ front_acme_email | default('') | to_json }}
+  cert_dir: {{ front_acme_cert_dir | default('/usr/local/kynofront/certs') | to_json }}
+  acme_directory: {{ front_acme_directory | default('https://acme-v02.api.letsencrypt.org/directory') | to_json }}
   renew_threshold_days: {{ front_acme_renew_threshold_days | default(14) }}
   renew_check_interval_hours: {{ front_acme_renew_check_interval_hours | default(6) }}
-  key_type: {{ front_acme_key_type | default('ecdsa') }}
+  key_type: {{ front_acme_key_type | default('ecdsa') | to_json }}
   # v2: no `autorenew` field. Per-domain `auto_issue` is managed via
   # the admin UI / `domains` table. The legacy `front_acme` host var
   # is preserved for inventory compatibility but no longer mapped.
 
 tls:
-  enable_h2: false      # advertise HTTP/2 via ALPN for direct sites and for
+  enable_h2: {{ front_tls_enable_h2 | default(true) }}  # advertise HTTP/2 via ALPN for direct sites and for
                         # tunnel sites whose tun is on the QUIC transport.
                         # A tunnel on the WebSocket/TCP fallback (backend with a
                         # `tun_name:` prefix) negotiates h1 at runtime — the
@@ -120,9 +122,9 @@ tls:
                         # See TlsConfig docs in crates/kyno-core/src/config.rs
 
 log:
-  level: {{ front_log_level | default('info') }}
+  level: {{ front_log_level | default('info') | to_json }}
 {% if front_log_file is defined and front_log_file %}
-  file: {{ front_log_file }}
+  file: {{ front_log_file | to_json }}
 {% endif %}
   # Issue #73: in-memory access log + SSE real-time push.
   # The ring buffer feeds /api/logs/stream's replay-on-connect;
@@ -137,7 +139,7 @@ log:
   # at UTC midnight. The directory is created lazily on the first
   # write, and the writer never blocks a request: a full queue drops
   # the oldest row. See docs/design/access-log.md.
-  access_log_dir: {{ front_log_access_log_dir | default('/usr/local/kynofront/logs/access') }}
+  access_log_dir: {{ front_log_access_log_dir | default('/usr/local/kynofront/logs/access') | to_json }}
   # searchenginebots stage-1: bot side-channel.
   # Filters every request's User-Agent against a built-in rule
   # table (~50 entries: Googlebot / Bingbot / Baiduspider /
@@ -153,7 +155,6 @@ log:
   # v1 fully trusts the client-supplied UA. See
   # docs/configuration.md §"log.bot" for the full schema.
   bot:
-    enabled: {{ front_log_bot_enabled | default(true) }}
     recent: {{ front_log_bot_recent | default(200) }}
     capacity: {{ front_log_bot_capacity | default(1000) }}
-    dir: {{ front_log_bot_dir | default('/usr/local/kynofront/logs/bots') }}
+    dir: {{ front_log_bot_dir | default('/usr/local/kynofront/logs/bots') | to_json }}

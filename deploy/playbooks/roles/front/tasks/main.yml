@@ -76,6 +76,14 @@
     mode: 0755
   notify: restart front
 
+- name: Refuse the default admin password
+  ansible.builtin.assert:
+    that:
+      - front_admin_password | default('') not in ['', 'admin']
+    fail_msg: >-
+      Set FRONT_ADMIN__PASSWORD in .env before deploying — the admin UI
+      binds 0.0.0.0:9081 and the compiled default credential is public.
+
 - name: Upload front config
   become: true
   template:
@@ -83,7 +91,7 @@
     dest: /usr/local/kynofront/front.yml
     owner: kynofront
     group: kynofront
-    mode: 0644
+    mode: 0600
   notify: restart front
 
 - name: Upload front systemd service

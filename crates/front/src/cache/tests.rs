@@ -22,3 +22,12 @@ fn an_empty_whitelist_stores_nothing() {
     let types = CacheTypes::new(&[]);
     assert!(!types.allows("/a.css"));
 }
+
+/// A configured type longer than the inline extension buffer is not
+/// silently dropped from the whitelist.
+#[test]
+fn an_extension_longer_than_the_inline_cap_is_allowed() {
+    let types = CacheTypes::new(&["webmanifest".into()]);
+    assert!(types.allows("/app.webmanifest"));
+    assert!(!types.allows("/app.css"));
+}

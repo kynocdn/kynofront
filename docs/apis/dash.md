@@ -206,7 +206,7 @@ token may be rotated or revoked without affecting the nodes that are
 already known.
 
 The KynoDash's key is **compiled into the binary**
-(`crates/api/src/console.pub`). There is no runtime path that reads
+(`crates/api/src/dash.pub`). There is no runtime path that reads
 a key file and no configuration knob that replaces it — changing the
 the KynoDash's key means a new release. The node publishes the key's
 fingerprint (the SHA-256 hex digest of the raw public key) in
@@ -2137,11 +2137,11 @@ connect:
 | --- | --- |
 | the **access token** | the KynoDash generates it for the organisation — at least 128 bits of random data — and hands it to the operator, who pastes it into the panel. It must be visible ASCII without spaces: it travels in a header. |
 | the **node key** | the **node** makes it: 32 bytes of cryptographic randomness, base64url without padding. The KynoDash only records it. The operator does not type one — the node key is the node's identity, and the operator may only rotate it (issue #368). |
-| the **Ed25519 seed** | the KynoDash's own private key — 32 bytes. The node never has it: the node trusts the **public** key compiled into the binary (`crates/api/src/console.pub`). |
+| the **Ed25519 seed** | the KynoDash's own private key — 32 bytes. The node never has it: the node trusts the **public** key compiled into the binary (`crates/api/src/dash.pub`). |
 
 The last one is the trap worth knowing before the first handshake: the
 node's trust anchor is **compiled in**. A KynoDash whose key does not
-match the shipped `crates/api/src/console.pub` cannot talk to the
+match the shipped `crates/api/src/dash.pub` cannot talk to the
 node at all — every handshake fails. Changing that key means a new
 release of the node.
 
@@ -2251,7 +2251,7 @@ tested against.
 The Ed25519 half lives in `crates/api/src/protocol/signature.rs`:
 `sign_with_seed(&[u8; 32], message)` and `public_key_from_seed(&[u8; 32])`.
 The public key the node trusts is the compiled-in
-`crates/api/src/console.pub`.
+`crates/api/src/dash.pub`.
 
 There is **no** sample key pair in the repository — the KynoDash's
 key pair is not in the repository at all, and the end-to-end suite
@@ -2432,7 +2432,7 @@ have to keep talking. So:
 - the **canonical prefix** names the protocol version, so an old
   client cannot produce a new string by accident;
 - the **KynoDash's public key** is compiled into the binary
-  (`crates/api/src/console.pub`): changing it means a new release of
+  (`crates/api/src/dash.pub`): changing it means a new release of
   the node.
 
 [The versions](#the-versions) says which versions have shipped and

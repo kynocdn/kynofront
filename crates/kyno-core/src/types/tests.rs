@@ -116,10 +116,14 @@ fn cert_status_is_retryable() {
     assert!(CertStatus::Pending.is_retryable());
     assert!(CertStatus::Failed.is_retryable());
     assert!(CertStatus::Skipped.is_retryable());
+    assert!(CertStatus::RateLimited.is_retryable());
     // Issued + Issuing don't get a retry button — issuing is already
-    // running and issued is the success state.
+    // running and issued is the success state. Permanent is excluded
+    // because retrying without fixing the underlying issue only hammers
+    // the server with the same rejected request.
     assert!(!CertStatus::Issued.is_retryable());
     assert!(!CertStatus::Issuing.is_retryable());
+    assert!(!CertStatus::Permanent.is_retryable());
 }
 
 #[test]
