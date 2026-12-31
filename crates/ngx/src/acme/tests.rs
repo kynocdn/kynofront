@@ -1042,3 +1042,327 @@ fn a_row_with_a_schedule_is_due_only_after_it() {
     row.next_retry_at = None;
     assert!(!is_due(&row, now));
 }
+
+// ── Authorization/challenge reuse guards (issue #455) ────────────────
+
+/// Build an `AuthorizationState` through serde because the type is
+/// `#[non_exhaustive]` with a private identifier field.
+fn authz_state(status: &str, http_status: &str) -> AuthorizationState {
+    serde_json::from_value(serde_json::json!({
+        "identifier": { "type": "dns", "value": "example.com" },
+        "status": status,
+        "challenges": [
+            {
+                "type": "http-01",
+                "url": "https://acme.test/chall/http-01",
+                "token": "http-token",
+                "status": http_status
+            },
+            {
+                "type": "dns-01",
+                "url": "https://acme.test/chall/dns-01",
+                "token": "dns-token",
+                "status": "pending"
+            },
+            {
+                "type": "dns-persist-01",
+                "url": "https://acme.test/chall/dns-persist-01",
+                "token": "persist-token",
+                "status": "pending"
+            }
+        ]
+    }))
+    .expect("a valid ACME authorization document")
+}
+
+#[test]
+fn valid_authorization_decides_skip_and_pending_proceeds() {
+    let valid = authz_state("valid", "pending");
+    assert_eq!(
+        authorization_setup_decision(&valid).expect("valid is not an error"),
+        SetupDecision::Skip,
+        "a reused valid authorization must be skipped"
+    );
+    let pending = authz_state("pending", "pending");
+    assert_eq!(
+        authorization_setup_decision(&pending).expect("pending proceeds"),
+        SetupDecision::Proceed
+    );
+}
+
+#[test]
+fn non_pending_non_valid_authorization_fails_naming_the_status() {
+    for (json_status, expected) in [
+        ("invalid", "Invalid"),
+        ("expired", "Expired"),
+        ("revoked", "Revoked"),
+        ("deactivated", "Deactivated"),
+    ] {
+        let state = authz_state(json_status, "pending");
+        let err = authorization_setup_decision(&state)
+            .expect_err("an unsatisfiable authorization must fail the order");
+        let message = err.to_string();
+        assert!(
+            message.contains(expected),
+            "error must name {expected}: {message}"
+        );
+    }
+}
+
+#[test]
+fn valid_challenge_under_pending_authorization_decides_skip() {
+    let state = authz_state("pending", "valid");
+    assert_eq!(
+        challenge_setup_decision(&state, &ChallengeType::Http01),
+        SetupDecision::Skip,
+        "an already-valid challenge must not be posted again"
+    );
+    assert_eq!(
+        challenge_setup_decision(&state, &ChallengeType::Dns01),
+        SetupDecision::Proceed,
+        "a pending challenge still needs setup"
+    );
+    assert_eq!(
+        challenge_setup_decision(
+            &state,
+            &ChallengeType::Unknown("dns-persist-01".to_string())
+        ),
+        SetupDecision::Proceed
+    );
+}
+
+fn api_error(problem: instant_acme::Problem) -> anyhow::Error {
+    anyhow::Error::new(instant_acme::Error::Api(problem))
+}
+
+#[test]
+fn malformed_status_valid_problem_is_recognized_as_already_valid() {
+    let err = api_error(make_problem(
+        Some("urn:ietf:params:acme:error:malformed"),
+        Some("Cannot update challenge with status valid, only status pending"),
+        Some(400),
+    ));
+    assert!(is_challenge_already_valid_error(&err));
+
+    let already = api_error(make_problem(
+        Some("urn:ietf:params:acme:error:malformed"),
+        Some("challenge is already valid"),
+        Some(400),
+    ));
+    assert!(is_challenge_already_valid_error(&already));
+
+    let other_malformed = api_error(make_problem(
+        Some("urn:ietf:params:acme:error:malformed"),
+        Some("malformed CSR"),
+        Some(400),
+    ));
+    assert!(!is_challenge_already_valid_error(&other_malformed));
+
+    let other_type = api_error(make_problem(
+        Some("urn:ietf:params:acme:error:dns"),
+        Some("Cannot update challenge with status valid"),
+        Some(400),
+    ));
+    assert!(!is_challenge_already_valid_error(&other_type));
+
+    assert!(!is_challenge_already_valid_error(&anyhow::anyhow!(
+        "transport failure"
+    )));
+}
+
+// ── Lifetime-aware renewal threshold (issue #455) ────────────────────
+
+fn utc_at(seconds: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(seconds, 0).expect("a valid UTC timestamp")
+}
+
+#[test]
+fn six_day_certificate_is_not_renewed_fresh_and_renews_at_two_days() {
+    let not_before = utc_at(1_700_000_000);
+    let not_after = not_before + chrono::Duration::days(6);
+    assert_eq!(renewal_threshold_hours(not_before, not_after, 14), 48);
+
+    assert!(
+        !needs_renewal(not_before, not_after, 14, not_before),
+        "a freshly issued 6-day cert must not renew immediately"
+    );
+    assert!(
+        !needs_renewal(
+            not_before,
+            not_after,
+            14,
+            not_after - chrono::Duration::hours(49)
+        ),
+        "49h remaining is still above the 48h bound"
+    );
+    assert!(needs_renewal(
+        not_before,
+        not_after,
+        14,
+        not_after - chrono::Duration::hours(48)
+    ));
+    assert!(needs_renewal(
+        not_before,
+        not_after,
+        14,
+        not_after - chrono::Duration::hours(47)
+    ));
+}
+
+#[test]
+fn ninety_day_certificate_keeps_the_14_day_default_threshold() {
+    let not_before = utc_at(1_700_000_000);
+    let not_after = not_before + chrono::Duration::days(90);
+    assert_eq!(renewal_threshold_hours(not_before, not_after, 14), 14 * 24);
+
+    assert!(!needs_renewal(
+        not_before,
+        not_after,
+        14,
+        not_after - chrono::Duration::days(15)
+    ));
+    assert!(needs_renewal(
+        not_before,
+        not_after,
+        14,
+        not_after - chrono::Duration::days(14)
+    ));
+}
+
+#[test]
+fn one_day_certificate_threshold_is_eight_hours() {
+    let not_before = utc_at(1_700_000_000);
+    let not_after = not_before + chrono::Duration::days(1);
+    assert_eq!(renewal_threshold_hours(not_before, not_after, 14), 8);
+
+    assert!(!needs_renewal(not_before, not_after, 14, not_before));
+    assert!(!needs_renewal(
+        not_before,
+        not_after,
+        14,
+        not_after - chrono::Duration::hours(9)
+    ));
+    assert!(needs_renewal(
+        not_before,
+        not_after,
+        14,
+        not_after - chrono::Duration::hours(8)
+    ));
+}
+
+#[test]
+fn non_positive_lifetime_needs_issuance() {
+    let moment = utc_at(1_700_000_000);
+    assert!(needs_renewal(moment, moment, 14, moment));
+    assert!(needs_renewal(
+        moment,
+        moment - chrono::Duration::seconds(1),
+        14,
+        moment
+    ));
+}
+
+#[test]
+fn parse_blob_validity_returns_the_leaf_window_and_expiry_delegates() {
+    let (cert_pem, key_pem) = build_test_cert(&["example.com"], 6, true);
+    let blob = build_blob(&key_pem, &cert_pem);
+
+    let (not_before, not_after) = parse_blob_validity(&blob).expect("validity window");
+    let now = Utc::now();
+    assert!(
+        (now - not_before).num_seconds().abs() < 60,
+        "not_before must be near now, got {not_before}"
+    );
+    let lifetime_seconds = (not_after - not_before).num_seconds();
+    assert!(
+        ((6 * 86400 - 5)..=(6 * 86400 + 5)).contains(&lifetime_seconds),
+        "lifetime should be ~6 days, got {lifetime_seconds}s"
+    );
+    assert_eq!(
+        parse_blob_expiry(&blob).expect("expiry"),
+        not_after,
+        "parse_blob_expiry must delegate to the validity parser"
+    );
+}
+
+// ── Production blob path matches the key type (issue #455) ───────────
+
+#[test]
+fn existing_blob_path_uses_the_configured_key_type_suffix() {
+    let dir = Path::new("/etc/pangolin/certs");
+    assert_eq!(
+        existing_blob_path(dir, "example.com", KeyType::from_str("ecdsa")),
+        dir.join("example.com")
+    );
+    assert_eq!(
+        existing_blob_path(dir, "example.com", KeyType::from_str("rsa")),
+        dir.join("example.com+rsa")
+    );
+    assert_eq!(
+        existing_blob_path(dir, "*.example.com", KeyType::from_str("rsa")),
+        dir.join("*.example.com+rsa")
+    );
+}
+
+#[test]
+fn existing_blob_path_selects_the_blob_the_tls_loader_serves() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = dir.path().join("example.com");
+    let rsa = dir.path().join("example.com+rsa");
+
+    std::fs::write(&rsa, "rsa blob").expect("write rsa blob");
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Rsa),
+        rsa,
+        "an RSA deployment finds its +rsa blob"
+    );
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Ecdsa),
+        rsa,
+        "only the +rsa blob exists, so the scan checks the served blob"
+    );
+
+    std::fs::write(&plain, "ecdsa blob").expect("write ecdsa blob");
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Rsa),
+        plain,
+        "the TLS loader serves the plain blob first when both exist"
+    );
+    assert_eq!(
+        existing_blob_path(dir.path(), "example.com", KeyType::Ecdsa),
+        plain
+    );
+}
+
+#[tokio::test]
+async fn remove_other_blob_leaves_one_spelling_per_domain() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = dir.path().join("example.com");
+    let rsa = dir.path().join("example.com+rsa");
+    std::fs::write(&plain, "ecdsa blob").expect("write ecdsa blob");
+    std::fs::write(&rsa, "rsa blob").expect("write rsa blob");
+
+    remove_other_blob(dir.path(), "example.com", KeyType::Ecdsa).await;
+    assert!(plain.exists(), "the written spelling stays");
+    assert!(!rsa.exists(), "the stale opposite spelling is removed");
+
+    remove_other_blob(dir.path(), "example.com", KeyType::Ecdsa).await;
+    remove_other_blob(dir.path(), "example.com", KeyType::Rsa).await;
+    assert!(!plain.exists(), "switching spelling removes the old blob");
+}
+
+// ── No ACME order profile is ever selected (issue #455) ──────────────
+
+#[test]
+fn new_order_request_never_carries_a_profile() {
+    let identifiers = vec![Identifier::Dns("example.com".to_string())];
+    let request = serde_json::to_value(NewOrder::new(&identifiers)).expect("serialize order");
+    assert!(
+        request.get("profile").is_none(),
+        "the order must not select a CA profile: {request}"
+    );
+    assert!(
+        request.get("identifiers").is_some(),
+        "identifiers must still be sent: {request}"
+    );
+}

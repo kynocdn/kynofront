@@ -28,7 +28,8 @@ use anyhow::{Context, Result};
 use chrono::TimeZone as _;
 use chrono::{DateTime, Utc};
 use instant_acme::{
-    Account, AccountCredentials, Challenge, ChallengeType, Identifier, NewOrder, OrderStatus,
+    Account, AccountCredentials, AuthorizationHandle, AuthorizationState, AuthorizationStatus,
+    Challenge, ChallengeStatus, ChallengeType, Identifier, NewOrder, OrderStatus,
 };
 use tokio::time::sleep;
 
@@ -486,6 +487,134 @@ async fn write_file_0600(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     Ok(())
 }
 
+/// What the authorization/challenge setup step should do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SetupDecision {
+    Proceed,
+    Skip,
+}
+
+/// Decide whether an authorization still needs its challenge answered.
+///
+/// A valid authorization is reused by the CA (Pebble and Let's Encrypt do
+/// this) and must not be touched: posting a challenge for it fails with
+/// `malformed`. Any status other than `pending` or `valid` cannot be
+/// satisfied and fails the order with the status named.
+fn authorization_setup_decision(state: &AuthorizationState) -> Result<SetupDecision> {
+    match state.status {
+        AuthorizationStatus::Pending => Ok(SetupDecision::Proceed),
+        AuthorizationStatus::Valid => Ok(SetupDecision::Skip),
+        status => {
+            let identifier = dns_id(state.identifier().identifier);
+            anyhow::bail!(
+                "ACME authorization for {} has status {:?} — cannot answer its challenge",
+                identifier,
+                status
+            )
+        }
+    }
+}
+
+/// Decide whether the requested challenge still needs setup.
+///
+/// Some CAs leave a challenge `valid` while the authorization is still
+/// `pending`; posting that challenge is the same `malformed` error.
+fn challenge_setup_decision(
+    state: &AuthorizationState,
+    challenge_type: &ChallengeType,
+) -> SetupDecision {
+    match state
+        .challenges
+        .iter()
+        .find(|challenge| &challenge.r#type == challenge_type)
+    {
+        Some(challenge) if challenge.status == ChallengeStatus::Valid => SetupDecision::Skip,
+        _ => SetupDecision::Proceed,
+    }
+}
+
+/// Whether a challenge POST failed because the challenge is already valid.
+///
+/// This is the stale-view fallback for servers that reuse authorizations:
+/// the authorization looked pending but the challenge turned valid between
+/// the fetch and the POST.
+fn is_challenge_already_valid_error(err: &anyhow::Error) -> bool {
+    let Some(problem) = extract_problem(err) else {
+        return false;
+    };
+    let problem_type = problem.r#type.as_deref().unwrap_or("");
+    let detail = problem.detail.as_deref().unwrap_or("").to_ascii_lowercase();
+    problem_type.ends_with("malformed")
+        && (detail.contains("status valid") || detail.contains("already valid"))
+}
+
+/// Path of the certificate blob the node holds for `domain`.
+///
+/// Mirrors `tls::blob_path` / `CertManager::resolve_cert`: the plain
+/// blob wins when both spellings exist, because that is the file the
+/// TLS callback serves. The configured key type names the RSA
+/// candidate and is the fallback when neither file exists yet.
+fn existing_blob_path(cert_dir: &Path, domain: &str, key_type: KeyType) -> PathBuf {
+    let plain = cert_dir.join(blob_filename(domain, KeyType::Ecdsa));
+    if plain.exists() {
+        return plain;
+    }
+    let rsa = cert_dir.join(blob_filename(domain, KeyType::Rsa));
+    if rsa.exists() || key_type == KeyType::Rsa {
+        return rsa;
+    }
+    plain
+}
+
+/// Remove the other key-type spelling of a domain's certificate blob.
+///
+/// The TLS loader prefers the plain blob, so leaving the opposite
+/// spelling after issuance would keep serving the old certificate.
+/// Matches `cert_provider::install_blob`, which keeps one blob per
+/// domain.
+async fn remove_other_blob(cert_dir: &Path, domain: &str, key_type: KeyType) {
+    let other_type = match key_type {
+        KeyType::Ecdsa => KeyType::Rsa,
+        KeyType::Rsa => KeyType::Ecdsa,
+    };
+    let other = cert_dir.join(blob_filename(domain, other_type));
+    match tokio::fs::remove_file(&other).await {
+        Ok(()) => log::info!("removed stale certificate blob: {}", other.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!(
+            "failed to remove stale certificate blob {}: {}",
+            other.display(),
+            e
+        ),
+    }
+}
+
+/// Refresh the authorization at `index` through a fresh handle.
+///
+/// The challenge handle borrows the authorization for the rest of its
+/// `instant-acme` lifetime, so the stale-view fallback cannot refresh the
+/// same `AuthorizationHandle`. Re-entering `Order::authorizations()` yields
+/// the cached authorization state at that index without a network fetch;
+/// `refresh()` then POSTs for the current state and returns its status.
+async fn refresh_authorization_status(
+    order: &mut instant_acme::Order,
+    index: usize,
+) -> Result<AuthorizationStatus> {
+    let mut auths = order.authorizations();
+    for _ in 0..index {
+        let Some(result) = auths.next().await else {
+            anyhow::bail!("ACME order missing authorization at index {index}");
+        };
+        let _ = result?;
+    }
+    let Some(result) = auths.next().await else {
+        anyhow::bail!("ACME order missing authorization at index {index}");
+    };
+    let mut auth = result?;
+    let state = auth.refresh().await?;
+    Ok(state.status)
+}
+
 impl AcmeClient {
     /// Create ACME client using native root CAs for TLS verification.
     #[allow(clippy::too_many_arguments)]
@@ -666,37 +795,84 @@ impl AcmeClient {
             pangolin_core::ChallengeKind::Http01
         };
 
-        // Process each authorization. In instant-acme 0.8.x,
-        // `Order::authorizations()` returns a stream of
-        // `AuthorizationHandle`. The `auth.challenge(type)`
-        // method gives us a typed handle to a specific
-        // challenge, and `set_ready()` on that handle POSTs
-        // the empty-body notification to the ACME server.
-        let mut auths = order.authorizations();
-        while let Some(auth_result) = auths.next().await {
-            let mut auth = auth_result?;
-            let identifier_str = dns_id(auth.identifier().identifier);
-            log::info!("auth: identifier={}", identifier_str);
+        // Process each authorization by index. In instant-acme 0.8.x
+        // `Order::authorizations()` yields `AuthorizationHandle`s; once a
+        // challenge is selected the handle borrows the order for its
+        // whole lifetime, so each index gets its own fresh stream. The
+        // authorization state is cached after the first fetch (no extra
+        // request), and the stale-view fallback can re-enter the stream
+        // to refresh a fresh handle after the failed one is dropped.
+        for i in 0..domains.len() {
+            let identifier_str;
+            let outcome: Result<()> = {
+                let mut auths = order.authorizations();
+                for _ in 0..i {
+                    let Some(result) = auths.next().await else {
+                        anyhow::bail!("ACME order missing authorization at index {i}");
+                    };
+                    let _ = result?;
+                }
+                let Some(result) = auths.next().await else {
+                    anyhow::bail!("ACME order missing authorization at index {i}");
+                };
+                let mut auth = result?;
+                identifier_str = dns_id(auth.identifier().identifier);
+                log::info!("auth: identifier={}", identifier_str);
 
-            // Pick the per-SAN challenge handle and set up the
-            // wire-side artefact (HTTP-01 file, dns-01 TXT, or
-            // dns-persist-01 TXT) via the shared helper. The
-            // helper does the setup AND `set_ready` so we do not
-            // need to re-borrow `auth` here. The handle it
-            // returns is consumed below for diagnostic logging
-            // only — by the time we drop the handle, the
-            // challenge is already set up and ready.
-            let _challenge = self
-                .pick_and_setup_challenge(
-                    &mut auth,
-                    &identifier_str,
-                    effective_kind,
-                    self.dns_provider.as_deref(),
-                    &self.directory_url,
-                    None,
-                )
-                .await?;
-            log::info!("{} challenge ready: {}", effective_kind, identifier_str);
+                if authorization_setup_decision(&auth)? == SetupDecision::Skip {
+                    log::info!(
+                        "ACME: skipping already-valid authorization for {}",
+                        identifier_str
+                    );
+                    Ok(())
+                } else {
+                    // Pick the per-SAN challenge and set up the wire-side
+                    // artefact (HTTP-01 file, dns-01 TXT, or dns-persist-01
+                    // TXT) via the shared helper. The helper does the setup
+                    // AND `set_ready`; `None` means the challenge was already
+                    // valid and nothing was written.
+                    let result = self
+                        .pick_and_setup_challenge(
+                            &mut auth,
+                            &identifier_str,
+                            effective_kind,
+                            self.dns_provider.as_deref(),
+                            &self.directory_url,
+                            None,
+                        )
+                        .await;
+                    match result {
+                        Ok(Some(())) => {
+                            log::info!("{} challenge ready: {}", effective_kind, identifier_str);
+                            Ok(())
+                        }
+                        Ok(None) => {
+                            log::info!(
+                                "{} challenge already valid — skipped: {}",
+                                effective_kind,
+                                identifier_str
+                            );
+                            Ok(())
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+            };
+            match outcome {
+                Ok(()) => {}
+                Err(err) if is_challenge_already_valid_error(&err) => {
+                    let status = refresh_authorization_status(&mut order, i).await?;
+                    if status == AuthorizationStatus::Valid {
+                        log::info!(
+                            "ACME: challenge for {} already valid on the server — continuing",
+                            identifier_str
+                        );
+                    } else {
+                        return Err(err);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
         }
 
         // Poll until order is ready (instant-acme 0.8.x: built-in
@@ -797,6 +973,7 @@ impl AcmeClient {
             // The SNI callback serves the blob on disk — drop the
             // stale parse (issue #328, docs/design/cert-link.md §8).
             self.parsed_certs.invalidate_blob(&filename);
+            remove_other_blob(&self.cert_dir, domain, self.key_type).await;
             written.push((path.clone(), path)); // cert_path == key_path (blob is combined)
         }
         if is_wildcard {
@@ -809,6 +986,7 @@ impl AcmeClient {
                         .with_context(|| format!("write wildcard blob for {}", domain))?;
                     log::info!("ACME wildcard blob written: {}", path.display());
                     self.parsed_certs.invalidate_blob(&filename);
+                    remove_other_blob(&self.cert_dir, domain, self.key_type).await;
                 }
             }
         }
@@ -1125,10 +1303,12 @@ impl AcmeClient {
     /// dns-persist-01 persistent TXT), and notifies the ACME server
     /// that the challenge is ready for validation (`set_ready`).
     ///
-    /// On success the returned `ChallengeHandle` is freshly borrowed
-    /// from `auth` and can be used by the caller to inspect
-    /// `r#type` / `token` / `key_authorization` if needed (e.g. for
-    /// post-issue cleanup or for diagnostic logging).
+    /// Returns `Ok(Some(()))` when the challenge was set up and marked
+    /// ready, and `Ok(None)` when it was already `valid`: no artifact
+    /// was written and `set_ready` was not called. The handle itself is
+    /// dropped because both callers discard it, and dropping it is what
+    /// lets the stale-view fallback refresh `auth` after `set_ready`
+    /// reports the challenge is already valid.
     ///
     /// Borrow-checker note: the three arms are written as a NESTED
     /// match on `auth.challenge()` rather than a single `let ch =
@@ -1153,7 +1333,7 @@ impl AcmeClient {
     ///     challenge_kind.
     pub async fn pick_and_setup_challenge<'a>(
         &'a self,
-        auth: &'a mut instant_acme::AuthorizationHandle<'a>,
+        auth: &'a mut AuthorizationHandle<'a>,
         identifier: &str,
         kind: pangolin_core::ChallengeKind,
         provider: Option<&dyn DnsProvider>,
@@ -1164,7 +1344,7 @@ impl AcmeClient {
         // shows granular progress. When `None` (test path, no UI
         // surface) only `log::info!` runs — no behaviour change.
         emit: Option<&IssueTrace>,
-    ) -> Result<instant_acme::ChallengeHandle<'a>> {
+    ) -> Result<Option<()>> {
         let emit_stage = |stage: &str, detail: String| {
             log::info!("ACME {} {}", stage, detail);
             if let Some(t) = emit {
@@ -1173,6 +1353,13 @@ impl AcmeClient {
         };
         match kind {
             pangolin_core::ChallengeKind::Http01 => {
+                if challenge_setup_decision(auth, &ChallengeType::Http01) == SetupDecision::Skip {
+                    log::info!(
+                        "ACME: skipping already-valid http-01 challenge for {}",
+                        identifier
+                    );
+                    return Ok(None);
+                }
                 // http-01: write a file under .well-known/acme-challenge/
                 // with the key_authorization string. The proxy serves
                 // this file when the ACME server requests it.
@@ -1202,9 +1389,16 @@ impl AcmeClient {
                 self.write_challenge(identifier, &ch.token, &key_auth)
                     .await?;
                 ch.set_ready().await?;
-                Ok(ch)
+                Ok(Some(()))
             }
             pangolin_core::ChallengeKind::Dns01 => {
+                if challenge_setup_decision(auth, &ChallengeType::Dns01) == SetupDecision::Skip {
+                    log::info!(
+                        "ACME: skipping already-valid dns-01 challenge for {}",
+                        identifier
+                    );
+                    return Ok(None);
+                }
                 // dns-01: create a TXT at _acme-challenge.<id> with
                 // the key_authorization value, wait for
                 // propagation, then notify the server.
@@ -1275,25 +1469,31 @@ impl AcmeClient {
                     );
                 }
                 ch.set_ready().await?;
-                Ok(ch)
+                Ok(Some(()))
             }
             pangolin_core::ChallengeKind::DnsPersist01 => {
+                let challenge_type = ChallengeType::Unknown("dns-persist-01".to_string());
+                if challenge_setup_decision(auth, &challenge_type) == SetupDecision::Skip {
+                    log::info!(
+                        "ACME: skipping already-valid dns-persist-01 challenge for {}",
+                        identifier
+                    );
+                    return Ok(None);
+                }
                 // dns-persist-01: ensure the persistent TXT at
                 // _validation-persist.<base> is present with the
                 // expected value, then notify the server. The
                 // record is reused across renewals so most
                 // issuances short-circuit on the sidecar check.
-                let mut ch = auth
-                    .challenge(ChallengeType::Unknown("dns-persist-01".to_string()))
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "dns-persist-01 challenge not offered by ACME server for identifier \
+                let mut ch = auth.challenge(challenge_type).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "dns-persist-01 challenge not offered by ACME server for identifier \
                              '{identifier}' (directory: {directory_url}). Remediation: this server \
                              does not support IETF draft-ietf-acme-dns-persist-01 — switch the \
                              domain's challenge_kind to 'dns-01' (recommended for production) or \
                              'http-01' (only valid for non-wildcard identifiers per RFC 8555 §8.3)."
-                        )
-                    })?;
+                    )
+                })?;
                 let p = provider.ok_or_else(|| {
                     anyhow::anyhow!(
                         "dns-persist-01 challenge for identifier '{identifier}' requires a DNS \
@@ -1310,7 +1510,7 @@ impl AcmeClient {
                 self.ensure_dns_persist_txt(p, identifier, &account_uri)
                     .await?;
                 ch.set_ready().await?;
-                Ok(ch)
+                Ok(Some(()))
             }
         }
     }
@@ -1403,86 +1603,139 @@ impl AcmeClient {
         // the server offers it — the persistent TXT is set up once
         // and reused across renewals, which is the whole point of
         // this draft (no per-order DNS churn).
-        let mut auths = order.authorizations();
-        let mut i = 0usize;
-        while let Some(auth_result) = auths.next().await {
-            let mut auth = auth_result?;
-            let identifier_str = dns_id(auth.identifier().identifier);
-            emit(
-                "authz-fetched",
-                format!(
-                    "{}/{} identifier={}",
-                    i + 1,
-                    plan.challenges.len(),
-                    identifier_str
-                ),
-            );
-            let (_, plan_ct) = plan
-                .challenges
-                .get(i)
-                .ok_or_else(|| anyhow::anyhow!("plan missing entry for index {}", i))?;
+        for i in 0..plan.challenges.len() {
+            let identifier_str;
+            let outcome: Result<()> = {
+                let mut auths = order.authorizations();
+                for _ in 0..i {
+                    let Some(result) = auths.next().await else {
+                        anyhow::bail!("ACME order missing authorization at index {i}");
+                    };
+                    let _ = result?;
+                }
+                let Some(result) = auths.next().await else {
+                    anyhow::bail!("ACME order missing authorization at index {i}");
+                };
+                let mut auth = result?;
+                identifier_str = dns_id(auth.identifier().identifier);
+                emit(
+                    "authz-fetched",
+                    format!(
+                        "{}/{} identifier={}",
+                        i + 1,
+                        plan.challenges.len(),
+                        identifier_str
+                    ),
+                );
+                if authorization_setup_decision(&auth)? == SetupDecision::Skip {
+                    emit(
+                        "authz-skip",
+                        format!(
+                            "identifier={} status=valid (reused authorization, no challenge needed)",
+                            identifier_str
+                        ),
+                    );
+                    Ok(())
+                } else {
+                    let (_, plan_ct) = plan
+                        .challenges
+                        .get(i)
+                        .ok_or_else(|| anyhow::anyhow!("plan missing entry for index {}", i))?;
 
-            // Per-#55: every SAN in the order shares the same
-            // effective challenge kind (the planner enforces
-            // this). We pass `plan.effective_kind` to the
-            // shared helper, which picks the right
-            // `instant_acme::ChallengeType` and performs the
-            // wire-side setup (write the HTTP-01 file, create
-            // the dns-01 TXT, ensure the dns-persist-01
-            // persistent TXT) before calling `set_ready`.
-            //
-            // Pre-#55 we also handled the per-SAN
-            // (san, plan_ct) match inline here, which
-            // duplicated the dns-01 TXT dance and the
-            // dns-persist-01 setup. Post-#55 that lives in
-            // `pick_and_setup_challenge` (the
-            // `plan_ct → ChallengeKind` mapping is in
-            // `plan_issuance`). We still emit per-stage trace
-            // events for the dashboard — the helper does
-            // logging but the trace events are a v2-path
-            // concern.
-            //
-            // We pass `dns_provider` as `Option<&dyn DnsProvider>`
-            // (a borrowed reference) — the helper does not
-            // own it.
-            let _ = plan_ct; // intentionally unused; effective_kind wins.
+                    // Per-#55: every SAN in the order shares the same
+                    // effective challenge kind (the planner enforces
+                    // this). We pass `plan.effective_kind` to the
+                    // shared helper, which picks the right
+                    // `instant_acme::ChallengeType` and performs the
+                    // wire-side setup (write the HTTP-01 file, create
+                    // the dns-01 TXT, ensure the dns-persist-01
+                    // persistent TXT) before calling `set_ready`.
+                    //
+                    // Pre-#55 we also handled the per-SAN
+                    // (san, plan_ct) match inline here, which
+                    // duplicated the dns-01 TXT dance and the
+                    // dns-persist-01 setup. Post-#55 that lives in
+                    // `pick_and_setup_challenge` (the
+                    // `plan_ct → ChallengeKind` mapping is in
+                    // `plan_issuance`). We still emit per-stage trace
+                    // events for the dashboard — the helper does
+                    // logging but the trace events are a v2-path
+                    // concern.
+                    //
+                    // We pass `dns_provider` as `Option<&dyn DnsProvider>`
+                    // (a borrowed reference) — the helper does not
+                    // own it.
+                    let _ = plan_ct; // intentionally unused; effective_kind wins.
 
-            // Emit a pre-stage trace so the dashboard reflects
-            // what we're about to do.
-            emit(
-                "challenge-pick",
-                format!(
-                    "identifier={} kind={} provider={:?}",
-                    identifier_str, plan.effective_kind, plan.dns_provider_name
-                ),
-            );
+                    // Emit a pre-stage trace so the dashboard reflects
+                    // what we're about to do.
+                    emit(
+                        "challenge-pick",
+                        format!(
+                            "identifier={} kind={} provider={:?}",
+                            identifier_str, plan.effective_kind, plan.dns_provider_name
+                        ),
+                    );
 
-            // Run the per-SAN setup. The handle it returns is
-            // dropped here — `set_ready` was already called
-            // inside the helper, so the ACME server has been
-            // notified. Pass the trace through so the helper
-            // emits per-stage events (dns-zone, dns-del,
-            // dns-set, dns-wait, dns-persist, http01) for
-            // the dashboard activity panel.
-            let _challenge = self
-                .pick_and_setup_challenge(
-                    &mut auth,
-                    &identifier_str,
-                    plan.effective_kind,
-                    dns_provider.map(|p| p.as_ref()),
-                    &self.directory_url,
-                    trace,
-                )
-                .await?;
-
-            emit(
-                "challenge-ready",
-                format!(
-                    "notified ACME server for {} ({})",
-                    identifier_str, plan.effective_kind
-                ),
-            );
-            i += 1;
+                    // Run the per-SAN setup. `None` means the challenge
+                    // was already valid, so nothing was written or
+                    // posted. Pass the trace through so the helper emits
+                    // per-stage events (dns-zone, dns-del, dns-set,
+                    // dns-wait, dns-persist, http01) for the dashboard
+                    // activity panel.
+                    let result = self
+                        .pick_and_setup_challenge(
+                            &mut auth,
+                            &identifier_str,
+                            plan.effective_kind,
+                            dns_provider.map(|p| p.as_ref()),
+                            &self.directory_url,
+                            trace,
+                        )
+                        .await;
+                    match result {
+                        Ok(Some(())) => {
+                            emit(
+                                "challenge-ready",
+                                format!(
+                                    "notified ACME server for {} ({})",
+                                    identifier_str, plan.effective_kind
+                                ),
+                            );
+                            Ok(())
+                        }
+                        Ok(None) => {
+                            emit(
+                                "challenge-skip",
+                                format!(
+                                    "challenge already valid for {} ({}) — skipped",
+                                    identifier_str, plan.effective_kind
+                                ),
+                            );
+                            Ok(())
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+            };
+            match outcome {
+                Ok(()) => {}
+                Err(err) if is_challenge_already_valid_error(&err) => {
+                    let status = refresh_authorization_status(&mut order, i).await?;
+                    if status == AuthorizationStatus::Valid {
+                        emit(
+                            "challenge-skip",
+                            format!(
+                                "challenge already valid for {} ({}) — skipped",
+                                identifier_str, plan.effective_kind
+                            ),
+                        );
+                    } else {
+                        return Err(err);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
         }
 
         // Poll until order is ready or invalid.
@@ -1634,6 +1887,7 @@ impl AcmeClient {
             // The SNI callback serves the blob on disk — drop the
             // stale parse (issue #328, docs/design/cert-link.md §8).
             self.parsed_certs.invalidate_blob(&filename);
+            remove_other_blob(&self.cert_dir, domain, self.key_type).await;
             written.push((path.clone(), path));
         }
 
@@ -1674,22 +1928,37 @@ impl AcmeClient {
             return Ok(Some(result));
         }
 
-        // Parse expiry from blob
+        // Parse the validity window from the blob.
         let blob_content = tokio::fs::read_to_string(&blob_path).await?;
-        let expiry = parse_blob_expiry(&blob_content)?;
+        let (not_before, not_after) = match parse_blob_validity(&blob_content) {
+            Ok(validity) => validity,
+            Err(e) => {
+                log::warn!(
+                    "existing cert for {} is unreadable ({}) — issuing new",
+                    domains[0],
+                    e
+                );
+                let result = self.issue_cert(domains).await?;
+                return Ok(Some(result));
+            }
+        };
         let now = Utc::now();
-        let days = (expiry - now).num_days();
+        let days = (not_after - now).num_days();
+        let threshold_hours =
+            renewal_threshold_hours(not_before, not_after, self.renew_threshold_days);
 
         log::info!(
-            "certificate for {} expires on {} (in {} days)",
+            "certificate for {} expires on {} (in {} days, effective renewal threshold {}h)",
             domains[0],
-            expiry,
-            days
+            not_after,
+            days,
+            threshold_hours
         );
 
-        if days <= self.renew_threshold_days as i64 {
+        if needs_renewal(not_before, not_after, self.renew_threshold_days, now) {
             log::info!(
-                "renewing certificate (threshold {} days)",
+                "renewing certificate (effective threshold {}h, configured {} days)",
+                threshold_hours,
                 self.renew_threshold_days
             );
             let result = self.issue_cert(domains).await?;
@@ -1726,15 +1995,64 @@ fn decode_leaf_cert_from_blob(blob: &str) -> Result<Vec<u8>> {
     .map_err(|e| anyhow::anyhow!("base64 decode error: {}", e))
 }
 
-/// Parse certificate expiry from a blob (key_pem + cert chain).
-fn parse_blob_expiry(blob: &str) -> Result<DateTime<Utc>> {
+/// Parse the leaf certificate's validity window from a blob
+/// (key_pem + cert chain).
+fn parse_blob_validity(blob: &str) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
     let der = decode_leaf_cert_from_blob(blob)?;
 
     let (_, cert) = x509_parser::parse_x509_certificate(&der)
         .map_err(|e| anyhow::anyhow!("X509 parse error: {}", e))?;
 
-    let not_after = cert.tbs_certificate.validity.not_after.timestamp();
-    DateTime::from_timestamp(not_after, 0).ok_or_else(|| anyhow::anyhow!("invalid timestamp"))
+    let not_before =
+        DateTime::from_timestamp(cert.tbs_certificate.validity.not_before.timestamp(), 0)
+            .ok_or_else(|| anyhow::anyhow!("invalid timestamp"))?;
+    let not_after =
+        DateTime::from_timestamp(cert.tbs_certificate.validity.not_after.timestamp(), 0)
+            .ok_or_else(|| anyhow::anyhow!("invalid timestamp"))?;
+    Ok((not_before, not_after))
+}
+
+/// Parse certificate expiry from a blob (key_pem + cert chain).
+fn parse_blob_expiry(blob: &str) -> Result<DateTime<Utc>> {
+    parse_blob_validity(blob).map(|(_, not_after)| not_after)
+}
+
+/// Effective renewal threshold in hours for a certificate.
+///
+/// Bounded by a third of the certificate's own lifetime so a short-lived
+/// certificate (e.g. Pebble's 6-day profile) is not renewed immediately
+/// after issuance. There is no absolute floor; the scan cadence and
+/// per-row backoff bound retries. See `docs/configuration.md`.
+fn renewal_threshold_hours(
+    not_before: DateTime<Utc>,
+    not_after: DateTime<Utc>,
+    configured_days: u32,
+) -> i64 {
+    let lifetime_hours = (not_after - not_before).num_hours();
+    if lifetime_hours <= 0 {
+        return 0;
+    }
+    (configured_days as i64 * 24).min(lifetime_hours / 3)
+}
+
+/// Whether a certificate needs renewal at `now`.
+///
+/// The remaining validity is compared in hours against
+/// `min(configured_days * 24, lifetime_hours / 3)`. A certificate whose
+/// lifetime is not positive is treated as needing issuance; callers treat
+/// an unparseable blob the same way.
+fn needs_renewal(
+    not_before: DateTime<Utc>,
+    not_after: DateTime<Utc>,
+    configured_days: u32,
+    now: DateTime<Utc>,
+) -> bool {
+    if not_after <= not_before {
+        return true;
+    }
+    let threshold_hours = renewal_threshold_hours(not_before, not_after, configured_days);
+    let remaining_hours = (not_after - now).num_hours();
+    remaining_hours <= threshold_hours
 }
 
 /// Richer parse: pulls every piece of metadata the `certs` row wants
@@ -2366,10 +2684,7 @@ impl AcmeState {
             reg.values().next().cloned()
         };
         let cert_dir = std::path::PathBuf::from(&app.config.acme.cert_dir);
-        let key_type = match app.config.acme.key_type.as_str() {
-            "rsa" => KeyType::Rsa,
-            _ => KeyType::Ecdsa,
-        };
+        let key_type = KeyType::from_str(&app.config.acme.key_type);
         let client = AcmeClient::new(
             cert_dir,
             app.config.acme.email.clone(),
@@ -2622,18 +2937,36 @@ impl AcmeState {
             }
         };
 
-        // Check existing cert.
-        let cert_path = app.cert_manager.cert_dir.join(&sans[0]);
+        // Check the existing cert at the same blob filename both
+        // issuance paths write (`domain` or `domain+rsa`), so an RSA
+        // deployment finds its own certificate.
+        let cert_path = existing_blob_path(
+            &app.cert_manager.cert_dir,
+            &sans[0],
+            KeyType::from_str(&app.config.acme.key_type),
+        );
         let needs_issue = if cert_path.exists() {
-            match parse_blob_expiry(&tokio::fs::read_to_string(&cert_path).await?) {
-                Ok(expiry) => {
-                    let days = (expiry - chrono::Utc::now()).num_days();
-                    let need = days <= app.config.acme.renew_threshold_days as i64;
+            match parse_blob_validity(&tokio::fs::read_to_string(&cert_path).await?) {
+                Ok((not_before, not_after)) => {
+                    let now = chrono::Utc::now();
+                    let remaining_hours = (not_after - now).num_hours();
+                    let threshold_hours = renewal_threshold_hours(
+                        not_before,
+                        not_after,
+                        app.config.acme.renew_threshold_days,
+                    );
+                    let need = needs_renewal(
+                        not_before,
+                        not_after,
+                        app.config.acme.renew_threshold_days,
+                        now,
+                    );
                     trace(
                         "expiry-check",
                         format!(
-                            "existing cert expires in {}d (threshold {}d) — {}",
-                            days,
+                            "existing cert expires in {}h (effective threshold {}h; configured {}d) — {}",
+                            remaining_hours,
+                            threshold_hours,
                             app.config.acme.renew_threshold_days,
                             if need { "will renew" } else { "skip" }
                         ),

@@ -5,7 +5,7 @@
 //!   podman run -d --rm --name pebble-acme \
 //!     -p 14000:14000 -p 15000:15000 \
 //!     -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_VA_ALWAYS_VALID=1 \
-//!     -e PEBBLE_WFE_NONCEREJECT=0 \
+//!     -e PEBBLE_AUTHZREUSE=100 -e PEBBLE_WFE_NONCEREJECT=0 \
 //!     ghcr.io/letsencrypt/pebble:latest
 //!   echo "127.0.0.1 localhost.test" | sudo tee -a /etc/hosts
 //!
@@ -311,6 +311,12 @@ async fn acme_issue_rsa_variant_filename() {
             .await
             .expect("client init");
 
+        // A stale blob from an earlier ECDSA configuration would win over
+        // the new RSA blob in the TLS loader (plain filename first), so
+        // RSA issuance must remove it.
+        let ecdsa_default = cert_dir_path.join("localhost.test");
+        std::fs::write(&ecdsa_default, "stale ecdsa blob").expect("seed stale ecdsa blob");
+
         let domains = vec!["localhost.test".to_string()];
         let results = client.issue_cert(&domains).await.expect("issue failed");
 
@@ -322,11 +328,10 @@ async fn acme_issue_rsa_variant_filename() {
         );
         assert!(cert_path.exists(), "RSA blob not created");
 
-        // ECDSA default blob must NOT exist when key_type=rsa
-        let ecdsa_default = cert_dir_path.join("localhost.test");
+        // ECDSA default blob must NOT exist after RSA issuance.
         assert!(
             !ecdsa_default.exists(),
-            "RSA mode must not also write ECDSA-default blob"
+            "RSA mode must remove any stale ECDSA-default blob"
         );
 
         // Blob contains PKCS#1 RSA PRIVATE KEY (not SEC1 EC)
@@ -560,4 +565,106 @@ async fn cert_manager_no_default_fallback_in_v2() {
         err.to_string().contains("no certificate found"),
         "unexpected error: {err}"
     );
+}
+
+// =============================================================================
+// E2E: reused valid authorization skips challenge setup (issue #455)
+// =============================================================================
+// Pebble's stock directory advertises more than one issuance profile (the
+// default 90-day one and the 6-day `shortlived` one); an order with no
+// `profile` field gets one chosen by the CA. Running two consecutive orders
+// for the same account + identifier also exercises valid-authorization reuse
+// (`PEBBLE_AUTHZREUSE=100` in CI): the second order must reach Ready without
+// writing or posting a challenge for the reused authorization.
+#[cfg(feature = "integration")]
+#[derive(Default)]
+struct CountingPublisher {
+    publishes: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(feature = "integration")]
+impl CountingPublisher {
+    fn count(&self) -> usize {
+        self.publishes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(feature = "integration")]
+#[async_trait::async_trait]
+impl ngx::acme::ChallengePublisher for CountingPublisher {
+    async fn publish(&self, _domain: &str, _token: &str, _key_authorization: &str) {
+        self.publishes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(feature = "integration")]
+#[tokio::test]
+async fn acme_reused_valid_authorization_skips_challenge_setup() {
+    let cert_dir = TempDir::new().expect("temp cert dir");
+    let cert_dir_path = cert_dir.path().to_path_buf();
+
+    let test_future = async {
+        let http = build_acme_client(PEBBLE_ROOT_CA).expect("build HTTP client");
+        let directory: serde_json::Value = http
+            .get(ACME_DIR)
+            .header(reqwest::header::USER_AGENT, "pangolin-acme-test/0.1")
+            .send()
+            .await
+            .expect("fetch ACME directory")
+            .json()
+            .await
+            .expect("directory JSON");
+        let profiles = directory["meta"]["profiles"]
+            .as_object()
+            .unwrap_or_else(|| {
+                panic!("stock Pebble directory advertises meta.profiles: {directory}")
+            });
+        assert!(
+            profiles.len() >= 2,
+            "stock Pebble must advertise more than one profile, got {profiles:?}"
+        );
+
+        let client = build_ecdsa_http01_client(cert_dir_path.clone())
+            .await
+            .expect("client init");
+        let publisher = Arc::new(CountingPublisher::default());
+        client.set_challenge_publisher(publisher.clone());
+
+        let domains = vec!["localhost.test".to_string()];
+        client
+            .issue_cert(&domains)
+            .await
+            .expect("first issuance must succeed");
+        assert_eq!(
+            publisher.count(),
+            1,
+            "the first order must answer one pending authorization"
+        );
+
+        let second = client
+            .issue_cert(&domains)
+            .await
+            .expect("second issuance must reuse the valid authorization");
+        assert_eq!(second.len(), 1, "one blob written");
+        assert!(second[0].0.exists(), "second blob persisted");
+        assert_eq!(
+            publisher.count(),
+            1,
+            "reused valid authorization must not write/publish a new challenge"
+        );
+
+        let challenge_dir = cert_dir_path.join(".well-known/acme-challenge");
+        let leftover: Vec<_> = std::fs::read_dir(&challenge_dir)
+            .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
+        assert!(
+            leftover.is_empty(),
+            "no HTTP-01 artifact should be left for the reused authorization: {leftover:?}"
+        );
+    };
+
+    timeout(Duration::from_secs(120), test_future)
+        .await
+        .expect("acme_reused_valid_authorization_skips_challenge_setup timed out");
 }

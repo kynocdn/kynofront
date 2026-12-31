@@ -291,12 +291,24 @@ Two certificate modes coexist at runtime:
 | `email`                      | `string` | `""`                                                 | yes if any domain has `auto_issue = true` | ACME registration contact. |
 | `cert_dir`                   | `string` | `./certs`                                            | no       | Where `CertManager` reads autocert DirCache blobs from: `{host}` (ECDSA) or `{host}+rsa` (RSA). **No `default` blob fallback in v2** — each host you serve TLS for needs its own blob. |
 | `acme_directory`             | `string` | `https://acme-v02.api.letsencrypt.org/directory`    | no       | Point to LE staging for testing. |
-| `renew_threshold_days`       | `u32`    | `14`                                                 | no       | Renew when remaining validity ≤ this. |
+| `renew_threshold_days`       | `u32`    | `14`                                                 | no       | Upper bound on the renewal window; the effective threshold is `min(renew_threshold_days, lifetime / 3)` in hours (see below). |
 | `renew_check_interval_hours` | `u32`    | `6`                                                  | no       | Background renew check cadence. |
 | `key_type`                   | `string` | `ecdsa`                                              | no       | `ecdsa` (P-256) or `rsa`. ECDSA is faster and smaller; choose `rsa` only for legacy clients. |
 | `pre_renew`                  | `string` | `""`                                                 | no       | Shell command run **before** the ACME issuance of a domain starts. `DOMAIN` is set to the domain being issued; `CERT_FILE` is set to the empty string (no certificate exists yet). A non-zero exit **aborts** that domain's issuance and marks the certificate as failed. |
 | `post_renew`                 | `string` | `""`                                                 | no       | Shell command run **after** a successful issuance. `DOMAIN` is set to the domain; `CERT_FILE` is set to the path of the issued certificate blob. A non-zero exit is logged as a warning — the certificate is already on disk and the issuance still counts as successful. |
 | `deploy`                     | `string` | `""`                                                 | no       | Shell command run **last**, after `post_renew`. Same environment variables (`DOMAIN`, `CERT_FILE`). A non-zero exit is logged as a warning. Use it to reload a reverse proxy, copy the certificate elsewhere, … |
+
+The effective renewal threshold is bounded by the lifetime of the
+certificate the CA actually issued: `min(renew_threshold_days * 24,
+lifetime_hours / 3)`, compared in hours against the remaining validity, with
+**no absolute floor**. A 90-day certificate with the default of 14 days still
+renews at 14 days remaining; a 6-day certificate renews at 2 days, and a 1-day
+certificate at 8 hours, so a short-lived issuance profile never causes an
+immediate renewal loop. The lifetime is `NotAfter - NotBefore` of the leaf
+certificate in the blob — not a hard-coded 90 days. A certificate whose
+validity cannot be parsed, or whose lifetime is not positive, is treated as
+needing issuance. The scan cadence (`renew_check_interval_hours`) and per-row
+backoff bound how often a renewal is attempted.
 
 #### The ACME lifecycle hooks
 
