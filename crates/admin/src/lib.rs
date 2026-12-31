@@ -42,12 +42,29 @@ pub use app::App;
 use i18n::Lang;
 use templates::NotFoundTemplate;
 
+/// Whether the request reached the operator's TLS terminator over https.
+///
+/// The admin listener is plain HTTP inside the process, so the request
+/// itself cannot say whether the browser's connection was encrypted.
+/// The terminator says it in `X-Forwarded-Proto`; the first element
+/// decides, so the terminator must overwrite a client-supplied header
+/// rather than append to it.
+fn is_https(forwarded_proto: Option<&str>) -> bool {
+    forwarded_proto
+        .and_then(|v| v.split(',').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+}
+
 /// Unified entry point for all admin HTTP requests.
 /// Called from front `serve.rs`.
 ///
 /// `accept_language` is the raw `Accept-Language` request header. It
 /// is only consulted when the request carries no language cookie — the
 /// cookie is the operator's explicit choice and always wins.
+///
+/// `forwarded_proto` is the raw `X-Forwarded-Proto` request header. It
+/// decides whether the session and CSRF cookies carry `Secure`: the
+/// listener is plain HTTP, so only the terminator knows.
 // The request has grown a parameter per input the admin UI reads;
 // the alternative (a request struct) would only move the list.
 #[allow(clippy::too_many_arguments)]
@@ -58,6 +75,7 @@ pub async fn handle(
     method: &str,
     cookie_header: Option<&str>,
     accept_language: Option<&str>,
+    forwarded_proto: Option<&str>,
     _body: Bytes,
     merged_params: Bytes,
 ) -> http::Result<Response<Full<Bytes>>> {
@@ -68,6 +86,11 @@ pub async fn handle(
     let lang = i18n::parse_lang_cookie(cookie_header)
         .or_else(|| i18n::parse_accept_language(accept_language))
         .unwrap_or(Lang::En);
+
+    // Whether the browser's connection was encrypted at the operator's
+    // terminator: it decides the `Secure` attribute of the cookies the
+    // login and logout routes set.
+    let secure = is_https(forwarded_proto);
 
     // ── Static assets: serve immediately without auth ──────────────
     // Static resources (CSS, JS, images) are served directly from the
@@ -461,10 +484,11 @@ pub async fn handle(
                 .await?
         }
         ("login", "POST") => {
-            routes::auth::handle_login(&app, sessions, &merged_params, lang).await?
+            routes::auth::handle_login(&app, sessions, &merged_params, lang, secure).await?
         }
         ("logout", "POST") => {
-            routes::auth::handle_logout(sessions, &session_token.unwrap(), &merged_params).await?
+            routes::auth::handle_logout(sessions, &session_token.unwrap(), &merged_params, secure)
+                .await?
         }
 
         // ── Site-specific sub-pages (UI) and HTMX fragments (/api/) ─

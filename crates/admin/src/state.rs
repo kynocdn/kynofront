@@ -125,30 +125,50 @@ fn parse_cookie_named(cookie_header: &str, name: &str) -> Option<String> {
     None
 }
 
+/// The `Secure` attribute appended to a `Set-Cookie` value.
+fn secure_attr(secure: bool) -> &'static str {
+    if secure { "; Secure" } else { "" }
+}
+
 /// Build a Set-Cookie header value for the session token.
-pub fn make_session_cookie(token: &str) -> String {
+///
+/// `secure` adds the `Secure` attribute when the request reached the
+/// operator's TLS terminator over https; a plain-HTTP admin listener
+/// must not set it or the browser would never send the cookie back.
+pub fn make_session_cookie(token: &str, secure: bool) -> String {
     format!(
-        "kynofront_session={}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400",
-        token
+        "kynofront_session={}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400{}",
+        token,
+        secure_attr(secure)
     )
 }
 
 /// Build a Set-Cookie header for the CSRF token.
 /// NOT HttpOnly so server-rendered forms can include the value.
 /// The token is also embedded in the rendered HTML form, so JS access is a defense in depth.
-pub fn make_csrf_cookie(csrf: &str) -> String {
+pub fn make_csrf_cookie(csrf: &str, secure: bool) -> String {
     format!(
-        "kynofront_csrf={}; Path=/; SameSite=Strict; Max-Age=86400",
-        csrf
+        "kynofront_csrf={}; Path=/; SameSite=Strict; Max-Age=86400{}",
+        csrf,
+        secure_attr(secure)
     )
 }
 
 /// Build a Set-Cookie header that expires the session immediately.
-pub fn make_logout_cookie() -> String {
-    "kynofront_session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0".to_string()
+pub fn make_logout_cookie(secure: bool) -> String {
+    format!(
+        "kynofront_session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0{}",
+        secure_attr(secure)
+    )
 }
 
 /// Build a Set-Cookie header that expires the CSRF cookie.
-pub fn make_logout_csrf_cookie() -> String {
-    "kynofront_csrf=; Path=/; SameSite=Strict; Max-Age=0".to_string()
+pub fn make_logout_csrf_cookie(secure: bool) -> String {
+    format!(
+        "kynofront_csrf=; Path=/; SameSite=Strict; Max-Age=0{}",
+        secure_attr(secure)
+    )
 }
+
+#[cfg(test)]
+mod tests;
