@@ -8,6 +8,11 @@ sj-us ansible_host=sj-us ansible_user=yaitoo
 
 [front:vars]
 ansible_python_interpreter=auto_silent
+front_port_http=80
+front_port_https=0
+front_log_level=info
+front_acme=false
+front_acme_email=
 
 [tun]
 xiajie ansible_host=xiajie ansible_user=dayi 
@@ -16,13 +21,6 @@ xiage ansible_host=xiage ansible_user=devin
 
 [tun:vars]
 ansible_python_interpreter=auto_silent
-
-# front defaults
-front_port_http=80
-front_port_https=0
-front_log_level=info
-front_acme=false
-front_acme_email=
 
 # tun defaults
 tun_server=0.0.0.0:9001

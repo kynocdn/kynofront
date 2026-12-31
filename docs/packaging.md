@@ -174,9 +174,11 @@ uid                      KynoFront Archive Key <noreply@github.com>
 
 ## 升级
 
-> **源地址变了。** 本仓库 2026 年 12 月从 `cnlangzi` 迁到了 `kynocdn`，旧的源地址
-> `https://cnlangzi.github.io/pangolin` 已经不再提供这个包仓库。升级前先把源地址改成
-> `https://kynocdn.github.io/kynofront`：
+> **源地址和包名都变了。** 本仓库 2026 年 12 月从 `cnlangzi` 迁到了 `kynocdn`，产品也从
+> Pangolin 改名为 KynoFront。旧的源地址 `https://cnlangzi.github.io/pangolin` 已经不再
+> 提供这个包仓库；旧包名 `pangolin-ngx` / `pangolin-tun` 也不会被 `apt upgrade`
+> 替换成 `kyno-front` / `kyno-tun`。升级前先把源地址改成
+> `https://kynocdn.github.io/kynofront`，再安装新包：
 >
 > - Debian / Ubuntu：编辑 `/etc/apt/sources.list.d/kynofront.list`
 > - RHEL / Rocky / Alma：编辑 `/etc/yum.repos.d/kynofront.repo`
@@ -184,8 +186,8 @@ uid                      KynoFront Archive Key <noreply@github.com>
 > 不改的话，`apt update` 会报 404，`dnf upgrade` 会找不到包。
 
 ```bash
-sudo apt update && sudo apt upgrade        # Debian / Ubuntu
-sudo dnf upgrade                           # RHEL / Rocky / Alma
+sudo apt update && sudo apt install kyno-front kyno-tun   # Debian / Ubuntu
+sudo dnf install kyno-front kyno-tun                      # RHEL / Rocky / Alma
 ```
 
 升级会替换二进制和 systemd unit。正常情况下，`systemctl try-restart` 重启已运行的服务，不启动已停止的服务。正在运行的隧道客户端若使用旧的扁平配置，会被停止以便迁移。要手动重启网关：

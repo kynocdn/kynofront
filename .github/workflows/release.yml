@@ -1493,6 +1493,18 @@ jobs:
           # GitHub derives from the commits — GitHub puts the body in
           # front of them.
           body: |
+            ## Renamed from Pangolin
+
+            This release is KynoFront. The gateway package and image were
+            `pangolin-ngx`; they are now `kyno-front` /
+            `ghcr.io/kynocdn/kyno-front`. The tunnel node was `pangolin-tun`;
+            it is now `kyno-tun` / `ghcr.io/kynocdn/kyno-tun`.
+            `apt upgrade` does not replace the old package: install
+            `kyno-front` and point the apt/rpm source at
+            `https://kynocdn.github.io/kynofront`. The node and the
+            KynoDash have to be upgraded together — the management
+            protocol is v5.
+
             ## Container images
 
             Every release also publishes two multi-architecture images to GitHub
@@ -1584,6 +1596,10 @@ jobs:
           KYNO_FRONT_REPO_SIGNING_KEY: ${{ secrets.KYNO_FRONT_REPO_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$KYNO_FRONT_REPO_SIGNING_KEY" ]; then
+            echo "::error::KYNO_FRONT_REPO_SIGNING_KEY is not set"
+            exit 1
+          fi
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
           # The secret holds the armored private key, base64-encoded

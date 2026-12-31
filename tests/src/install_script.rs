@@ -1602,6 +1602,42 @@ fn install_script_starts_the_gateway_and_not_the_tunnel_node() {
     );
 }
 
+/// Re-running the installer on a host that still has the previous
+/// release's unit must stop that unit: it holds the same ports, so
+/// `kyno-front` would otherwise fail to bind.
+#[test]
+fn install_script_stops_the_pre_rebrand_gateway_unit() {
+    if !prerequisites_available() {
+        eprintln!("sh or curl is missing — skipping");
+        return;
+    }
+
+    let release = FakeRelease::new();
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(&sandbox.systemd_dir).expect("create the systemd directory");
+    fs::write(
+        sandbox.systemd_dir.join("pangolin-ngx.service"),
+        "[Unit]\nDescription=legacy\n",
+    )
+    .expect("write the legacy unit");
+
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
+    assert!(
+        output.status.success(),
+        "the install failed:\n{}{}",
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+
+    let calls = sandbox.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "systemctl disable --now pangolin-ngx.service"),
+        "the installer must stop the previous release's unit, it called {calls:?}"
+    );
+}
+
 /// The caller has to pick a component: the two halves belong on
 /// separate hosts, so the installer never guesses and never installs
 /// both at once.

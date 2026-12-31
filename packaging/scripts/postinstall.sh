@@ -217,13 +217,30 @@ fi
 
 # ── an older installation on the same host ─────────────────────────────────
 
-for legacy in "$root/usr/local/kynofront/kyno-front" "$root/usr/local/kynofront/kyno-tun"; do
+# The one-line installer of this release writes `/usr/local/kynofront`.
+# The previous release wrote `/usr/local/pangolin`. Either layout is
+# invisible to the package, which installs into `/usr/bin`.
+for legacy in \
+    "$root/usr/local/kynofront/kyno-front" \
+    "$root/usr/local/kynofront/kyno-tun" \
+    "$root/usr/local/pangolin/pangolin-ngx" \
+    "$root/usr/local/pangolin/pangolin-tun"
+do
     if [ -e "$legacy" ]; then
-        warn "an older KynoFront installation was found at /usr/local/kynofront"
+        case "$legacy" in
+            */pangolin/*)
+                warn "an older Pangolin installation was found at /usr/local/pangolin"
+                warn "stop the old service before starting the packaged one:"
+                warn "  systemctl stop pangolin-ngx   (or 'pangolin-tun')"
+                ;;
+            *)
+                warn "an older KynoFront installation was found at /usr/local/kynofront"
+                warn "stop the old service before starting the packaged one:"
+                warn "  systemctl stop kyno-front   (or 'kyno-tun')"
+                ;;
+        esac
         warn "the package installs into /usr/bin, /etc/kynofront and /var/lib —"
         warn "the two layouts do not share any path, and nothing was migrated."
-        warn "stop the old service before starting the packaged one:"
-        warn "  systemctl stop kyno-front   (or 'kyno-tun')"
         warn "move the old data over by hand — see docs/packaging.md"
     fi
 done

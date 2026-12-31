@@ -2002,6 +2002,41 @@ fn the_postinstall_warns_about_an_older_installation_without_failing() {
     );
 }
 
+/// A pre-rebrand one-line install is still reported.
+///
+/// The previous release put the gateway in `/usr/local/pangolin`.
+/// The package does not share that layout, so the script has to
+/// name it — otherwise an upgrade leaves `pangolin-ngx` holding
+/// the ports.
+#[test]
+fn the_postinstall_warns_about_a_pre_rebrand_installation() {
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
+    let legacy = sandbox.root().join("usr/local/pangolin");
+    fs::create_dir_all(&legacy).expect("create the legacy directory");
+    fs::write(legacy.join("pangolin-ngx"), "#!/bin/sh\n").expect("write the legacy binary");
+
+    let output = sandbox.run("postinstall.sh", &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "a pre-rebrand installation must not fail the install:\n{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("/usr/local/pangolin"),
+        "the warning must name the old directory:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("systemctl stop pangolin-ngx"),
+        "the warning must tell the operator to stop the old service:\n{stderr}"
+    );
+    assert!(
+        legacy.join("pangolin-ngx").exists(),
+        "the old installation must be left where it is"
+    );
+}
+
 /// The system user is created once, with the `kynofront` group as its
 /// primary group.
 ///

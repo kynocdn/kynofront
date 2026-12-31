@@ -214,11 +214,13 @@ form `v0.3.0`. It does not include the package revision.
 
 ## Upgrading
 
-> **The source address changed.** The repository moved from `cnlangzi` to `kynocdn`
-> in December 2026, and the old source address
-> `https://cnlangzi.github.io/pangolin` no longer serves the package repository.
-> Before you upgrade, change the source address to
-> `https://kynocdn.github.io/kynofront`:
+> **The source address and the package names changed.** The repository moved from
+> `cnlangzi` to `kynocdn` in December 2026, and the product was renamed from
+> Pangolin to KynoFront. The old source address
+> `https://cnlangzi.github.io/pangolin` no longer serves the package repository,
+> and `apt upgrade` does not replace `pangolin-ngx` / `pangolin-tun` with
+> `kyno-front` / `kyno-tun`. Before you upgrade, change the source address to
+> `https://kynocdn.github.io/kynofront` and install the new packages:
 >
 > - Debian / Ubuntu: edit `/etc/apt/sources.list.d/kynofront.list`
 > - RHEL / Rocky / Alma: edit `/etc/yum.repos.d/kynofront.repo`
@@ -227,8 +229,8 @@ form `v0.3.0`. It does not include the package revision.
 > package.
 
 ```bash
-sudo apt update && sudo apt upgrade        # Debian / Ubuntu
-sudo dnf upgrade                           # RHEL / Rocky / Alma
+sudo apt update && sudo apt install kyno-front kyno-tun   # Debian / Ubuntu
+sudo dnf install kyno-front kyno-tun                      # RHEL / Rocky / Alma
 ```
 
 An upgrade replaces the binary and the systemd unit. It normally restarts

@@ -750,9 +750,32 @@ install_unit() {
 # the credentials, the ports and the tunnel steps exactly then.
 service_ok=1
 
+# A host installed by the previous release still has
+# `pangolin-ngx.service` / `pangolin-tun.service`. Those units hold
+# the same ports, so leaving them enabled makes `kyno-front` fail
+# to bind. Stop and disable them before the new unit starts.
+retire_legacy_unit() {
+    legacy_unit="$1"
+    if [ -f "$systemd_dir/$legacy_unit" ] \
+        || [ -f "/lib/systemd/system/$legacy_unit" ] \
+        || [ -f "/usr/lib/systemd/system/$legacy_unit" ]; then
+        log "Stopping the previous release's $legacy_unit"
+        if ! systemctl disable --now "$legacy_unit"; then
+            warn "could not stop $legacy_unit — stop it by hand before starting $unit_name"
+            service_ok=0
+        fi
+    fi
+}
+
 if service_is_planned; then
     log "Installing the systemd unit into $systemd_dir"
     install_unit "$work_dir/$unit_name" "$unit_name"
+
+    if [ "$want_front" -eq 1 ]; then
+        retire_legacy_unit pangolin-ngx.service
+    else
+        retire_legacy_unit pangolin-tun.service
+    fi
 
     if ! systemctl daemon-reload; then
         warn "systemctl daemon-reload failed — systemd may not know the new unit"
