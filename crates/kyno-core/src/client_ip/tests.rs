@@ -26,6 +26,27 @@ fn headers(pairs: Vec<(&'static str, &'static str)>) -> impl Fn(&str) -> Option<
     move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
 }
 
+fn ranges_with(provider: ProviderKey, cidr: &str) -> ProviderRanges {
+    let mut set = crate::cidr::CidrSet::new();
+    set.insert(cidr).expect("valid test CIDR");
+    let mut table = ProviderRanges::new();
+    table.insert(provider, std::sync::Arc::new(set));
+    table
+}
+
+/// Every provider's table holds the peer `1.2.3.4`, so the existing
+/// header-reading tests exercise the trusted branch. Tests of the
+/// trust gate itself build their own table.
+fn trusted_ranges() -> ProviderRanges {
+    let mut table = ProviderRanges::new();
+    for provider in ProviderKey::all() {
+        let mut set = crate::cidr::CidrSet::new();
+        set.insert("1.2.3.0/24").expect("valid test CIDR");
+        table.insert(*provider, std::sync::Arc::new(set));
+    }
+    table
+}
+
 // ── normalize_ip ────────────────────────────────────────────
 
 #[test]
@@ -74,7 +95,12 @@ fn direct_strips_port() {
     // peer `1.2.3.4:5678` → "1.2.3.4"
     let peer = Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 5678));
     assert_eq!(
-        resolve(&cfg(ProviderKey::Direct), peer, headers(vec![])),
+        resolve(
+            &cfg(ProviderKey::Direct),
+            peer,
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         "1.2.3.4"
     );
 }
@@ -82,7 +108,12 @@ fn direct_strips_port() {
 #[test]
 fn direct_missing_peer_returns_unknown() {
     assert_eq!(
-        resolve(&cfg(ProviderKey::Direct), no_peer(), headers(vec![])),
+        resolve(
+            &cfg(ProviderKey::Direct),
+            no_peer(),
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         UNKNOWN
     );
 }
@@ -94,6 +125,7 @@ fn cloudflare_wins_over_peer() {
         resolve(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "203.0.113.7")])
         ),
         "203.0.113.7"
@@ -106,6 +138,7 @@ fn cloudflare_missing_falls_back_to_peer() {
         resolve(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![])
         ),
         "1.2.3.4"
@@ -119,6 +152,7 @@ fn cloudflare_empty_value_falls_back_to_peer() {
         resolve(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "")])
         ),
         "1.2.3.4"
@@ -132,6 +166,7 @@ fn cloudflare_whitespace_value_falls_back_to_peer() {
         resolve(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "   ")])
         ),
         "1.2.3.4"
@@ -141,7 +176,12 @@ fn cloudflare_whitespace_value_falls_back_to_peer() {
 #[test]
 fn cloudflare_missing_peer_returns_unknown() {
     assert_eq!(
-        resolve(&cfg(ProviderKey::Cloudflare), no_peer(), headers(vec![])),
+        resolve(
+            &cfg(ProviderKey::Cloudflare),
+            no_peer(),
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         UNKNOWN
     );
 }
@@ -154,6 +194,7 @@ fn cloudflare_unparseable_value_falls_back_to_peer() {
         resolve(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "not-an-ip")])
         ),
         "1.2.3.4"
@@ -166,6 +207,7 @@ fn cloudflare_ipv4_mapped_value_is_unwrapped() {
         resolve(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "::ffff:203.0.113.7")])
         ),
         "203.0.113.7"
@@ -178,6 +220,7 @@ fn custom_lb_uses_the_configured_key() {
         resolve(
             &cfg_custom_lb(Some("X-Client-IP")),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Client-IP", "198.51.100.9")])
         ),
         "198.51.100.9"
@@ -187,7 +230,12 @@ fn custom_lb_uses_the_configured_key() {
 #[test]
 fn custom_lb_unset_key_falls_back_to_peer() {
     assert_eq!(
-        resolve(&cfg_custom_lb(None), peer(1, 2, 3, 4), headers(vec![])),
+        resolve(
+            &cfg_custom_lb(None),
+            peer(1, 2, 3, 4),
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         "1.2.3.4"
     );
 }
@@ -198,6 +246,7 @@ fn custom_lb_absent_header_falls_back_to_peer() {
         resolve(
             &cfg_custom_lb(Some("X-Client-IP")),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Other-IP", "198.51.100.9")])
         ),
         "1.2.3.4"
@@ -210,6 +259,7 @@ fn custom_lb_unparseable_value_falls_back_to_peer() {
         resolve(
             &cfg_custom_lb(Some("X-Client-IP")),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Client-IP", "not-an-ip")])
         ),
         "1.2.3.4"
@@ -222,6 +272,7 @@ fn custom_lb_missing_peer_returns_unknown() {
         resolve(
             &cfg_custom_lb(Some("X-Client-IP")),
             no_peer(),
+            &trusted_ranges(),
             headers(vec![])
         ),
         UNKNOWN
@@ -238,7 +289,12 @@ fn peer_ipv4_mapped_is_normalized() {
         5555,
     ));
     assert_eq!(
-        resolve(&cfg(ProviderKey::Direct), peer, headers(vec![])),
+        resolve(
+            &cfg(ProviderKey::Direct),
+            peer,
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         "127.0.0.1"
     );
 }
@@ -248,7 +304,12 @@ fn peer_ipv4_mapped_is_normalized() {
 #[test]
 fn authoritative_direct_is_the_peer() {
     assert_eq!(
-        resolve_authoritative(&cfg(ProviderKey::Direct), peer(1, 2, 3, 4), headers(vec![])),
+        resolve_authoritative(
+            &cfg(ProviderKey::Direct),
+            peer(1, 2, 3, 4),
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         Some("1.2.3.4".parse::<IpAddr>().unwrap())
     );
 }
@@ -261,6 +322,7 @@ fn authoritative_direct_ignores_headers() {
         resolve_authoritative(
             &cfg(ProviderKey::Direct),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "203.0.113.7")])
         ),
         Some("1.2.3.4".parse::<IpAddr>().unwrap())
@@ -275,6 +337,7 @@ fn authoritative_cloudflare_without_header_is_none() {
         resolve_authoritative(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![])
         ),
         None
@@ -289,6 +352,7 @@ fn authoritative_cloudflare_prefers_ipv6_when_ipv4_is_pseudo() {
         resolve_authoritative(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![
                 ("CF-Connecting-IP", "243.201.173.220"),
                 ("CF-Connecting-IPv6", "2001:db8::1"),
@@ -304,6 +368,7 @@ fn authoritative_cloudflare_keeps_normal_ipv4() {
         resolve_authoritative(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "203.0.113.7")])
         ),
         Some("203.0.113.7".parse::<IpAddr>().unwrap())
@@ -318,6 +383,7 @@ fn authoritative_cloudflare_pseudo_ipv4_without_ipv6_keeps_ipv4() {
         resolve_authoritative(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IP", "243.201.173.220")])
         ),
         Some("243.201.173.220".parse::<IpAddr>().unwrap())
@@ -330,6 +396,7 @@ fn authoritative_cloudflare_falls_back_to_ipv6_header() {
         resolve_authoritative(
             &cfg(ProviderKey::Cloudflare),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("CF-Connecting-IPv6", "2001:db8::1")])
         ),
         Some("2001:db8::1".parse::<IpAddr>().unwrap())
@@ -342,6 +409,7 @@ fn authoritative_custom_lb_without_key_is_none() {
         resolve_authoritative(
             &cfg_custom_lb(None),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Client-IP", "198.51.100.9")])
         ),
         None
@@ -357,6 +425,7 @@ fn authoritative_fastly_reads_its_own_header() {
         resolve_authoritative(
             &cfg(ProviderKey::Fastly),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("Fastly-Client-IP", "203.0.113.7")])
         ),
         Some("203.0.113.7".parse::<IpAddr>().unwrap())
@@ -371,6 +440,7 @@ fn authoritative_fastly_ignores_a_chain() {
         resolve_authoritative(
             &cfg(ProviderKey::Fastly),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("Fastly-Client-IP", "198.51.100.1, 203.0.113.7")])
         ),
         None
@@ -385,6 +455,7 @@ fn authoritative_cloudfront_takes_the_last_entry_of_the_chain() {
         resolve_authoritative(
             &cfg(ProviderKey::CloudFront),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Forwarded-For", "198.51.100.1, 203.0.113.7")])
         ),
         Some("203.0.113.7".parse::<IpAddr>().unwrap())
@@ -399,6 +470,7 @@ fn authoritative_cloudfront_ignores_a_forged_leftmost_entry() {
         resolve_authoritative(
             &cfg(ProviderKey::CloudFront),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Forwarded-For", "192.0.2.66, 198.51.100.9")])
         ),
         Some("198.51.100.9".parse::<IpAddr>().unwrap())
@@ -413,6 +485,7 @@ fn authoritative_cloudfront_skips_an_unparseable_last_entry() {
         resolve_authoritative(
             &cfg(ProviderKey::CloudFront),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Forwarded-For", "198.51.100.9, unknown")])
         ),
         Some("198.51.100.9".parse::<IpAddr>().unwrap())
@@ -428,6 +501,7 @@ fn authoritative_cloudfront_without_a_parseable_entry_is_none() {
         resolve_authoritative(
             &cfg(ProviderKey::CloudFront),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Forwarded-For", "unknown, also-unknown")])
         ),
         None
@@ -441,6 +515,7 @@ fn authoritative_tencent_cdn_takes_the_last_entry_of_the_chain() {
         resolve_authoritative(
             &cfg(ProviderKey::TencentCdn),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("X-Forwarded-For", "198.51.100.1, 203.0.113.7")])
         ),
         Some("203.0.113.7".parse::<IpAddr>().unwrap())
@@ -455,6 +530,7 @@ fn authoritative_edgeone_reads_its_own_header() {
         resolve_authoritative(
             &cfg(ProviderKey::EdgeOne),
             peer(1, 2, 3, 4),
+            &trusted_ranges(),
             headers(vec![("EO-Connecting-IP", "203.0.113.7")])
         ),
         Some("203.0.113.7".parse::<IpAddr>().unwrap())
@@ -466,7 +542,12 @@ fn authoritative_edgeone_reads_its_own_header() {
 #[test]
 fn authoritative_akamai_without_its_header_is_none() {
     assert_eq!(
-        resolve_authoritative(&cfg(ProviderKey::Akamai), peer(1, 2, 3, 4), headers(vec![])),
+        resolve_authoritative(
+            &cfg(ProviderKey::Akamai),
+            peer(1, 2, 3, 4),
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         None
     );
 }
@@ -476,8 +557,125 @@ fn authoritative_akamai_without_its_header_is_none() {
 #[test]
 fn fastly_missing_falls_back_to_peer() {
     assert_eq!(
-        resolve(&cfg(ProviderKey::Fastly), peer(1, 2, 3, 4), headers(vec![])),
+        resolve(
+            &cfg(ProviderKey::Fastly),
+            peer(1, 2, 3, 4),
+            &trusted_ranges(),
+            headers(vec![])
+        ),
         "1.2.3.4"
+    );
+}
+
+// ── Header trust (issue #465) ───────────────────────────────
+
+/// R1: a provider header is read only when the peer is inside the
+/// site's effective allowlist; an unfetched published list is
+/// untrusted (fail closed) and an unknown peer has no authoritative
+/// client IP.
+#[test]
+fn authoritative_provider_header_is_read_only_from_a_verified_peer() {
+    let cf = cfg(ProviderKey::Cloudflare);
+    let table = ranges_with(ProviderKey::Cloudflare, "173.245.48.0/20");
+
+    // Peer inside the published range: the header is believed.
+    assert_eq!(
+        resolve_authoritative(
+            &cf,
+            peer(173, 245, 48, 10),
+            &table,
+            headers(vec![("CF-Connecting-IP", "203.0.113.9")])
+        ),
+        Some("203.0.113.9".parse::<IpAddr>().expect("ip"))
+    );
+
+    // Peer outside every range: the TCP peer is the visitor.
+    assert_eq!(
+        resolve_authoritative(
+            &cf,
+            peer(198, 51, 100, 1),
+            &table,
+            headers(vec![("CF-Connecting-IP", "203.0.113.9")])
+        ),
+        Some("198.51.100.1".parse::<IpAddr>().expect("ip"))
+    );
+
+    // Empty table and no manual ranges: Cloudflare publishes a list,
+    // so the unfetched table fails closed and the peer is the visitor.
+    let empty = ProviderRanges::new();
+    assert_eq!(
+        resolve_authoritative(
+            &cf,
+            peer(173, 245, 48, 10),
+            &empty,
+            headers(vec![("CF-Connecting-IP", "203.0.113.9")])
+        ),
+        Some("173.245.48.10".parse::<IpAddr>().expect("ip"))
+    );
+
+    // No peer at all: a verifiable source exists and cannot be
+    // checked, so there is no authoritative client IP.
+    assert_eq!(
+        resolve_authoritative(
+            &cf,
+            no_peer(),
+            &table,
+            headers(vec![("CF-Connecting-IP", "203.0.113.9")])
+        ),
+        None
+    );
+}
+
+/// R3: a provider with no verifiable source keeps today's behaviour
+/// (the headers are believed from any peer); adding manual ranges
+/// turns verification on.
+#[test]
+fn authoritative_unverifiable_provider_keeps_reading_its_header() {
+    let lb = cfg_custom_lb(Some("X-Real-IP"));
+    let empty = ProviderRanges::new();
+
+    // No published list and no manual ranges: the header is believed
+    // from any peer.
+    assert_eq!(
+        resolve_authoritative(
+            &lb,
+            peer(198, 51, 100, 1),
+            &empty,
+            headers(vec![("X-Real-IP", "203.0.113.9")])
+        ),
+        Some("203.0.113.9".parse::<IpAddr>().expect("ip"))
+    );
+
+    // A manual range the peer is outside: the peer wins.
+    let mut outside_cfg = lb.clone();
+    outside_cfg
+        .manual_ranges
+        .insert("203.0.113.0/24")
+        .expect("cidr");
+    assert_eq!(
+        resolve_authoritative(
+            &outside_cfg,
+            peer(198, 51, 100, 1),
+            &empty,
+            headers(vec![("X-Real-IP", "203.0.113.9")])
+        ),
+        Some("198.51.100.1".parse::<IpAddr>().expect("ip"))
+    );
+
+    // A manual range the peer is inside: the header is believed again.
+    let mut inside_cfg = lb.clone();
+    inside_cfg
+        .manual_ranges
+        .insert("198.51.100.0/24")
+        .expect("cidr");
+    assert_eq!(
+        resolve_authoritative(
+            &inside_cfg,
+            peer(198, 51, 100, 1),
+            &empty,
+            headers(vec![("X-Real-IP", "203.0.113.9")])
+        ),
+        Some("203.0.113.9".parse::<IpAddr>().expect("ip"))
     );
 }
 

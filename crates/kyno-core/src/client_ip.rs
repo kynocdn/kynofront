@@ -23,9 +23,10 @@
 //!
 //! * **Authoritative client IP** ([`resolve_authoritative`]) — the
 //!   visitor's address as reported by a *trusted* source: the TCP
-//!   peer in `direct` mode, the CDN / LB header in `cloudflare` /
-//!   `custom_lb` mode. Never a proxy hop. `None` when there is no
-//!   such source.
+//!   peer in `direct` mode, the CDN / LB header when the peer is
+//!   verified (or when the provider has nothing to verify against),
+//!   and the TCP peer when a verifiable source rejects the peer.
+//!   Never a proxy hop. `None` when there is no such source.
 //! * **Log client IP** ([`resolve`]) — the authoritative client IP
 //!   when there is one, otherwise the TCP peer, otherwise the
 //!   literal [`UNKNOWN`]. The peer fallback is deliberate: an
@@ -44,17 +45,29 @@
 //! ([`crate::provider::SiteProviderConfig`]):
 //!
 //! * `Direct` — the TCP peer (normalized). No header is consulted.
-//! * `CustomLb` — the value of the configured `client_ip_header`,
-//!   normalized. An unset key, an absent header and an unparseable
-//!   value all mean "no authoritative client IP".
-//! * **every other provider** — the address the registry declares:
-//!   the header it names, read with the shape it declares. A
-//!   `Single` header's whole value is one address; a `ChainLast`
-//!   header's value is a comma-separated chain whose **rightmost**
-//!   parseable entry is the visitor's. Cloudflare's *Pseudo IPv4*
-//!   rule is a registry field, not a branch: a synthetic address in
-//!   `240.0.0.0/4` loses against a parseable IPv6 header (see
-//!   [`resolve_authoritative`]).
+//! * **any other provider** — the provider header is read only when
+//!   [`crate::provider::HeaderTrust`] allows it:
+//!   * `Verified` — the peer is inside the effective allowlist (the
+//!     provider's published ranges ∪ the site's manual ranges).
+//!   * `Unverifiable` — the provider publishes no list and the site
+//!     has no manual ranges: the header is believed from any peer
+//!     (availability first).
+//!   * `Untrusted` — a verifiable source exists and the peer is
+//!     outside it, or there is no peer: **no header is read**; the
+//!     TCP peer is the visitor, exactly as in `direct` mode.
+//!
+//!   The header itself:
+//!   * `CustomLb` — the value of the configured `client_ip_header`,
+//!     normalized. An unset key, an absent header and an unparseable
+//!     value all mean "no authoritative client IP".
+//!   * **every other provider** — the address the registry declares:
+//!     the header it names, read with the shape it declares. A
+//!     `Single` header's whole value is one address; a `ChainLast`
+//!     header's value is a comma-separated chain whose **rightmost**
+//!     parseable entry is the visitor's. Cloudflare's *Pseudo IPv4*
+//!     rule is a registry field, not a branch: a synthetic address in
+//!     `240.0.0.0/4` loses against a parseable IPv6 header (see
+//!     [`resolve_authoritative`]).
 //!
 //! Every value is normalized ([`normalize_ip`]): an IPv4-mapped IPv6
 //! address is unwrapped to its IPv4 form and a port is stripped, so
@@ -63,7 +76,10 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use crate::provider::{ClientIpShape, ProviderHeaders, ProviderKey, SiteProviderConfig, spec};
+use crate::provider::{
+    ClientIpShape, HeaderTrust, ProviderHeaders, ProviderKey, ProviderRanges, SiteProviderConfig,
+    ranges_for, spec,
+};
 
 /// Final-fallback value when neither a configured header nor a
 /// peer address is available. Matches the pre-fix behaviour in
@@ -90,12 +106,16 @@ const PSEUDO_IPV4_FIRST_OCTET: u8 = 240;
 pub fn resolve<'a, F>(
     provider_cfg: &SiteProviderConfig,
     peer: Option<SocketAddr>,
+    provider_ranges: &ProviderRanges,
     get_header: F,
 ) -> String
 where
     F: Fn(&str) -> Option<&'a str>,
 {
-    log_value(resolve_authoritative(provider_cfg, peer, &get_header), peer)
+    log_value(
+        resolve_authoritative(provider_cfg, peer, provider_ranges, &get_header),
+        peer,
+    )
 }
 
 /// The access-log `client_ip` value for an already-resolved
@@ -114,22 +134,65 @@ pub fn log_value(authoritative: Option<IpAddr>, peer: Option<SocketAddr>) -> Str
 /// The authoritative client IP: the visitor's address as reported by
 /// a trusted source. `None` when there is none.
 ///
-/// Unlike [`resolve`] this **never** falls back to the TCP peer
-/// outside `direct` mode: behind a CDN / LB the peer is a proxy
-/// hop, and putting it in `Kyno-Client-Ip` would be wrong. The access
-/// log still falls back to the peer (see [`resolve`]) so operators
-/// can correlate with CDN logs.
+/// The provider header is read only when the peer is trusted
+/// ([`HeaderTrust`]): a verified peer inside the effective allowlist,
+/// or a provider with nothing to verify against (`Unverifiable`).
+/// When a verifiable source exists and the peer is outside it — or
+/// there is no peer — the header is not read and the **TCP peer** is
+/// returned, exactly as in `direct` mode: a connection that did not
+/// come from the provider was opened by the visitor. The access log
+/// uses [`resolve`] / [`log_value`] on top of the same resolution.
+///
+/// The whole provider range table is passed rather than a boolean so
+/// a caller cannot make the resolver trust a header by passing the
+/// wrong set: `ranges_for` answers a provider the table does not hold
+/// with the shared empty set, which is `Untrusted` for a provider
+/// that publishes a list.
 pub fn resolve_authoritative<'a, F>(
     provider_cfg: &SiteProviderConfig,
     peer: Option<SocketAddr>,
+    provider_ranges: &ProviderRanges,
     get_header: F,
 ) -> Option<IpAddr>
 where
     F: Fn(&str) -> Option<&'a str>,
 {
     match provider_cfg.provider {
-        // The TCP peer *is* the visitor in direct mode.
+        // The TCP peer *is* the visitor in direct mode; the trust
+        // classification is not consulted either (R6).
         ProviderKey::Direct => peer.map(|a| normalize_addr(a.ip())),
+        provider => {
+            let trust = provider_cfg.header_trust(
+                peer.map(|a| normalize_addr(a.ip())),
+                ranges_for(provider_ranges, provider),
+            );
+            resolve_authoritative_with_trust(provider_cfg, peer, trust, get_header)
+        }
+    }
+}
+
+/// Resolve the authoritative client IP from an already-computed
+/// [`HeaderTrust`] (crate-internal so `gateway_headers::resolve_headers`
+/// classifies the peer once per request instead of once per resolver).
+///
+/// The caller must not pass `ProviderKey::Direct` here: `direct` is
+/// resolved directly from the peer without consulting the trust
+/// classification (R6).
+pub(crate) fn resolve_authoritative_with_trust<'a, F>(
+    provider_cfg: &SiteProviderConfig,
+    peer: Option<SocketAddr>,
+    trust: HeaderTrust,
+    get_header: F,
+) -> Option<IpAddr>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
+    if trust == HeaderTrust::Untrusted {
+        // No verified provider in front: the connection's peer is the
+        // visitor, exactly as in `direct` mode.
+        return peer.map(|a| normalize_addr(a.ip()));
+    }
+    match provider_cfg.provider {
         ProviderKey::CustomLb => match provider_cfg.client_ip_header.as_deref() {
             Some(name) => get_header(name).and_then(normalize_ip),
             None => None,

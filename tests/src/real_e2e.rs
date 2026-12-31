@@ -3081,6 +3081,9 @@ async fn real_e2e_gateway_headers_read_cloudflare_first_level_headers() {
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "kyno-cf-site", &format!("http://{addr}"));
             seed_domain(&conn, "kyno-cf.test", "kyno-cf-site");
+            // Cloudflare's headers are only believed from a verified
+            // peer; the loopback connection needs a manual range.
+            seed_site_origin_allow(&conn, "kyno-cf-site", &["127.0.0.0/8"]);
             db::update_system_config(
                 &conn,
                 &kyno_core::SystemConfig {
@@ -5922,13 +5925,31 @@ async fn real_e2e_acme_http01_challenge_is_not_rate_limited() {
 
 /// Seed the per-site provider configuration of a site.
 fn seed_site_provider(conn: &Connection, site_name: &str, provider: &str, guard: Option<bool>) {
+    seed_site_provider_with_ip_header(conn, site_name, provider, None, guard);
+}
+
+/// Seed the per-site provider configuration with a custom client-IP
+/// header name (used by the `custom_lb` provider).
+fn seed_site_provider_with_ip_header(
+    conn: &Connection,
+    site_name: &str,
+    provider: &str,
+    client_ip_header: Option<&str>,
+    guard: Option<bool>,
+) {
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "INSERT OR REPLACE INTO site_providers (
             site_name, provider, client_ip_header, country_header,
             region_header, origin_guard_enabled, updated_at)
-         VALUES (?1, ?2, NULL, NULL, NULL, ?3, ?4)",
-        rusqlite::params![site_name, provider, guard.map(|g| g as i64), now],
+         VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?5)",
+        rusqlite::params![
+            site_name,
+            provider,
+            client_ip_header,
+            guard.map(|g| g as i64),
+            now
+        ],
     )
     .expect("insert site_providers");
 }
@@ -6130,6 +6151,314 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
         "an ordinary request must still be rejected, got {status}\nfront log:\n{}",
         front.log_string()
     );
+}
+
+/// The number of captured log lines that contain `needle`, once the
+/// captured log has settled. The log is drained asynchronously, so the
+/// count is sampled twice with a pause in between.
+async fn settled_provider_warning_count(front: &FrontProcess, needle: &str) -> usize {
+    assert!(
+        crate::harness::wait_for_log(&front.log, needle, Duration::from_secs(10)).await,
+        "the log never carried {needle:?}\nfront log:\n{}",
+        front.log_string()
+    );
+    let count = || {
+        front
+            .log_string()
+            .lines()
+            .filter(|line| line.contains(needle))
+            .count()
+    };
+    let first = count();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let second = count();
+    assert_eq!(
+        first, second,
+        "the number of {needle:?} lines is still growing ({first} -> {second})"
+    );
+    second
+}
+
+/// Read the access-log rows the gateway has written so far (today and
+/// yesterday, in case the request crossed UTC midnight).
+fn read_access_rows(front: &FrontProcess) -> Vec<serde_json::Value> {
+    let dir = front.work_dir().join("logs").join("access");
+    let today = Utc::now().date_naive();
+    let mut dates = vec![today];
+    if let Some(yesterday) = today.pred_opt() {
+        dates.push(yesterday);
+    }
+    let mut rows = Vec::new();
+    for date in dates {
+        let path = dir.join(format!("access-{date}.jsonl"));
+        let Ok(body) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        rows.extend(
+            body.lines()
+                .filter(|l| !l.trim().is_empty())
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()),
+        );
+    }
+    rows
+}
+
+/// Poll the access log until a row with `host` and `path` shows up.
+async fn wait_for_access_row(front: &FrontProcess, host: &str, path: &str) -> serde_json::Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(row) = read_access_rows(front).into_iter().find(|r| {
+            r.get("host").and_then(|h| h.as_str()) == Some(host)
+                && r.get("path").and_then(|p| p.as_str()) == Some(path)
+        }) {
+            return row;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!(
+                "no access row for host={host} path={path}. rows={:?}\nfront log:\n{}",
+                read_access_rows(front),
+                front.log_string()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// R7: the two operator-actionable trust conditions produce one
+/// warning per routing revision per site, never one per request, and a
+/// `direct` site produces none at all.
+#[tokio::test]
+async fn real_e2e_provider_header_trust_warnings_fire_once_per_site() {
+    let backend_untrusted = InspectingBackend::start().await;
+    let backend_unverified = InspectingBackend::start().await;
+    let backend_direct = InspectingBackend::start().await;
+
+    let front = FrontProcess::start({
+        let untrusted_addr = backend_untrusted.addr().to_string();
+        let unverified_addr = backend_unverified.addr().to_string();
+        let direct_addr = backend_direct.addr().to_string();
+        move |db_path| {
+            init_kynofront_db(db_path);
+            let conn = Connection::open(db_path).expect("open db");
+
+            // Cloudflare publishes ranges the loopback peer is not in:
+            // untrusted, and it never becomes trusted in this test.
+            seed_site(
+                &conn,
+                "trust-untrusted",
+                &format!("http://{untrusted_addr}"),
+            );
+            seed_domain(&conn, "trust-untrusted.test", "trust-untrusted");
+            seed_site_provider(&conn, "trust-untrusted", "cloudflare", Some(false));
+
+            // custom_lb publishes no list and the site has no manual
+            // ranges: unverifiable, headers believed from any peer.
+            seed_site(
+                &conn,
+                "trust-unverified",
+                &format!("http://{unverified_addr}"),
+            );
+            seed_domain(&conn, "trust-unverified.test", "trust-unverified");
+            seed_site_provider_with_ip_header(
+                &conn,
+                "trust-unverified",
+                "custom_lb",
+                Some("X-Real-IP"),
+                Some(false),
+            );
+
+            // No site_providers row: inherits the global default
+            // (`direct`), which reads no provider header.
+            seed_site(&conn, "trust-direct", &format!("http://{direct_addr}"));
+            seed_domain(&conn, "trust-direct.test", "trust-direct");
+        }
+    })
+    .await;
+
+    let addr = format!("127.0.0.1:{}", front.http_port);
+    for _ in 0..2 {
+        let status = raw_request_with_headers(
+            &addr,
+            "trust-untrusted.test",
+            "/untrusted",
+            &[("CF-Connecting-IP", "198.51.100.7")],
+        )
+        .await;
+        assert_eq!(
+            status,
+            200,
+            "an untrusted peer must still be served\nfront log:\n{}",
+            front.log_string()
+        );
+
+        let status = raw_request_with_headers(
+            &addr,
+            "trust-unverified.test",
+            "/unverified",
+            &[("X-Real-IP", "198.51.100.7")],
+        )
+        .await;
+        assert_eq!(
+            status,
+            200,
+            "an unverifiable provider must still be served\nfront log:\n{}",
+            front.log_string()
+        );
+
+        let status = raw_request_with_headers(
+            &addr,
+            "trust-direct.test",
+            "/direct",
+            &[("CF-Connecting-IP", "198.51.100.7")],
+        )
+        .await;
+        assert_eq!(
+            status,
+            200,
+            "a direct site must still be served\nfront log:\n{}",
+            front.log_string()
+        );
+    }
+
+    assert_eq!(
+        settled_provider_warning_count(&front, "provider-headers/untrusted-peer").await,
+        1,
+        "the untrusted-peer warning must fire once per revision\nfront log:\n{}",
+        front.log_string()
+    );
+    assert_eq!(
+        settled_provider_warning_count(&front, "provider-headers/unverified-provider").await,
+        1,
+        "the unverified-provider warning must fire once per revision\nfront log:\n{}",
+        front.log_string()
+    );
+    let log = front.log_string();
+    assert!(
+        !log.lines()
+            .any(|line| line.contains("provider-headers/") && line.contains("trust-direct")),
+        "a direct site must not produce a provider-header trust warning:\n{log}"
+    );
+}
+
+/// R8: the header-trust gate observed end to end — an untrusted
+/// peer's provider headers are ignored, a trusted peer's are read, an
+/// unverifiable provider's are read from any peer, no request is
+/// rejected, and the access log carries the peer for the untrusted
+/// site.
+#[tokio::test]
+async fn real_e2e_provider_headers_require_a_verified_peer() {
+    let backend_a = InspectingBackend::start().await;
+    let backend_b = InspectingBackend::start().await;
+    let backend_c = InspectingBackend::start().await;
+
+    let front = FrontProcess::start({
+        let addr_a = backend_a.addr().to_string();
+        let addr_b = backend_b.addr().to_string();
+        let addr_c = backend_c.addr().to_string();
+        move |db_path| {
+            init_kynofront_db(db_path);
+            let conn = Connection::open(db_path).expect("open db");
+
+            // Site A: cloudflare, no allowlist row — the loopback peer
+            // is untrusted (whether the fetched table is empty or not).
+            seed_site(&conn, "trust-a", &format!("http://{addr_a}"));
+            seed_domain(&conn, "trust-a.test", "trust-a");
+            seed_site_provider(&conn, "trust-a", "cloudflare", Some(false));
+
+            // Site B: cloudflare, loopback inside the manual allowlist.
+            seed_site(&conn, "trust-b", &format!("http://{addr_b}"));
+            seed_domain(&conn, "trust-b.test", "trust-b");
+            seed_site_provider(&conn, "trust-b", "cloudflare", Some(false));
+            seed_site_origin_allow(&conn, "trust-b", &["127.0.0.0/8"]);
+
+            // Site C: custom_lb with `X-Real-IP`, no allowlist row —
+            // unverifiable, so the header is believed from any peer.
+            seed_site(&conn, "trust-c", &format!("http://{addr_c}"));
+            seed_domain(&conn, "trust-c.test", "trust-c");
+            seed_site_provider_with_ip_header(
+                &conn,
+                "trust-c",
+                "custom_lb",
+                Some("X-Real-IP"),
+                Some(false),
+            );
+        }
+    })
+    .await;
+
+    let addr = format!("127.0.0.1:{}", front.http_port);
+
+    // Site A: the peer is untrusted, so the forged header and geo are
+    // ignored and the TCP peer is the visitor.
+    let status = raw_request_with_headers(
+        &addr,
+        "trust-a.test",
+        "/a",
+        &[
+            ("CF-Connecting-IP", "198.51.100.7"),
+            ("CF-IPCountry", "DE"),
+            ("CF-Region-Code", "BE"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        status,
+        200,
+        "site A must be served\nfront log:\n{}",
+        front.log_string()
+    );
+    let seen_a = backend_a.seen().await;
+    let last_a = seen_a.last().expect("backend A saw request");
+    assert_eq!(header_value(last_a, "Kyno-Client-Ip"), "127.0.0.1");
+    assert_eq!(header_value(last_a, "Kyno-Client-Country"), "");
+    assert_eq!(header_value(last_a, "Kyno-Client-Region"), "");
+
+    // Site B: the peer is inside the allowlist, so the headers are read.
+    let status = raw_request_with_headers(
+        &addr,
+        "trust-b.test",
+        "/b",
+        &[
+            ("CF-Connecting-IP", "198.51.100.7"),
+            ("CF-IPCountry", "DE"),
+            ("CF-Region-Code", "BE"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        status,
+        200,
+        "site B must be served\nfront log:\n{}",
+        front.log_string()
+    );
+    let seen_b = backend_b.seen().await;
+    let last_b = seen_b.last().expect("backend B saw request");
+    assert_eq!(header_value(last_b, "Kyno-Client-Ip"), "198.51.100.7");
+    assert_eq!(header_value(last_b, "Kyno-Client-Country"), "DE");
+    assert_eq!(header_value(last_b, "Kyno-Client-Region"), "BE");
+
+    // Site C: unverifiable, so the configured header is read.
+    let status = raw_request_with_headers(
+        &addr,
+        "trust-c.test",
+        "/c",
+        &[("X-Real-IP", "198.51.100.7")],
+    )
+    .await;
+    assert_eq!(
+        status,
+        200,
+        "site C must be served\nfront log:\n{}",
+        front.log_string()
+    );
+    let seen_c = backend_c.seen().await;
+    let last_c = seen_c.last().expect("backend C saw request");
+    assert_eq!(header_value(last_c, "Kyno-Client-Ip"), "198.51.100.7");
+
+    // The access log row for site A records the TCP peer, not the
+    // forged CF-Connecting-IP.
+    let row = wait_for_access_row(&front, "trust-a.test", "/a").await;
+    assert_eq!(row["client_ip"], "127.0.0.1");
 }
 
 /// The gateway's own 403 carries the site's custom page.

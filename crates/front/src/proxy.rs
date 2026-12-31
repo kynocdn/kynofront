@@ -650,6 +650,12 @@ impl ProxyHttp for AppProxy {
         // from the routing revision, so the request path allocates
         // neither a name list nor a map (issue #253).
         let cfg = self.app.system_config.load_full();
+        // The provider range table is read once per request (issue #331):
+        // the header-trust gate and the origin guard below share the same
+        // snapshot handle, so the number of table reads does not grow.
+        // `load_full()` hands out an `Arc`, not a guard that would have
+        // to live across the guard's `respond_rejection(...).await`.
+        let provider_ranges = self.app.provider_ranges.load_full();
         let first_level_names = indexes
             .provider_headers
             .get(&site.name)
@@ -659,6 +665,7 @@ impl ProxyHttp for AppProxy {
         let mut gateway_headers = kyno_core::gateway_headers::resolve_headers_from_snapshot(
             &provider_cfg,
             peer,
+            &provider_ranges,
             &first_level,
             request_user_agent(session.req_header()),
             // No verifier when the gateway headers are disabled: the
@@ -669,6 +676,56 @@ impl ProxyHttp for AppProxy {
                 .as_deref()
                 .filter(|_| cfg.kyno_headers_enabled),
         );
+        // The two operator-actionable conditions of the header-trust gate:
+        // a peer outside a verifiable allowlist, and a provider with no
+        // verifiable source at all. Both are logged once per routing
+        // revision per site (`WarnOnce` is cleared by `reload_indexes`),
+        // even though the untrusted-peer condition is observed per
+        // request — the access log records the address each request used.
+        // `direct` reads no header and is never classified.
+        if provider_cfg.provider != kyno_core::provider::ProviderKey::Direct {
+            let ranges = kyno_core::provider::ranges_for(&provider_ranges, provider_cfg.provider);
+            match provider_cfg.header_trust(peer_ip, ranges) {
+                kyno_core::provider::HeaderTrust::Untrusted => {
+                    if self
+                        .app
+                        .warn_once
+                        .should_warn(&site.name, "provider-headers/untrusted-peer")
+                    {
+                        let condition = match peer_ip {
+                            None => "no peer address is available to verify".to_string(),
+                            Some(ip) if !provider_cfg.has_verifiable_source(ranges) => format!(
+                                "peer {ip} is untrusted because the provider's published range \
+                                 list has not been fetched yet"
+                            ),
+                            Some(ip) => format!("peer {ip} is outside the allowlist"),
+                        };
+                        warn!(
+                            "provider headers: provider-headers/untrusted-peer for site {} \
+                             (provider {}): {} — provider headers are ignored and the TCP peer \
+                             is used",
+                            site.name, provider_cfg.provider, condition
+                        );
+                    }
+                }
+                kyno_core::provider::HeaderTrust::Unverifiable => {
+                    if self
+                        .app
+                        .warn_once
+                        .should_warn(&site.name, "provider-headers/unverified-provider")
+                    {
+                        warn!(
+                            "provider headers: provider-headers/unverified-provider for site {} \
+                             (provider {}): the provider publishes no source ranges and the \
+                             site has no manual ranges — provider headers are believed from \
+                             any peer; add site_origin_allow ranges to verify them",
+                            site.name, provider_cfg.provider
+                        );
+                    }
+                }
+                kyno_core::provider::HeaderTrust::Verified => {}
+            }
+        }
         ctx.client_ip = gateway_headers.client_ip;
         ctx.log_client_ip = Some(kyno_core::client_ip::log_value(
             gateway_headers.client_ip,
@@ -746,18 +803,16 @@ impl ProxyHttp for AppProxy {
         // to `/tunnel` on the *proxy* port is ordinary site traffic
         // and stays guarded.
         if provider_cfg.origin_guard_enabled {
-            // The whole provider table is read once, through a guard
-            // that lives only as long as the two synchronous
-            // questions below (issue #331): a provider without
-            // published ranges answers with the shared empty set, so
-            // the common `direct` case allocates nothing.
+            // The table was read once above, and this block reuses
+            // that snapshot (issue #331): a provider without published
+            // ranges answers with the shared empty set, so the common
+            // `direct` case allocates nothing.
             let (allowlist_empty, allowed) = {
-                let ranges = self.app.provider_ranges.load();
-                let provider_ranges =
-                    kyno_core::provider::ranges_for(&ranges, provider_cfg.provider);
+                let ranges =
+                    kyno_core::provider::ranges_for(&provider_ranges, provider_cfg.provider);
                 (
-                    provider_cfg.has_empty_allowlist(provider_ranges),
-                    provider_cfg.allows_peer(peer_ip, provider_ranges),
+                    provider_cfg.has_empty_allowlist(ranges),
+                    provider_cfg.allows_peer(peer_ip, ranges),
                 )
             };
             if allowlist_empty {

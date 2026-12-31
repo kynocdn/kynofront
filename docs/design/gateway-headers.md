@@ -120,23 +120,41 @@ never seen by anybody.
 
 ## Client-IP resolution
 
-| provider | Authoritative client IP |
-| -------- | ----------------------- |
-| `direct` | the TCP peer (normalized) |
-| `custom_lb` | the value of `client_ip_header` (normalized) |
-| every other provider | the address the registry declares (below) |
+Provider headers are believed only when the gateway can tell the
+connection came from the provider. The **TCP peer** is checked against
+the site's effective allowlist (the provider's published ranges ∪ the
+site's manual ranges in `site_origin_allow`); the result is
+`kyno_core::provider::HeaderTrust`:
 
-The provider is the **effective provider of the site being served** —
-the site's own setting when it has one, the global default
-otherwise. The column was named `frontend_mode` before V10; see
-[provider.md](provider.md) for the registry and the inheritance
-chain.
+| Situation | Authoritative client IP | Country / region |
+| --------- | ----------------------- | ---------------- |
+| `direct` | the TCP peer (normalized) | empty |
+| `Verified` — a verifiable source exists and the peer is inside it | the provider header (below), normalized | read from the provider header |
+| `Untrusted` — a verifiable source exists and the peer is outside it, or there is no peer | the TCP peer (normalized) | empty |
+| `Unverifiable` — the provider publishes no list and the site has no manual ranges | the provider header (below), normalized | read from the provider header |
 
-The **authoritative** client IP never falls back to the peer outside
-`direct` mode: behind a CDN the peer is a proxy hop, so putting it
-in `Kyno-Client-Ip` would be wrong. The **access log** still falls back
-to the peer, so operators can correlate with the CDN / LB logs; with
-no peer at all the log carries the literal `unknown`.
+The `custom_lb` header is the value of `client_ip_header`; every other
+provider uses the address the registry declares (below). The provider
+is the **effective provider of the site being served** — the site's own
+setting when it has one, the global default otherwise. The column was
+named `frontend_mode` before V10; see [provider.md](provider.md) for
+the registry and the inheritance chain.
+
+An `Untrusted` peer is treated exactly like `direct`: a connection that
+did not come from the provider was opened by the visitor, so the TCP
+peer is the visitor, the geo values stay empty, the known-bots
+verification runs against the peer, and the access log and rate limiter
+use the peer. A provider that publishes a list whose table has not been
+fetched yet is `Untrusted` (fail closed); the five providers with no
+list at all are `Unverifiable` (headers believed from any peer,
+availability first) until the site enters manual ranges. The trust check
+never rejects, delays or drops a request — only the believed value
+changes.
+
+The **access log** uses the authoritative IP, falling back to the TCP
+peer when there is none (with no peer at all the log carries the
+literal `unknown`). On an untrusted site that means the log records the
+TCP peer, not the host's address.
 
 The registry defines each provider's client IP header and its value format:
 
@@ -174,7 +192,9 @@ verified bot, so a consumer asks "is the value non-empty?" and never
 has to distinguish an absent header from an empty one.
 
 With no authoritative client IP there is nothing to verify against,
-so the value is empty.
+so the value is empty. On an untrusted site the verification runs
+against the TCP peer (the authoritative client IP there), so a forged
+`CF-Connecting-IP` cannot make a request look like a verified crawler.
 
 The crawler is verified **once** per request (issue #253). The
 verification is the expensive part of the bot side channel — a
@@ -242,9 +262,16 @@ peer to the tun.)
 
 ## Failure matrix
 
+Rows that read a provider header assume the peer is trusted (`Verified`,
+or `Unverifiable` for a provider that publishes no list and a site with
+no manual ranges); the untrusted rows show the fallback.
+
 | Scenario | `Kyno-Client-Ip` | `Kyno-Known-Bot` | geo |
 | --------- | ------------- | ------------- | --- |
 | `direct`, client `203.0.113.7` | `203.0.113.7` | empty | empty |
+| provider peer outside the allowlist (or published list not fetched), `CF-Connecting-IP: 203.0.113.7` | the TCP peer (log shows the peer) | verified against the peer (empty unless the peer really is a crawler) | empty |
+| `custom_lb` with manual ranges, peer outside | the TCP peer | verified against the peer | empty |
+| `custom_lb` with no manual ranges (unverifiable), `X-Client-IP: 203.0.113.7` | `203.0.113.7` | verified against `203.0.113.7` | read from the configured keys |
 | `cloudflare`, no `CF-Connecting-IP` | empty (log shows the peer) | empty | empty |
 | `cloudflare`, `CF-Connecting-IP: 243.201.173.220` + `CF-Connecting-IPv6: 2001:db8::1` | `2001:db8::1` (pseudo IPv4 discarded) | empty | empty |
 | `cloudflare`, `CF-Connecting-IP: 203.0.113.7` | `203.0.113.7` | empty | empty |

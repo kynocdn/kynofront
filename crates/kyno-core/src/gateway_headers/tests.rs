@@ -19,11 +19,33 @@ fn peer(a: u8, b: u8, c: u8, d: u8) -> Option<SocketAddr> {
     ))
 }
 
+/// A table whose range set holds `1.2.3.0/24` for every provider, so
+/// the existing header-reading tests exercise the trusted branch.
+fn trusted_ranges() -> ProviderRanges {
+    let mut table = ProviderRanges::new();
+    for provider in ProviderKey::all() {
+        let mut set = crate::cidr::CidrSet::new();
+        set.insert("1.2.3.0/24").expect("valid test CIDR");
+        table.insert(*provider, std::sync::Arc::new(set));
+    }
+    table
+}
+
+/// A table with one range for one provider.
+fn ranges_with(provider: ProviderKey, cidr: &str) -> ProviderRanges {
+    let mut set = crate::cidr::CidrSet::new();
+    set.insert(cidr).expect("valid test CIDR");
+    let mut table = ProviderRanges::new();
+    table.insert(provider, std::sync::Arc::new(set));
+    table
+}
+
 #[test]
 fn direct_mode_fills_ip_and_leaves_geo_empty() {
     let h = resolve_headers(
         &cfg(ProviderKey::Direct),
         peer(203, 0, 113, 7),
+        &trusted_ranges(),
         headers(vec![]),
         None,
         None,
@@ -39,6 +61,7 @@ fn direct_mode_ignores_client_supplied_geo_headers() {
     let h = resolve_headers(
         &cfg(ProviderKey::Direct),
         peer(203, 0, 113, 7),
+        &trusted_ranges(),
         headers(vec![("CF-IPCountry", "DE"), ("CF-Region-Code", "BE")]),
         None,
         None,
@@ -52,6 +75,7 @@ fn cloudflare_mode_reads_geo_headers() {
     let h = resolve_headers(
         &cfg(ProviderKey::Cloudflare),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![
             ("CF-Connecting-IP", "203.0.113.7"),
             ("CF-IPCountry", "DE"),
@@ -70,6 +94,7 @@ fn cloudflare_region_falls_back_to_cf_region() {
     let h = resolve_headers(
         &cfg(ProviderKey::Cloudflare),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("CF-Region", "BE")]),
         None,
         None,
@@ -82,6 +107,7 @@ fn cloudflare_region_code_wins_over_region() {
     let h = resolve_headers(
         &cfg(ProviderKey::Cloudflare),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("CF-Region-Code", "BE"), ("CF-Region", "XX")]),
         None,
         None,
@@ -97,6 +123,7 @@ fn cloudflare_mode_ignores_the_configured_keys() {
     let h = resolve_headers(
         &c,
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![
             ("CF-Connecting-IP", "203.0.113.7"),
             ("X-Other-IP", "198.51.100.9"),
@@ -116,6 +143,7 @@ fn fastly_mode_reads_its_geo_headers() {
     let h = resolve_headers(
         &cfg(ProviderKey::Fastly),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![
             ("Fastly-Client-IP", "203.0.113.7"),
             ("Fastly-Geo-Country", "DE"),
@@ -136,6 +164,7 @@ fn cloudfront_mode_reads_its_geo_headers() {
     let h = resolve_headers(
         &cfg(ProviderKey::CloudFront),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![
             ("X-Forwarded-For", "198.51.100.1, 203.0.113.7"),
             ("CloudFront-Viewer-Country", "DE"),
@@ -155,6 +184,7 @@ fn akamai_mode_leaves_the_geo_values_empty() {
     let h = resolve_headers(
         &cfg(ProviderKey::Akamai),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("True-Client-IP", "203.0.113.7")]),
         None,
         None,
@@ -171,6 +201,7 @@ fn custom_lb_keys_are_independent() {
     let h = resolve_headers(
         &c,
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("X-Country", "DE"), ("X-Client-IP", "198.51.100.9")]),
         None,
         None,
@@ -187,6 +218,7 @@ fn custom_lb_reads_the_configured_ip_header() {
     let h = resolve_headers(
         &c,
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("X-Client-IP", "198.51.100.9")]),
         None,
         None,
@@ -199,6 +231,7 @@ fn geo_values_are_trimmed() {
     let h = resolve_headers(
         &cfg(ProviderKey::Cloudflare),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("CF-IPCountry", "  DE  ")]),
         None,
         None,
@@ -211,6 +244,7 @@ fn empty_geo_values_are_reported_as_empty() {
     let h = resolve_headers(
         &cfg(ProviderKey::Cloudflare),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![("CF-IPCountry", "   ")]),
         None,
         None,
@@ -235,6 +269,7 @@ fn verified_crawler_is_reported_as_a_known_bot() {
     let h = resolve_headers(
         &cfg(ProviderKey::Direct),
         peer(203, 0, 113, 7),
+        &trusted_ranges(),
         headers(vec![]),
         Some("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
         Some(&validator),
@@ -258,6 +293,7 @@ fn forged_user_agent_is_not_a_known_bot() {
     let h = resolve_headers(
         &cfg(ProviderKey::Direct),
         peer(198, 51, 100, 9),
+        &trusted_ranges(),
         headers(vec![]),
         Some("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
         Some(&validator),
@@ -274,6 +310,7 @@ fn no_verifier_means_not_a_known_bot() {
     let h = resolve_headers(
         &cfg(ProviderKey::Direct),
         peer(203, 0, 113, 7),
+        &trusted_ranges(),
         headers(vec![]),
         Some("Mozilla/5.0 (compatible; Googlebot/2.1)"),
         None,
@@ -288,12 +325,99 @@ fn no_client_ip_means_not_a_known_bot() {
     let h = resolve_headers(
         &cfg(ProviderKey::Cloudflare),
         peer(1, 2, 3, 4),
+        &trusted_ranges(),
         headers(vec![]),
         Some("Mozilla/5.0 (compatible; Googlebot/2.1)"),
         None,
     );
     assert_eq!(h.known_bot_value(), "");
     assert_eq!(h.client_ip_value(), "");
+}
+
+// ── Header trust (issue #465) ───────────────────────────────
+
+/// R2: when the peer is not in the site's verifiable allowlist no
+/// provider header is read: the client IP is the peer, the geo stays
+/// empty, and the known-bots verdict is computed against the peer (a
+/// header that points at a seeded crawler range must not verify).
+#[test]
+fn untrusted_peer_ignores_provider_headers_geo_and_bot() {
+    let root = std::env::temp_dir().join("kynofront-knownbot-test-untrusted-peer");
+    let validator = knownbots::Validator::with_root(&root).expect("validator");
+    validator
+        .seed_prefix("googlebot", "203.0.113.0/24")
+        .expect("seed googlebot CIDR");
+
+    let table = ranges_with(ProviderKey::Cloudflare, "173.245.48.0/20");
+    let h = resolve_headers(
+        &cfg(ProviderKey::Cloudflare),
+        peer(198, 51, 100, 10),
+        &table,
+        headers(vec![
+            ("CF-Connecting-IP", "203.0.113.9"),
+            ("CF-IPCountry", "DE"),
+            ("CF-Region-Code", "BE"),
+        ]),
+        Some("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+        Some(&validator),
+    );
+    assert_eq!(
+        h.client_ip,
+        Some("198.51.100.10".parse().expect("ip")),
+        "an untrusted peer makes the TCP peer the visitor"
+    );
+    assert_eq!(h.country, None, "geo is not read from an untrusted peer");
+    assert_eq!(h.region, None, "geo is not read from an untrusted peer");
+    assert_eq!(
+        h.bot, None,
+        "the bot verdict is computed against the peer, not the forged header"
+    );
+    assert_eq!(h.known_bot_value(), "");
+
+    // An empty table for a provider that publishes a list is the
+    // same untrusted outcome.
+    let empty = ProviderRanges::new();
+    let h = resolve_headers(
+        &cfg(ProviderKey::Cloudflare),
+        peer(198, 51, 100, 10),
+        &empty,
+        headers(vec![
+            ("CF-Connecting-IP", "203.0.113.9"),
+            ("CF-IPCountry", "DE"),
+            ("CF-Region-Code", "BE"),
+        ]),
+        None,
+        None,
+    );
+    assert_eq!(h.client_ip, Some("198.51.100.10".parse().expect("ip")));
+    assert_eq!(h.country, None);
+    assert_eq!(h.region, None);
+}
+
+/// R3: a provider with no verifiable source keeps today's behaviour:
+/// its client IP and geo headers are read from any peer.
+#[test]
+fn unverifiable_provider_reads_geo_headers_from_any_peer() {
+    let mut c = cfg(ProviderKey::CustomLb);
+    c.client_ip_header = Some("X-Client-IP".into());
+    c.country_header = Some("X-Country".into());
+    c.region_header = Some("X-Region".into());
+    let empty = ProviderRanges::new();
+    let h = resolve_headers(
+        &c,
+        peer(198, 51, 100, 1),
+        &empty,
+        headers(vec![
+            ("X-Client-IP", "203.0.113.9"),
+            ("X-Country", "DE"),
+            ("X-Region", "BE"),
+        ]),
+        None,
+        None,
+    );
+    assert_eq!(h.client_ip_value(), "203.0.113.9");
+    assert_eq!(h.country_value(), "DE");
+    assert_eq!(h.region_value(), "BE");
 }
 
 #[test]
@@ -356,6 +480,7 @@ fn a_failed_verification_carries_no_bot_name() {
     let h = resolve_headers(
         &cfg(ProviderKey::Direct),
         peer(198, 51, 100, 9),
+        &trusted_ranges(),
         headers(vec![]),
         Some("Mozilla/5.0 (compatible; Googlebot/2.1)"),
         Some(&validator),

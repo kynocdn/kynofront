@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use kyno_core::cidr::CidrSet;
 use kyno_core::provider::{
-    GlobalProviderConfig, ProviderKey, SiteProviderOverride, ranges_for, spec,
+    GlobalProviderConfig, ProviderKey, SiteProviderConfig, SiteProviderOverride, ranges_for, spec,
 };
 
 use crate::App;
@@ -533,6 +533,47 @@ pub async fn site_provider_view(
     provider_view_for(app, global, over, ranges).await
 }
 
+/// The static trust state of a site's provider headers, as the site
+/// form shows it. No peer is involved: the form can only describe what
+/// the gateway has to check a peer against.
+///
+/// * `verified` — manual ranges exist, or the provider's published
+///   range list has been fetched and is in force;
+/// * `unverifiable` — the provider publishes no list and the site has
+///   no manual ranges (the headers are believed from any peer);
+/// * `not_fetched` — the provider publishes a list but it has not been
+///   fetched yet (the headers are not believed until it is).
+pub fn provider_header_trust_state(
+    effective: &SiteProviderConfig,
+    provider_ranges: &CidrSet,
+) -> &'static str {
+    if effective.has_verifiable_source(provider_ranges) {
+        "verified"
+    } else if effective.spec().ranges.is_some() {
+        "not_fetched"
+    } else {
+        "unverifiable"
+    }
+}
+
+/// Resolve the global defaults plus the site override and fold the
+/// manual ranges into the effective config. Shared by the stored view
+/// and the error re-render so the trust state and the empty-allowlist
+/// hint see the same effective allowlist.
+fn effective_provider_config(
+    global: &GlobalProviderConfig,
+    over: &SiteProviderOverride,
+    ranges: &[String],
+) -> SiteProviderConfig {
+    let mut effective = global.resolve(over);
+    for cidr in ranges {
+        if let Err(e) = effective.manual_ranges.insert(cidr) {
+            log::warn!("site provider view: invalid manual range {cidr:?}: {e}");
+        }
+    }
+    effective
+}
+
 /// The provider view of a site, built from an explicit override and
 /// the manual ranges.
 ///
@@ -544,7 +585,7 @@ async fn provider_view_for(
     over: SiteProviderOverride,
     ranges: Vec<String>,
 ) -> crate::templates::sites::SiteProviderView {
-    let effective = global.resolve(&over);
+    let effective = effective_provider_config(&global, &over, &ranges);
     let (range_count, last_fetch) = provider_range_state(app, effective.provider).await;
     // The published table, read once — a provider without ranges
     // answers with the shared empty set (issue #331).
@@ -575,6 +616,7 @@ async fn provider_view_for(
         effective_guard_enabled: effective.origin_guard_enabled,
         allowlist_empty: effective.has_empty_allowlist(provider_ranges),
         manual_range_count: ranges.len(),
+        header_trust: provider_header_trust_state(&effective, provider_ranges).to_string(),
     }
 }
 
@@ -602,13 +644,14 @@ pub async fn provider_view_from_submitted(
     view.origin_guard = parsed.submitted.origin_guard.clone();
     view.origin_allow = parsed.submitted.origin_allow.clone();
 
-    // The effective state is recomputed from the parsed override —
-    // but only when the parse succeeded. Otherwise the stored view's
-    // effective state is the honest answer.
-    if let Some(over) = &parsed.over {
+    // The effective state is recomputed from the submitted values. An
+    // absent override is not a parse failure: it means the form inherits
+    // every provider default, while its manual ranges still apply.
+    if parsed.over.is_some() || parsed.origin_allow_present {
         let global_cfg = app.system_config.load_full();
         let global = GlobalProviderConfig::from_system_config(&global_cfg);
-        let effective = global.resolve(over);
+        let over = parsed.over.clone().unwrap_or_default();
+        let effective = effective_provider_config(&global, &over, &parsed.manual_ranges);
         let (range_count, last_fetch) = provider_range_state(app, effective.provider).await;
         let published = app.provider_ranges.load_full();
         let provider_ranges = ranges_for(&published, effective.provider);
@@ -618,6 +661,7 @@ pub async fn provider_view_from_submitted(
         view.effective_guard_enabled = effective.origin_guard_enabled;
         view.allowlist_empty = effective.has_empty_allowlist(provider_ranges);
         view.manual_range_count = parsed.manual_ranges.len();
+        view.header_trust = provider_header_trust_state(&effective, provider_ranges).to_string();
     }
     view
 }

@@ -1,5 +1,142 @@
 use super::*;
 
+use std::sync::Arc;
+
+use kyno_core::CertManager;
+use kyno_core::config::Config;
+use tempfile::TempDir;
+
+fn make_test_app() -> (TempDir, Arc<App>) {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("test.db");
+    let app = Arc::new(
+        App::new(
+            db_path.to_str().expect("utf8"),
+            Config::default(),
+            CertManager::default(),
+        )
+        .expect("App::new"),
+    );
+    (dir, app)
+}
+
+/// R10: the site form's provider view carries the static trust state
+/// of the provider headers, computed in `provider_view_for` and
+/// recomputed in `provider_view_from_submitted`.
+#[tokio::test]
+async fn the_provider_view_reports_the_header_trust_state() {
+    let (_dir, app) = make_test_app();
+    let global = GlobalProviderConfig {
+        provider: ProviderKey::Direct,
+        ..Default::default()
+    };
+
+    // A publishing provider whose list has not been fetched: the
+    // headers are not believed until the fetch succeeds.
+    let view = provider_view_for(
+        &app,
+        global.clone(),
+        SiteProviderOverride {
+            provider: Some(ProviderKey::Cloudflare),
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(view.header_trust, "not_fetched");
+
+    // A provider that publishes no list and a site with no manual
+    // ranges: nothing can be verified, so the headers are believed
+    // from any peer.
+    let view = provider_view_for(
+        &app,
+        global.clone(),
+        SiteProviderOverride {
+            provider: Some(ProviderKey::CustomLb),
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(view.header_trust, "unverifiable");
+
+    // The same provider with a manual range: the headers are verified.
+    let view = provider_view_for(
+        &app,
+        global.clone(),
+        SiteProviderOverride {
+            provider: Some(ProviderKey::CustomLb),
+            ..Default::default()
+        },
+        vec!["203.0.113.0/24".to_string()],
+    )
+    .await;
+    assert_eq!(view.header_trust, "verified");
+
+    // A publishing provider once its range table is in force: verified.
+    let mut set = CidrSet::new();
+    set.insert("173.245.48.0/20").unwrap();
+    let mut table = kyno_core::provider::ProviderRanges::new();
+    table.insert(ProviderKey::Cloudflare, Arc::new(set));
+    app.provider_ranges.store(Arc::new(table));
+    let view = provider_view_for(
+        &app,
+        global,
+        SiteProviderOverride {
+            provider: Some(ProviderKey::Cloudflare),
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(view.header_trust, "verified");
+
+    // The error re-render path recomputes the state from the parsed
+    // override and manual ranges.
+    let parsed = ParsedProvider {
+        over: Some(SiteProviderOverride {
+            provider: Some(ProviderKey::CustomLb),
+            ..Default::default()
+        }),
+        manual_ranges: vec!["203.0.113.0/24".to_string()],
+        error: None,
+        present: true,
+        origin_allow_present: true,
+        submitted: SubmittedProvider::default(),
+    };
+    let view = provider_view_from_submitted(&app, None, &parsed).await;
+    assert_eq!(view.header_trust, "verified");
+    assert!(
+        !view.allowlist_empty,
+        "the manual ranges are part of the effective allowlist"
+    );
+}
+
+/// R10: the error re-render folds the submitted manual ranges even when
+/// the form carries no provider override (`parsed.over == None`).
+#[tokio::test]
+async fn the_error_rerender_folds_submitted_manual_ranges_without_an_override() {
+    let (_dir, app) = make_test_app();
+    let mut cfg = (*app.system_config.load_full()).clone();
+    cfg.provider = ProviderKey::CustomLb;
+    app.system_config.store(Arc::new(cfg));
+
+    let params = form(&[("origin_allow", "203.0.113.0/24\nnot-a-cidr")]);
+    let parsed = parse_site_provider(&params, Lang::En);
+    assert!(parsed.over.is_none(), "no provider override was submitted");
+    assert!(parsed.error.is_some(), "the malformed CIDR is reported");
+    assert!(parsed.origin_allow_present);
+
+    let view = provider_view_from_submitted(&app, None, &parsed).await;
+    assert_eq!(view.header_trust, "verified");
+    assert!(
+        !view.allowlist_empty,
+        "the submitted manual ranges are part of the effective allowlist"
+    );
+    assert_eq!(view.manual_range_count, 1);
+    assert_eq!(view.origin_allow, "203.0.113.0/24\nnot-a-cidr");
+}
+
 fn form(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs
         .iter()

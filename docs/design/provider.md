@@ -49,17 +49,54 @@ resolver, settings page, and range fetcher use the same provider definition.
 
 ### Provider capabilities
 
-A registry entry gives an operator two **independent** capabilities:
+A registry entry gives an operator two capabilities:
 
 | Capability | What it needs | Which providers have it |
 | ---------- | ------------- | ----------------------- |
 | **Client IP resolution** | a provider-supplied header, or the TCP peer in a direct deployment | every registry entry |
 | **Automatic origin allowlist** | the provider's published source IP ranges | only providers that publish a list |
 
-A provider without published ranges can still supply the client IP for
-access logs, `Kyno-Client-Ip`, bot verification, and per-IP rate limits.
-To enable origin protection for a site in that case, configure manual
-ranges (`site_origin_allow`).
+### Header trust and the verified peer
+
+A provider header is believed only when the gateway can tell the
+connection came from that provider. The gateway checks the **TCP peer**
+against the site's effective allowlist — the provider's published
+ranges ∪ the site's manual ranges (`site_origin_allow`) — and the
+outcome is one of three (`kyno_core::provider::HeaderTrust`):
+
+| Situation | What the gateway does |
+| --------- | --------------------- |
+| `direct` | the TCP peer is the visitor; no header is read |
+| a verifiable source exists and the peer is inside it | the provider's headers are read — client IP, client IPv6, country, region |
+| a verifiable source exists and the peer is outside it, or there is no peer | no header is read; the client IP is the **TCP peer**, country and region are empty |
+| **no** verifiable source — the provider publishes no list and the site has no manual ranges | the headers are read from any peer, exactly as before |
+
+The last row is deliberate: five registry entries (`custom_lb`,
+`aliyun`, `aliyun_esa`, `tencent_cdn`, `edgeone`) publish no source
+list at all, and failing closed would remove the visitor IP from every
+such site. Availability comes first; the operator's remedy is to enter
+the load balancer's ranges in `site_origin_allow`, which turns the
+site into the second row. A provider that **publishes** a list whose
+table has not been fetched yet is not in the last row: the unfetched
+list fails closed (the peer is untrusted) until the first successful
+fetch, and a warning names the condition.
+
+No request is rejected, delayed or dropped because of this rule — it
+only changes which value the gateway believes. The origin guard is a
+separate switch and verdict (see [The origin guard](#the-origin-guard)).
+
+**Documented consequence.** On an untrusted site every visitor shares
+the provider hop's address: the per-IP rate limits, the penalty box and
+the peer-block lookup count the whole site as one client, and a real
+crawler behind the provider loses the knownbots exemption. The gateway
+warns once per routing revision per site — `provider-headers/untrusted-peer`
+for a peer outside a verifiable allowlist or a published list that has
+not been fetched yet, and `provider-headers/unverified-provider` for a
+provider with nothing to verify against — and the site form shows the
+same state. For the five
+providers with no published list the forgery surface remains: the
+origin guard and the operator's firewall, not this gate, are what
+protect such a site.
 
 ### The registry entries
 
@@ -287,9 +324,11 @@ entries — scanning it per request was work the tree does not do.
 provider → range set table (issue #331). Two consequences on the
 request path:
 
-* the guard reads the table **once**, through a short-lived `load()`
-  guard, and both questions it asks — "is the allowlist empty?" and
-  "is the peer inside it?" — are answered from that one read;
+* the request path reads the table **once** per request through
+  `ArcSwap::load_full()` (an `Arc` clone, shared by the header-trust
+  gate and the origin guard), and the guard's questions — "is the
+  allowlist empty?" and "is the peer inside it?" — are answered from
+  that one read;
 * a provider without published ranges (`direct`, `custom_lb`, or a
   `cloudflare` deployment whose list was never fetched) is answered
   with **one process-wide empty set**,
@@ -320,8 +359,8 @@ providers that saw a rejection — a zero is not an attempt.
 
 | Situation | Behavior |
 | --------- | --------- |
-| The effective allowlist is empty (the provider publishes none and the site has no manual ranges) | The guard does **not** reject — it fails open. An empty list would otherwise reject every request, including the first one after a fresh install. A warning is logged — **one per routing revision**, not one per request — and the site form says so. |
-| The peer address is unknown | The guard does not reject. |
+| The effective allowlist is empty (the provider publishes none and the site has no manual ranges) | The guard does **not** reject — it fails open. An empty list would otherwise reject every request, including the first one after a fresh install. A warning is logged — **one per routing revision**, not one per request — and the site form says so. Header trust separately classifies such a site as `Unverifiable` (headers believed from any peer) or, when the provider publishes a list that has not been fetched, `Untrusted` (headers ignored, the TCP peer is the visitor). |
+| The peer address is unknown | The guard does not reject. Header trust classifies a peer-less connection with a verifiable source as `Untrusted`; with no verifiable source it is `Unverifiable`. |
 | The provider's list is stale | The stale list stays in force. The guard never fails open on staleness — a false `403` window (the provider adds a range) is worse than a stale list. The admin UI marks the list as stale. |
 | The admin UI turns the guard on for a provider that publishes no ranges and a site with no manual ranges | The submission is rejected with a message. The same rule applies to the global switch: the global guard can only be switched on for a provider that publishes ranges — a site that protects itself with manual ranges turns the guard on at the site level instead. |
 
@@ -354,7 +393,8 @@ the guard never locks the operator out.
 1. peer / host / user-agent
 2. ACME HTTP-01 short-circuit            (before the site lookup)
 3. site lookup — one routing revision yields {site, limit config, site provider config}
-4. effective provider  →  snapshot its headers  →  resolve client IP + bot verdict
+4. effective provider  →  trust the peer against the range table
+                        →  snapshot its headers  →  resolve client IP + bot verdict
                         →  write the Kyno-* headers
 5. streaming detection
 6. WS / tunnel branch                      (reuses the site from step 3)
@@ -464,7 +504,7 @@ cadences, and which one a warning gets depends on what it describes:
 | ------- | -------- | --- |
 | the first, then every Nth | rate-limit and origin protection rejection logs | Recurring entries show that rejections are continuing without logging every request. |
 | the first at `error`, the following at `warn` | a failed provider-range refresh | The first failure is the one the operator has to act on; the ones after it are the same condition, repeated. |
-| once per routing revision | the empty-allowlist warning, and the refusals (a `file://` backend behind a tunnel, a WebSocket upgrade to a `file://` backend, a backend that refuses the connection) | The condition is a **static configuration error**: one line describes it, and the line re-arms when the operator changes the configuration. "The first, then every 1000th" would still write a line every ten seconds on a 100 rps site — 8.6k lines a day for a condition one line already said. |
+| once per routing revision | the empty-allowlist warning, the two provider-header trust warnings (`provider-headers/untrusted-peer`, `provider-headers/unverified-provider`), and the refusals (a `file://` backend behind a tunnel, a WebSocket upgrade to a `file://` backend, a backend that refuses the connection) | The condition is a **static configuration error**: one line describes it, and the line re-arms when the operator changes the configuration. "The first, then every 1000th" would still write a line every ten seconds on a 100 rps site — 8.6k lines a day for a condition one line already said. |
 | debug level | the per-request trace of a tun request | The tun log and the access log carry it, so the line costs nothing at the default level. |
 
 Throttling a warning is only allowed when the information has a
@@ -522,6 +562,8 @@ the class recipes live in [docs/admin/ui-ux.md](../admin/ui-ux.md).
 * the manual ranges (one CIDR per line);
 * the effective provider, the number of ranges in its range set and
   the last successful fetch — read-only;
+* the provider-header trust state (`verified`, `unverifiable` or
+  `not_fetched`), next to the empty-allowlist hint;
 * the custom `403` page, next to the custom `429` page.
 
 **Settings page** (`/settings`):
