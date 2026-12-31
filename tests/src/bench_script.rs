@@ -259,7 +259,7 @@ fn bench_script_isolates_runtime_state_in_a_temp_dir_with_trap_cleanup() {
         "cleanup must delete the temporary directory"
     );
     assert!(
-        text.contains("cd \"$TMP_DIR\" && exec \"$NGX_BIN\"")
+        text.contains("cd \"$TMP_DIR\" && exec \"$FRONT_BIN\"")
             && text.contains("cd \"$TMP_DIR\" && exec \"$TUN_BIN\""),
         "the gateway and tun must run with their cwd inside the temporary directory"
     );
@@ -268,8 +268,8 @@ fn bench_script_isolates_runtime_state_in_a_temp_dir_with_trap_cleanup() {
         "cleanup must stop the gateway supervisor tree"
     );
     assert!(
-        text.contains("NGX_") && text.contains("TUN_") && text.contains("unset \"$env_var\""),
-        "inherited NGX_*/TUN_* overrides must be scrubbed before starting the binaries"
+        text.contains("FRONT_") && text.contains("TUN_") && text.contains("unset \"$env_var\""),
+        "inherited FRONT_*/TUN_* overrides must be scrubbed before starting the binaries"
     );
 
     // The backend, cache, tun state, and database are all addressed under
@@ -278,7 +278,7 @@ fn bench_script_isolates_runtime_state_in_a_temp_dir_with_trap_cleanup() {
     for needle in [
         "$TMP_DIR/cache",
         "$TMP_DIR/certs/localhost",
-        "$TMP_DIR/pangolin.db",
+        "$TMP_DIR/kynofront.db",
         "pin_path:",
         "quic_failure_path:",
         "lock_dir:",

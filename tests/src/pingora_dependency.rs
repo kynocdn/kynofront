@@ -150,22 +150,22 @@ fn the_unused_pingora_http_dependency_is_gone() {
 /// The gateway names the two crates it uses directly, both on the
 /// 0.9 line.
 ///
-/// `crates/ngx` reaches for `pingora-core` (the HTTP client and the
+/// `crates/front` reaches for `pingora-core` (the HTTP client and the
 /// protocol types) and `pingora-openssl` (the `ext` helpers) on its
 /// own; the versions have to match the `pingora` requirement, or the
 /// tree carries two copies of the same crate.
 #[test]
 fn the_gateway_declares_the_matching_pingora_crates() {
-    let manifest = parse_toml("crates/ngx/Cargo.toml");
+    let manifest = parse_toml("crates/front/Cargo.toml");
     let dependencies = manifest
         .get("dependencies")
         .and_then(|d| d.as_table())
-        .expect("crates/ngx/Cargo.toml has a [dependencies] table");
+        .expect("crates/front/Cargo.toml has a [dependencies] table");
 
     for crate_name in ["pingora-core", "pingora-openssl"] {
         let declared = dependencies
             .get(crate_name)
-            .unwrap_or_else(|| panic!("crates/ngx must depend on {crate_name}"));
+            .unwrap_or_else(|| panic!("crates/front must depend on {crate_name}"));
 
         // A dependency is either the bare version string
         // (`pingora-core = "0.9"`) or a table
@@ -359,12 +359,12 @@ fn the_custom_session_seam_the_http3_path_uses_is_still_there() {
     // The compile-time half: the gateway's own source names the
     // seam.  It cannot be dropped without breaking the build, and
     // this assertion says which items the h3 path depends on.
-    let session = crate::common::read_repo_file("crates/ngx/src/http3/session.rs");
+    let session = crate::common::read_repo_file("crates/front/src/http3/session.rs");
     assert!(
         session.contains("custom::server::Session"),
         "the h3 session must implement pingora's custom downstream session trait"
     );
-    let accept = crate::common::read_repo_file("crates/ngx/src/http3/accept.rs");
+    let accept = crate::common::read_repo_file("crates/front/src/http3/accept.rs");
     assert!(
         accept.contains("ServerSession::new_custom"),
         "the h3 accept loop must build the session through pingora's custom-session seam"

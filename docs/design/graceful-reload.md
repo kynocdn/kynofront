@@ -5,7 +5,7 @@ interrupting public traffic. Four mechanisms support the handover:
 
 1. `SO_REUSEPORT` lets two processes bind the same port on every
    listener except the admin listener (issues #233 and #261).
-2. `pangolin-ngx --check` validates the new configuration before the
+2. `kyno-front --check` validates the new configuration before the
    switch (issue #233).
 3. The PID file identifies the running process (issue #233).
 4. The supervisor starts the replacement process and drains the
@@ -17,7 +17,7 @@ For the configuration keys, see
 ## Contents
 
 - [`SO_REUSEPORT` on every listener but the admin](#so_reuseport-on-every-listener-but-the-admin)
-- [`pangolin-ngx --check`](#pangolin-ngx---check)
+- [`kyno-front --check`](#kyno-front---check)
 - [The PID file](#the-pid-file)
 - [The handover](#the-handover)
   - [The process model](#the-process-model)
@@ -55,9 +55,9 @@ The gateway binds five sockets. Four of them ask for the option:
 | --- | --- | --- | --- |
 | `addr.http` | the public HTTP port | pingora (`add_tcp_with_settings`) | yes |
 | `addr.https` | the public HTTPS port | pingora (`add_tls_with_settings`) | yes |
-| `tunnel.addr` | the tunnel's WebSocket/TCP endpoint | `crates/ngx/src/tunnel.rs` | yes |
-| `tunnel.addr` (UDP) | the tunnel's QUIC endpoint — the same port number, a separate port space | `crates/ngx/src/tunnel/quic.rs` | yes |
-| `admin.addr` | the admin UI / admin API | `crates/ngx/src/serve.rs` | **no** |
+| `tunnel.addr` | the tunnel's WebSocket/TCP endpoint | `crates/front/src/tunnel.rs` | yes |
+| `tunnel.addr` (UDP) | the tunnel's QUIC endpoint — the same port number, a separate port space | `crates/front/src/tunnel/quic.rs` | yes |
+| `admin.addr` | the admin UI / admin API | `crates/front/src/serve.rs` | **no** |
 
 The first two are pingora's: it takes a `TcpSocketOptions` with
 `so_reuseport: Some(true)`, so no change to pingora itself was
@@ -97,7 +97,7 @@ tun keeps using the transport it negotiated, and the sessions that
 are up stay on the fallback. A handover that lost the QUIC port would
 silently push every tunnel onto the slower transport.
 
-The KynoCDN Console channel needs no port at all: the node dials **out** to
+The KynoDash channel needs no port at all: the node dials **out** to
 the console (issue #262), so a generation that cannot reach it loses the
 management channel and nothing else.
 
@@ -122,14 +122,14 @@ switch.
 
 ---
 
-## `pangolin-ngx --check`
+## `kyno-front --check`
 
 The check answers one question: **would the gateway start with this
 configuration?** It runs the validation steps of the real startup and
 stops before anything is bound.
 
 ```console
-$ pangolin-ngx --config /etc/pangolin/ngx.yml --check
+$ kyno-front --config /etc/kynofront/front.yml --check
 $ echo $?
 0
 ```
@@ -187,9 +187,9 @@ have done anyway. They are documented in `--help` and here.
 Two consequences the operator has to know:
 
 - **Run the check from the service's working directory.** The
-  database is `pangolin.db` in the **current working directory** —
-  the packaged service runs in `/var/lib/pangolin`, the Ansible
-  deployment in `/usr/local/pangolin`. A check run from somewhere
+  database is `kynofront.db` in the **current working directory** —
+  the packaged service runs in `/var/lib/kynofront`, the Ansible
+  deployment in `/usr/local/kynofront`. A check run from somewhere
   else opens a different (empty) database and says nothing about the
   one the service uses.
 - **Do not run the check against a live gateway's database.** The
@@ -220,7 +220,7 @@ again.
 The PID file holds one decimal process number and a newline:
 
 ```console
-$ cat /var/lib/pangolin/pangolin-ngx.pid
+$ cat /var/lib/kynofront/kyno-front.pid
 4711
 ```
 
@@ -230,21 +230,21 @@ the deployments that do not go through systemd.
 
 ### Where it lives
 
-The path comes from the `[pid]` section of `ngx.yml`:
+The path comes from the `[pid]` section of `front.yml`:
 
 ```yaml
 pid:
-  pid_file: /var/lib/pangolin/pangolin-ngx.pid
+  pid_file: /var/lib/kynofront/kyno-front.pid
 ```
 
 Without that key the path is derived from the **configuration file's
-own path**: `./ngx.yml` → `./ngx.pid`. The same convention the tun
+own path**: `./front.yml` → `./front.pid`. The same convention the tun
 uses for its pin file (a name derived from `tun.yml`), so the side
 files of a configuration live next to it.
 
 The packaged deployments name the path explicitly, because their
 configuration lives in a directory the service user cannot write to
-(`/etc/pangolin/`) while their state directory (`/var/lib/pangolin/`)
+(`/etc/kynofront/`) while their state directory (`/var/lib/kynofront/`)
 is theirs.
 
 ### The lifecycle
@@ -257,7 +257,7 @@ is theirs.
   stale number never survives a restart.
 
 The number in the file is the **supervisor's**: it is the process
-systemd's `MAINPID` points at, and the one `pangolin-ngx --reload`
+systemd's `MAINPID` points at, and the one `kyno-front --reload`
 signals.
 
 The removal only happens when the file still carries **this** process's
@@ -291,7 +291,7 @@ traps the handover had to avoid:
 
 ## The handover
 
-`systemctl reload pangolin-ngx` — or `pangolin-ngx --reload` —
+`systemctl reload kyno-front` — or `kyno-front --reload` —
 replaces the running gateway with a new one **without a gap in the
 service**. The port is held throughout, the in-flight requests are
 finished, and a handover that fails leaves the running gateway
@@ -320,7 +320,7 @@ The **generation** is the child that does the work: it binds the six
 listeners, opens the database and serves the traffic. It is the
 process that is replaced.
 
-The role is decided by an argument: `pangolin-ngx --generation`
+The role is decided by an argument: `kyno-front --generation`
 (hidden) enters the generation role, and the supervisor starts every
 generation with that argument. The supervisor puts its own process
 number in the environment (`PANGLOLIN_SUPERVISOR_PID`), and the
@@ -342,8 +342,8 @@ generation behind holding the ports.
 | `SIGUSR1` | forwards it to the generation | rebuilds its indexes |
 | `SIGTERM` / `SIGINT` | forwards `SIGTERM`, waits, exits 0 | drains and exits |
 
-The PID file holds the **supervisor's** number: `pangolin-ngx
---reload` and `pangolin-ngx --status` address the gateway through
+The PID file holds the **supervisor's** number: `kyno-front
+--reload` and `kyno-front --status` address the gateway through
 it, and it has to be the number `ExecReload` signals.
 
 The two systemd units need no change: `Type=simple` puts
@@ -353,8 +353,8 @@ $MAINPID` now reaches a handler, and `KillMode=mixed` sends the
 waits for the generation. `TimeoutStopSec=30` still holds: the
 drain is the budget plus pingora's five seconds.
 
-Locally, `make stop-local-ngx` finds **both** processes
-(`pgrep -x pangolin-ngx` matches the supervisor and the generation
+Locally, `make stop-local-front` finds **both** processes
+(`pgrep -x kyno-front` matches the supervisor and the generation
 alike) and signals both, so the local flow needs nothing either.
 
 ### The readiness pipe
@@ -527,7 +527,7 @@ The 503 is visible on the connections the draining generation
 so a probe that opens a new connection reaches the incoming
 generation and gets a 200. That is the right answer for a probe: the
 gateway is serving. The "draining" answer is for the operator who
-wants to know that a handover is under way, and `pangolin-ngx
+wants to know that a handover is under way, and `kyno-front
 --status` is that operator's tool.
 
 There is one window in which a probe on the **admin port** gets
@@ -540,10 +540,10 @@ holds it — see [What the admin port does during a
 handover](#what-the-admin-port-does-during-a-handover). The proxy's
 ports have no such window.
 
-`pangolin-ngx --status` prints both numbers:
+`kyno-front --status` prints both numbers:
 
 ```console
-$ pangolin-ngx --status
+$ kyno-front --status
 supervisor: pid 4710 (alive)
 generation: pid 4712 (ok)
 ```
@@ -594,7 +594,7 @@ the gateway goes on serving as it was.
 
 The one thing a failed handover does **not** repair is a
 configuration that is broken in a way the check does not catch. Run
-`pangolin-ngx --check` first — it is the same code path the
+`kyno-front --check` first — it is the same code path the
 generation takes, without the ports.
 
 ### What a handover costs
@@ -633,8 +633,8 @@ new binary lands.
 So the operator's routine is:
 
 ```console
-$ install -m 0755 pangolin-ngx-new /usr/local/bin/pangolin-ngx
-$ systemctl reload pangolin-ngx
+$ install -m 0755 kyno-front-new /usr/local/bin/kyno-front
+$ systemctl reload kyno-front
 ```
 
 The new binary is picked up by the next generation. The running
@@ -648,7 +648,7 @@ with `EADDRINUSE`, the handover fails, and the running generation
 keeps serving — which is the safe outcome, but not the one the
 operator wanted.
 
-The fix is a **normal restart**: `systemctl restart pangolin-ngx`
+The fix is a **normal restart**: `systemctl restart kyno-front`
 starts a generation from the new binary, and the generations after
 that can hand over to each other.
 

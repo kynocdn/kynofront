@@ -21,7 +21,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::{Response, StatusCode};
 use http_body_util::Full;
-use pangolin_core::{App, ProviderKey, SystemConfig};
+use kyno_core::{App, ProviderKey, SystemConfig};
 
 use super::helpers::{
     FormField, flash_error, form_field, form_has_param, param_bool, redirect, require_form_param,
@@ -55,7 +55,7 @@ pub async fn handle_reload(app: &Arc<App>) -> http::Result<Response<Full<Bytes>>
 /// ```json
 /// {
 ///   "provider": "direct|cloudflare|fastly|cloudfront|bunny|akamai|azure_front_door|cdn77|aliyun|aliyun_esa|tencent_cdn|edgeone|custom_lb",
-///   "pgl_headers_enabled": true,
+///   "kyno_headers_enabled": true,
 ///   "client_ip_header": null,
 ///   "client_country_header": null,
 ///   "client_region_header": null,
@@ -67,7 +67,7 @@ pub async fn handle_get_system_config(app: &Arc<App>) -> http::Result<Response<F
     let cfg = app.system_config.load_full();
     let body = serde_json::json!({
         "provider": cfg.provider.to_string(),
-        "pgl_headers_enabled": cfg.pgl_headers_enabled,
+        "kyno_headers_enabled": cfg.kyno_headers_enabled,
         "client_ip_header": cfg.client_ip_header,
         "client_country_header": cfg.client_country_header,
         "client_region_header": cfg.client_region_header,
@@ -87,8 +87,8 @@ pub async fn handle_get_system_config(app: &Arc<App>) -> http::Result<Response<F
 ///   `cloudflare`, `fastly`, `cloudfront`, `bunny`, `akamai`,
 ///   `azure_front_door`, `cdn77`, `aliyun`, `aliyun_esa`,
 ///   `tencent_cdn`, `edgeone`, `custom_lb`) (required).
-/// * `pgl_headers_enabled` — `true` / `false`; master switch for
-///   the four `P-*` gateway headers. Absent means the default
+/// * `kyno_headers_enabled` — `true` / `false`; master switch for
+///   the four `Kyno-*` gateway headers. Absent means the default
 ///   (`true`).
 /// * `client_ip_header`, `client_country_header`,
 ///   `client_region_header` — the first-level header names used in
@@ -145,7 +145,7 @@ pub const MAX_CLEANUP_INTERVAL_SECS: u64 = 31_536_000;
 /// The two flavours of the parser differ here: the **merge** flavour
 /// (the admin form) falls back to the **stored** values, so a form
 /// that does not carry a field keeps it; the **replace** flavour
-/// (the KynoCDN Console) falls back to the **documented defaults**, so a
+/// (the KynoDash) falls back to the **documented defaults**, so a
 /// body that does not mention a field resets it (issue #406, R10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogRetentionFallbacks {
@@ -165,13 +165,11 @@ impl LogRetentionFallbacks {
     /// The documented defaults (issue #406, R1, issue #424, R6).
     pub fn defaults() -> Self {
         LogRetentionFallbacks {
-            access_retention_days: pangolin_core::log_retention::DEFAULT_LOG_ACCESS_RETENTION_DAYS,
-            bot_retention_days: pangolin_core::log_retention::DEFAULT_LOG_BOT_RETENTION_DAYS,
-            referer_retention_days:
-                pangolin_core::log_retention::DEFAULT_LOG_REFERER_RETENTION_DAYS,
-            process_retention_days:
-                pangolin_core::log_retention::DEFAULT_LOG_PROCESS_RETENTION_DAYS,
-            cleanup_interval_secs: pangolin_core::log_retention::DEFAULT_LOG_CLEANUP_INTERVAL_SECS,
+            access_retention_days: kyno_core::log_retention::DEFAULT_LOG_ACCESS_RETENTION_DAYS,
+            bot_retention_days: kyno_core::log_retention::DEFAULT_LOG_BOT_RETENTION_DAYS,
+            referer_retention_days: kyno_core::log_retention::DEFAULT_LOG_REFERER_RETENTION_DAYS,
+            process_retention_days: kyno_core::log_retention::DEFAULT_LOG_PROCESS_RETENTION_DAYS,
+            cleanup_interval_secs: kyno_core::log_retention::DEFAULT_LOG_CLEANUP_INTERVAL_SECS,
         }
     }
 
@@ -288,7 +286,7 @@ pub fn parse_system_config_form(
         provider,
         // Absent → the documented default (`true`); the settings
         // form always sends it explicitly.
-        pgl_headers_enabled: param_bool(body, "pgl_headers_enabled", true),
+        kyno_headers_enabled: param_bool(body, "kyno_headers_enabled", true),
         client_ip_header,
         client_country_header,
         client_region_header,
@@ -297,7 +295,7 @@ pub fn parse_system_config_form(
         origin_guard_enabled: param_bool(body, "origin_guard_enabled", false),
         // The five log-retention fields (issue #406, issue #424).
         // The names are the column names, so the form, the
-        // KynoCDN Console's body and the row all name them the same way.
+        // KynoDash's body and the row all name them the same way.
         log_access_retention_days: retention_days(
             body,
             "log_access_retention_days",
@@ -360,12 +358,12 @@ pub async fn parse_system_config_form_merged(
     Ok(cfg)
 }
 
-/// Parse the system-config form the way the **KynoCDN Console** writes it:
+/// Parse the system-config form the way the **KynoDash** writes it:
 /// the body is the desired state (issue #273).
 ///
 /// A field the body does not mention is cleared or falls back to its
 /// default — the three first-level header names become "not
-/// configured", `pgl_headers_enabled` becomes `true`,
+/// configured", `kyno_headers_enabled` becomes `true`,
 /// `origin_guard_enabled` becomes `false` and the four log-retention
 /// fields become 7 / 30 / 30 / 3600 (issue #406, R10). The
 /// `provider` is the one field with no default: the enum has no
@@ -462,7 +460,7 @@ fn cleanup_interval_secs(body: &[u8], key: &str, fallback: u64) -> Result<u64, S
 /// The answer is the message both flavours give, so the HTML form and
 /// the API refuse the same input with the same words.
 fn origin_guard_conflict(provider: ProviderKey, switches_on: bool) -> Option<String> {
-    if !switches_on || pangolin_core::provider::spec(provider).ranges.is_some() {
+    if !switches_on || kyno_core::provider::spec(provider).ranges.is_some() {
         return None;
     }
     Some(format!(
@@ -501,7 +499,7 @@ fn header_key(body: &[u8], field: &str) -> Result<Option<String>, String> {
 ///
 /// The write is a **local** one: the write layer leaves the sync
 /// counter alone, so the row counts as drifted from what the
-/// KynoCDN Console last pushed (issue #273).
+/// KynoDash last pushed (issue #273).
 ///
 /// Returns `Ok(())` on success, or a human-readable error message
 /// on DB failure (the only failure mode — validation has already
@@ -509,7 +507,7 @@ fn header_key(body: &[u8], field: &str) -> Result<Option<String>, String> {
 pub async fn save_system_config(app: &Arc<App>, cfg: SystemConfig) -> Result<(), String> {
     // The write runs on the blocking pool (issue #254).
     app.with_db_res(move |db| {
-        pangolin_core::db::update_system_config(db, &cfg, pangolin_core::ConfigWriteSource::Admin)
+        kyno_core::db::update_system_config(db, &cfg, kyno_core::ConfigWriteSource::Admin)
     })
     .await
     .map_err(|e| format!("Database error: {e}"))?;

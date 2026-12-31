@@ -1,10 +1,10 @@
 //! IP reputation configuration (issue #141).
 //!
 //! The reputation check is configured in the **database**, not in
-//! `ngx.yml`: the only credential it needs is a provider API key, and
+//! `front.yml`: the only credential it needs is a provider API key, and
 //! a key in the configuration file ends up in backups, in a config
 //! management system and in a shell history. The settings page and the
-//! KynoCDN Console edit the `badbots_config` singleton row, and the
+//! KynoDash edit the `badbots_config` singleton row, and the
 //! gateway rebuilds the library from it.
 //!
 //! The key fields carry the stored key: the settings page shows it in
@@ -20,7 +20,7 @@
 //! that, a page left open while the key was rotated elsewhere would
 //! write the old key back the moment the operator saved anything else.
 //!
-//! The KynoCDN Console writes the row through the other flavour of the
+//! The KynoDash writes the row through the other flavour of the
 //! parser: it never sees a key, so it can only replace one it was given
 //! — and a key it does not mention keeps the stored one.
 
@@ -29,7 +29,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::{Response, StatusCode};
 use http_body_util::Full;
-use pangolin_core::{App, BadbotsEvidencePolicy, BadbotsSettings};
+use kyno_core::{App, BadbotsEvidencePolicy, BadbotsSettings};
 
 use super::helpers::{param_bool, redirect};
 use crate::i18n::Lang;
@@ -53,13 +53,13 @@ pub fn parse_badbots_form(
 }
 
 /// Parse the form-encoded body of the reputation form the way the
-/// **KynoCDN Console** writes it: the body is the desired state (issue
+/// **KynoDash** writes it: the body is the desired state (issue
 /// #273).
 ///
 /// A field the body does not mention falls back to its default — the
 /// check is on and the evidence bar is `lenient`. The credentials are
 /// the exception: a key the body does not mention **keeps the stored
-/// one**, because the KynoCDN Console only ever sees *whether* a key is
+/// one**, because the KynoDash only ever sees *whether* a key is
 /// configured and could not restore a key it never read. A key the body
 /// does mention replaces the stored one — the console never sends the
 /// "rendered" field, so every key it sends counts as a change.
@@ -79,7 +79,7 @@ pub fn parse_badbots_form_replaced(
 ///
 /// `current` is the stored row. It is the fallback for the
 /// credentials in both flavours: a key the body does not mention
-/// keeps the stored one — the KynoCDN Console never sees a key, and
+/// keeps the stored one — the KynoDash never sees a key, and
 /// the admin form's empty field means "keep what is stored".
 fn parse_badbots_form_with(
     body: &[u8],
@@ -174,11 +174,11 @@ fn api_key(
 ///
 /// The write is a **local** one: the write layer leaves the sync
 /// counter alone, so the row counts as drifted from what the
-/// KynoCDN Console last pushed (issue #273).
+/// KynoDash last pushed (issue #273).
 pub async fn save_badbots_settings(app: &Arc<App>, cfg: BadbotsSettings) -> Result<(), String> {
     // The write runs on the blocking pool (issue #254).
     app.with_db_res(move |db| {
-        pangolin_core::db::update_badbots_config(db, &cfg, pangolin_core::ConfigWriteSource::Admin)
+        kyno_core::db::update_badbots_config(db, &cfg, kyno_core::ConfigWriteSource::Admin)
     })
     .await
     .map_err(|e| format!("Database error: {e}"))?;

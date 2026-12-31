@@ -1,17 +1,17 @@
-//! The wire protocol of the KynoCDN Console channel.
+//! The wire protocol of the KynoDash channel.
 //!
 //! The three pieces:
 //!
-//! * [`canonical`] — the byte-level string the KynoCDN Console's signature
+//! * [`canonical`] — the byte-level string the KynoDash's signature
 //!   is computed over.
 //! * [`signature`] — the credentials of the channel and the
-//!   KynoCDN Console's Ed25519 signature.
+//!   KynoDash's Ed25519 signature.
 //! * [`error`] — the error envelope.
 //!
 //! The **authentication** of the channel lives in two directions and
 //! nowhere else: the node presents its **node key** as the bearer
 //! credential (issue #366 — the node's requests carry no signature
-//! any more), and the KynoCDN Console signs its responses with its Ed25519
+//! any more), and the KynoDash signs its responses with its Ed25519
 //! key, which the node verifies against the one compiled into the
 //! binary.
 

@@ -13,10 +13,10 @@ fn req<'a>(body: &'a [u8]) -> CanonicalRequest<'a> {
 
 #[test]
 fn the_canonical_string_is_the_documented_bytes() {
-    // The exact bytes are the contract with the KynoCDN Console — a
+    // The exact bytes are the contract with the KynoDash — a
     // regression here silently breaks every client.
     let expected = format!(
-        "PANGOLIN-API-V4\nGET\n/api/v1/sites\n1700000000\n0123456789abcdef0123456789abcdef\n{}\n{}\n",
+        "KYNOFRONT-API-V4\nGET\n/api/v1/sites\n1700000000\n0123456789abcdef0123456789abcdef\n{}\n{}\n",
         sha256_hex(b"s3cr3t"),
         sha256_hex(b""),
     );
@@ -27,10 +27,10 @@ fn the_canonical_string_is_the_documented_bytes() {
 fn the_protocol_prefix_is_v4() {
     // v4 is the version of the **enrolment** protocol (issue #366):
     // the endpoints were renamed and the node's requests are no
-    // longer signed. A KynoCDN Console that still speaks v3 has to be told,
+    // longer signed. A KynoDash that still speaks v3 has to be told,
     // not silently accepted — the two protocols do not interoperate.
-    assert_eq!(CANONICAL_PREFIX, "PANGOLIN-API-V4");
-    assert!(canonical_string(&req(b"")).starts_with("PANGOLIN-API-V4\n"));
+    assert_eq!(CANONICAL_PREFIX, "KYNOFRONT-API-V4");
+    assert!(canonical_string(&req(b"")).starts_with("KYNOFRONT-API-V4\n"));
 }
 
 #[test]

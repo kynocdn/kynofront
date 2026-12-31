@@ -1,13 +1,13 @@
 //! The canonical string a request is signed over.
 //!
 //! The canonical string is the **byte-level** contract between the
-//! KynoCDN Console and the node. Every line is terminated by a `\n` — the
+//! KynoDash and the node. Every line is terminated by a `\n` — the
 //! last one included — so the string is unambiguous: no field can
 //! contain a newline, and no two different requests share a canonical
 //! string.
 //!
 //! ```text
-//! PANGOLIN-API-V4\n
+//! KYNOFRONT-API-V4\n
 //! {METHOD}\n
 //! {PATH}\n
 //! {TS}\n
@@ -23,7 +23,7 @@
 //! * `TS` — the decimal Unix timestamp in seconds.
 //! * `NONCE` — the nonce, verbatim.
 //! * `sha256_hex(bearer)` — the SHA-256 hex digest of the bearer
-//!   credential — the node key (issue #366). The KynoCDN Console signs its
+//!   credential — the node key (issue #366). The KynoDash signs its
 //!   answers over the same digest, so the node can verify them
 //!   against the key it holds.
 //! * `sha256_hex(body)` — the SHA-256 hex digest of the raw request
@@ -41,7 +41,7 @@ use sha2::{Digest, Sha256};
 /// The first line of every canonical string. It names the protocol
 /// version, so a future v5 can change the shape without a v4 client
 /// ever producing a v5 string by accident.
-pub const CANONICAL_PREFIX: &str = "PANGOLIN-API-V4";
+pub const CANONICAL_PREFIX: &str = "KYNOFRONT-API-V4";
 
 /// How far the request's timestamp may be from the node's clock, in
 /// seconds. A request older or newer than that is refused.

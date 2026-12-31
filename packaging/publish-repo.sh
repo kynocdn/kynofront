@@ -6,8 +6,8 @@
 #
 #   .nojekyll
 #   index.html
-#   pangolin-archive-keyring.asc
-#   pangolin-archive-keyring.gpg
+#   kynofront-archive-keyring.asc
+#   kynofront-archive-keyring.gpg
 #   dists/stable/Release
 #   dists/stable/Release.gpg
 #   dists/stable/InRelease
@@ -33,7 +33,7 @@
 #
 # Signing is opt-in (`--sign`) and needs a secret key in the current
 # GnuPG home.  The passphrase — when the key has one — is read from
-# `PANGOLIN_SIGNING_PASSPHRASE`; it is never written to a file the
+# `KYNO_FRONT_SIGNING_PASSPHRASE`; it is never written to a file the
 # job could leak and never passed on a command line.
 #
 # `createrepo_c` cannot sign: it has no `--sign` option, so the
@@ -122,9 +122,9 @@ if [ "$do_sign" -eq 1 ]; then
         echo "publish-repo.sh: gpg is not on PATH — cannot sign the repository" >&2
         exit 1
     fi
-    if [ -n "${PANGOLIN_SIGNING_PASSPHRASE:-}" ]; then
+    if [ -n "${KYNO_FRONT_SIGNING_PASSPHRASE:-}" ]; then
         passphrase_file="$work/passphrase"
-        printf '%s' "$PANGOLIN_SIGNING_PASSPHRASE" > "$passphrase_file"
+        printf '%s' "$KYNO_FRONT_SIGNING_PASSPHRASE" > "$passphrase_file"
         chmod 600 "$passphrase_file"
         # gpg reads the passphrase from the file instead of asking for
         # it — a job has no terminal to ask on.
@@ -134,10 +134,10 @@ if [ "$do_sign" -eq 1 ]; then
     fi
 fi
 
-# The key the signatures are made with.  `PANGOLIN_SIGNING_KEY` names
+# The key the signatures are made with.  `KYNO_FRONT_SIGNING_KEY` names
 # it explicitly; without it the only secret key in the keyring is
 # used, which is what a single-key archive keyring needs.
-signing_key="${PANGOLIN_SIGNING_KEY:-}"
+signing_key="${KYNO_FRONT_SIGNING_KEY:-}"
 if [ -z "$signing_key" ] && [ "$do_sign" -eq 1 ]; then
     signing_key=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/ {print $5; exit}')
     if [ -z "$signing_key" ]; then
@@ -163,7 +163,7 @@ gpg_run() {
 # published repository is unverifiable (`NO_PUBKEY` on `apt update`)
 # while the publishing job still reports success.  The check below is
 # what catches that.
-key_src="${key_file:-$packaging_dir/keys/pangolin-archive-keyring.asc}"
+key_src="${key_file:-$packaging_dir/keys/kynofront-archive-keyring.asc}"
 
 fingerprint_of() {
     # The primary key's fingerprint, from an armored public key file.
@@ -180,7 +180,7 @@ fi
 committed_fingerprint=$(fingerprint_of "$key_src")
 if [ "$do_sign" -eq 1 ]; then
     # The fingerprint of the key that is *actually* signing — the one
-    # named by `PANGOLIN_SIGNING_KEY`, or the only secret key in the
+    # named by `KYNO_FRONT_SIGNING_KEY`, or the only secret key in the
     # keyring when there is no name.
     if [ -n "$signing_key" ]; then
         signing_fingerprint=$(gpg --list-secret-keys --with-colons "$signing_key" 2>/dev/null \
@@ -201,11 +201,11 @@ if [ "$do_sign" -eq 1 ]; then
     fi
 fi
 
-cp "$key_src" "$site/pangolin-archive-keyring.asc"
+cp "$key_src" "$site/kynofront-archive-keyring.asc"
 # The dearmored form is what apt's `signed-by=` wants: it is a
 # keyring, not an armored block.
 if command -v gpg >/dev/null 2>&1; then
-    gpg --dearmor --yes --output "$site/pangolin-archive-keyring.gpg" "$key_src"
+    gpg --dearmor --yes --output "$site/kynofront-archive-keyring.gpg" "$key_src"
 fi
 
 # ── the apt repository ──────────────────────────────────────────────────────
@@ -218,7 +218,7 @@ architectures=""
 for deb in "$deb_dir"/*.deb; do
     [ -e "$deb" ] || continue
     name=$(basename "$deb")
-    # pangolin-ngx_0.3.0-1_amd64.deb → pangolin-ngx / amd64
+    # kyno-front_0.3.0-1_amd64.deb → kyno-front / amd64
     package=$(printf '%s' "$name" | sed -e 's/_.*//')
     arch=$(printf '%s' "$name" | sed -e 's/.*_//' -e 's/\.deb$//')
     # The pool path follows Debian's convention: the component, then
@@ -264,8 +264,8 @@ done
 # for three months" into "apt update fails on every machine".
 release="$dists/Release"
 {
-    echo "Origin: Pangolin"
-    echo "Label: Pangolin"
+    echo "Origin: KynoFront"
+    echo "Label: KynoFront"
     echo "Suite: $suite"
     echo "Codename: $suite"
     echo "Version: $version"
@@ -385,29 +385,29 @@ cat > "$site/index.html" <<'HTML'
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Pangolin package repository</title>
+<title>KynoFront package repository</title>
 </head>
 <body>
-<h1>Pangolin package repository</h1>
+<h1>KynoFront package repository</h1>
 <p>
 This is a package repository, not a website.  Add it to your package
 manager:
 </p>
 <pre><code># Debian / Ubuntu
-deb [signed-by=/etc/apt/keyrings/pangolin-archive-keyring.gpg] https://kynocdn.github.io/pangolin stable main
+deb [signed-by=/etc/apt/keyrings/kynofront-archive-keyring.gpg] https://kynocdn.github.io/kynofront stable main
 </code></pre>
 <pre><code># RHEL / Rocky / Alma
-[pangolin]
-name=Pangolin
-baseurl=https://kynocdn.github.io/pangolin/rpm/
+[kynofront]
+name=KynoFront
+baseurl=https://kynocdn.github.io/kynofront/rpm/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=https://kynocdn.github.io/pangolin/pangolin-archive-keyring.asc
+gpgkey=https://kynocdn.github.io/kynofront/kynofront-archive-keyring.asc
 </code></pre>
 <p>
 The documentation is at
-<a href="https://github.com/kynocdn/pangolin/blob/main/docs/packaging.md">docs/packaging.md</a>.
+<a href="https://github.com/kynocdn/kynofront/blob/main/docs/packaging.md">docs/packaging.md</a>.
 </p>
 </body>
 </html>

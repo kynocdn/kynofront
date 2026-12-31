@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="./assets/logo.png" alt="Pangolin" width="128" height="128">
+<img src="./assets/logo.png" alt="KynoFront" width="128" height="128">
 
-# Pangolin：带爬虫日志的自托管反向代理
+# KynoFront：带爬虫日志的自托管反向代理
 
-**Pangolin by KynoCDN**
+**KynoFront by KynoCDN**
 
 </div>
 
 [English](./README.md)
 
-Pangolin 是开源的自托管反向代理。一台网关可以按域名将请求转发到不同后端，自动申请 TLS 证书，并通过浏览器管理多个站点。网关既能直接对公网提供服务，也能部署在 Cloudflare、其他 CDN 或负载均衡器之后。
+KynoFront 是开源的自托管反向代理。一台网关可以按域名将请求转发到不同后端，自动申请 TLS 证书，并通过浏览器管理多个站点。网关既能直接对公网提供服务，也能部署在 Cloudflare、其他 CDN 或负载均衡器之后。
 
-做技术 SEO 或排查抓取问题时，可以在网关查看经过验证的 Googlebot、Baiduspider 等爬虫请求，了解它们访问了哪些 URL、收到了什么状态码。Pangolin 支持按站点、按客户端 IP 限速，默认不对已验证的爬虫限速。
+做技术 SEO 或排查抓取问题时，可以在网关查看经过验证的 Googlebot、Baiduspider 等爬虫请求，了解它们访问了哪些 URL、收到了什么状态码。KynoFront 支持按站点、按客户端 IP 限速，默认不对已验证的爬虫限速。
 
 ## 适用场景
 
@@ -20,7 +20,7 @@ Pangolin 是开源的自托管反向代理。一台网关可以按域名将请�
 - **分析搜索引擎抓取日志。** 实时查看到达网关的爬虫请求，按 URL 和状态码排查，也可查询历史 JSONL 日志。它能补充 [Google Search Console 的抓取统计](https://support.google.com/webmasters/answer/9679690?hl=zh-Hans)，不提供收录或排名数据。
 - **在 CDN 后按客户端 IP 限速。** 配好服务商及其可信请求头后，按原始客户端 IP 计数，而不是按 CDN 节点地址计数。请求数和不同 URL 数可分别设置上限，静态资源不计入这两项限制。见[限速规则](./docs/design/rate-limit.md)。
 - **限制对 CDN 后方网关的直连访问。** 源站防护用连接对端 IP 匹配 CDN 公布及手工配置的网段；允许名单为空时放行。见[服务商与源站防护](./docs/design/provider.md)。
-- **通过自建隧道访问内网后端。** 在后端所在网络运行 `pangolin-tun`，由客户端主动连接网关；优先使用 QUIC，必要时回退到未加密的 WebSocket over TCP。见[隧道配置与传输选项](./docs/design/tunnel.md)。
+- **通过自建隧道访问内网后端。** 在后端所在网络运行 `kyno-tun`，由客户端主动连接网关；优先使用 QUIC，必要时回退到未加密的 WebSocket over TCP。见[隧道配置与传输选项](./docs/design/tunnel.md)。
 - **在服务端查看流量和引荐来源。** 提供实时访问日志、请求速率、延迟分位数和基于 HTTP `Referer` 头的引荐记录，无需在网页中加入统计脚本。网关也支持缓存静态资源。见[功能详解](./docs/features.md)。
 
 ## 日志
@@ -73,7 +73,7 @@ Pangolin 是开源的自托管反向代理。一台网关可以按域名将请�
 
 #### 3. 网关请求头
 
-网关给后端加四个自己的头：`P-Known-Bot`（已验证爬虫的 registry id，不是爬虫时是空字符串）、`P-Client-Ip`、`P-Client-Country`、`P-Client-Region`；值永远在（可能为空），客户端自己伪造的同名头被无条件剥掉，所以后端拿到的永远是网关写的值。`/settings` 的总开关关掉之后，四个头不再发送 —— 但名字照样剥掉。
+网关给后端加四个自己的头：`Kyno-Known-Bot`（已验证爬虫的 registry id，不是爬虫时是空字符串）、`Kyno-Client-Ip`、`Kyno-Client-Country`、`Kyno-Client-Region`；值永远在（可能为空），客户端自己伪造的同名头被无条件剥掉，所以后端拿到的永远是网关写的值。`/settings` 的总开关关掉之后，四个头不再发送 —— 但名字照样剥掉。
 
 - 管理界面：`/settings` 的总开关
 - 设计文档：[docs/design/gateway-headers.md](./docs/design/gateway-headers.md)
@@ -118,7 +118,7 @@ Pangolin 是开源的自托管反向代理。一台网关可以按域名将请�
 
 #### 8. 证书自动签发
 
-每个域名可单独开启 `auto_issue` 并选择 ACME 验证方式：自动（配置了 DNS 服务商时使用 `dns-01`，否则使用 `http-01`）、`http-01`、`dns-01` 或 `dns-persist-01`。通配域名不能使用 `http-01`。证书保存在 `acme.cert_dir`：ECDSA 文件名为 `{domain}`，RSA 为 `{domain}+rsa`，文件权限为 `0600`。未启用 KynoCDN 控制台时节点直接通过 ACME 申请证书；启用 KynoCDN 控制台后由控制台协调申请，节点执行 ACME 流程并安装下发的证书。
+每个域名可单独开启 `auto_issue` 并选择 ACME 验证方式：自动（配置了 DNS 服务商时使用 `dns-01`，否则使用 `http-01`）、`http-01`、`dns-01` 或 `dns-persist-01`。通配域名不能使用 `http-01`。证书保存在 `acme.cert_dir`：ECDSA 文件名为 `{domain}`，RSA 为 `{domain}+rsa`，文件权限为 `0600`。未启用 KynoDash 时节点直接通过 ACME 申请证书；启用 KynoDash 后由 KynoDash 协调申请，节点执行 ACME 流程并安装下发的证书。
 
 - 管理界面：`/certs`（状态与失败原因、手工上传、重试）
 - 设计文档：[docs/design/cert-link.md](./docs/design/cert-link.md)（证书与域名的链接）；开关与挑战方式见 [docs/schema.md](./docs/schema.md)
@@ -151,17 +151,17 @@ Alt-Svc: h3=":443"; ma=300
 
 ## 不停机重载
 
-`systemctl reload pangolin-ngx`（或 `pangolin-ngx --reload`）给 supervisor 发 `SIGUSR2`：supervisor 启动**第二代**进程，等它把每个监听点都绑好，才让在跑的那一代排空退场 —— 端口全程都有主。默认预算是 30 秒等新的一代就绪、20 秒让旧的一代排空。交接失败时，正在跑的网关原样不动。有一种情况会让交接一直不成功：默认 `tls.enable_h3: true` 时，新的一代还必须绑上 HTTP/3 端点，绑不到那个 UDP 端口对它就是致命的（全新启动只告警）。绑不了该 UDP 端口的主机需要设 `tls.enable_h3: false`。
+`systemctl reload kyno-front`（或 `kyno-front --reload`）给 supervisor 发 `SIGUSR2`：supervisor 启动**第二代**进程，等它把每个监听点都绑好，才让在跑的那一代排空退场 —— 端口全程都有主。默认预算是 30 秒等新的一代就绪、20 秒让旧的一代排空。交接失败时，正在跑的网关原样不动。有一种情况会让交接一直不成功：默认 `tls.enable_h3: true` 时，新的一代还必须绑上 HTTP/3 端点，绑不到那个 UDP 端口对它就是致命的（全新启动只告警）。绑不了该 UDP 端口的主机需要设 `tls.enable_h3: false`。
 
-`pangolin-ngx --check` 离线校验配置：不绑端口、不启动服务、不写 PID 文件，而且**校验通过时什么也不打印 —— 退出码就是答案**。但它**不是只读操作**：它走的是真实启动那条路，因此会打开数据库（并应用待执行的迁移）、把磁盘上的证书对进 `certs` 表。请在网关停下时、在服务的工作目录下运行 —— 数据库就在那里。
+`kyno-front --check` 离线校验配置：不绑端口、不启动服务、不写 PID 文件，而且**校验通过时什么也不打印 —— 退出码就是答案**。但它**不是只读操作**：它走的是真实启动那条路，因此会打开数据库（并应用待执行的迁移）、把磁盘上的证书对进 `certs` 表。请在网关停下时、在服务的工作目录下运行 —— 数据库就在那里。
 
-PID 文件默认取配置文件自身路径推导出来的路径：`ngx.yml` 对应 `ngx.pid`。打包部署会显式写死（`/var/lib/pangolin/pangolin-ngx.pid`），因为它的配置放在服务用户无权写入的目录里。
+PID 文件默认取配置文件自身路径推导出来的路径：`front.yml` 对应 `front.pid`。打包部署会显式写死（`/var/lib/kynofront/kyno-front.pid`），因为它的配置放在服务用户无权写入的目录里。
 
 - 设计文档：[docs/design/graceful-reload.md](./docs/design/graceful-reload.md)
 
-## 接入 KynoCDN 控制台（可选）
+## 接入 KynoDash（可选）
 
-KynoCDN 控制台用于集中管理多个网关，单独部署网关不需要它。在 `/settings` 开启 KynoCDN 控制台，填入控制台地址及控制台签发的访问令牌。节点密钥由网关生成，也可在本地管理界面轮换。网关主动连接 KynoCDN 控制台，同步配置与证书状态，不会为此另开入站管理端口。KynoCDN 控制台协调集群内的证书签发和分发。
+KynoDash 用于集中管理多个网关，单独部署网关不需要它。在 `/settings` 开启 KynoDash，填入 KynoDash 地址及 KynoDash 签发的访问令牌。节点密钥由网关生成，也可在本地管理界面轮换。网关主动连接 KynoDash，同步配置与证书状态，不会为此另开入站管理端口。KynoDash 协调集群内的证书签发和分发。
 
 - 设计文档：[docs/design/dashboard-channel.md](./docs/design/dashboard-channel.md)、[docs/design/cert-central.md](./docs/design/cert-central.md)
 
@@ -183,85 +183,85 @@ KynoCDN 控制台用于集中管理多个网关，单独部署网关不需要它
 | `/logs/tun` | 隧道日志 |
 | `/traffic` | 流量面板 |
 | `/ratelimit` | 被拒最多的客户端与允许 / 阻止规则 |
-| `/settings` | 网关设置（`P-*` 请求头、源站防护和拒绝计数）、IP 信誉及 KynoCDN 控制台连接 |
+| `/settings` | 网关设置（`Kyno-*` 请求头、源站防护和拒绝计数）、IP 信誉及 KynoDash 连接 |
 
-界面提供**英文与简体中文**两种语言。语言选择记在 `pangolin_lang` cookie 里，取不到时回落到浏览器的 `Accept-Language` 头；`GET /lang/{code}` 负责切换。
+界面提供**英文与简体中文**两种语言。语言选择记在 `kynofront_lang` cookie 里，取不到时回落到浏览器的 `Accept-Language` 头；`GET /lang/{code}` 负责切换。
 
 ## 端口一览
 
 | 端口 | 是什么 |
 | --- | --- |
-| `80` / `443` | 代理的 HTTP 与 HTTPS 监听端口 —— 一键安装脚本与打包配置用的就是这两个值。仓库里的开发版 `ngx.yml` 用的是 `8000` / `8443`，这样 `make start-ngx` 不需要 sudo |
+| `80` / `443` | 代理的 HTTP 与 HTTPS 监听端口 —— 一键安装脚本与打包配置用的就是这两个值。仓库里的开发版 `front.yml` 用的是 `8000` / `8443`，这样 `make start-front` 不需要 sudo |
 | `9081` | 管理界面与管理 API（`admin.addr`） |
 | `9001` | 隧道端点（`tunnel.addr`）—— 这个端口号上**TCP**（WebSocket 回退）和 **UDP**（QUIC）都要放行 |
 
 HTTPS 监听端口的 UDP 端口要和 TCP 端口一起放行，否则客户端会静默地回落到 HTTP/1.1 与 HTTP/2。隧道端口同理。
 
-## 安装 Pangolin
+## 安装 KynoFront
 
 ### 一键安装脚本
 
-每次只安装一个组件：`ngx` 是网关，`tun` 是隧道节点，两者通常部署在不同服务器上。
+每次只安装一个组件：`front` 是网关，`tun` 是隧道节点，两者通常部署在不同服务器上。
 
 ```bash
 # 网关服务器
-curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- ngx
+curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- front
 
 # 隧道节点服务器
-curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- tun
+curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- tun
 ```
 
-脚本识别平台和组件、下载归档、按 `SHA256SUMS.txt` 校验摘要、创建 `pangolin` 系统用户、安装所选组件；装 `ngx` 时还把 `addr.http` / `addr.https` 改写为 `0.0.0.0:80` / `0.0.0.0:443`、写入公开的默认管理密码 `pangolin`、ACME 邮箱与日志级别，并启动 systemd 服务 `pangolin-ngx`；装 `tun` 时保持停止，等你改完 `tun.yml`。**校验失败不会写入任何文件**，可以直接重试。
+脚本识别平台和组件、下载归档、按 `SHA256SUMS.txt` 校验摘要、创建 `kynofront` 系统用户、安装所选组件；装 `front` 时还把 `addr.http` / `addr.https` 改写为 `0.0.0.0:80` / `0.0.0.0:443`、写入公开的默认管理密码 `kynofront`、ACME 邮箱与日志级别，并启动 systemd 服务 `kyno-front`；装 `tun` 时保持停止，等你改完 `tun.yml`。**校验失败不会写入任何文件**，可以直接重试。
 
-装 `ngx` 后：程序在 `/usr/local/pangolin`，`ngx.yml` 权限 `0600`，管理界面在 `http://<host>:9081/`，默认账号 `admin`、默认密码 `pangolin`。装 `tun` 后：安装目录下只有 `pangolin-tun` 与 `tun.yml`；先在网关管理界面的 Tunnels 页面创建 `(name, token)`，把 `tun.yml` 里 `gateways` 列表那一项的 `token` 换成真值，再执行 `sudo systemctl enable --now pangolin-tun`。
+装 `front` 后：程序在 `/usr/local/kynofront`，`front.yml` 权限 `0600`，管理界面在 `http://<host>:9081/`，默认账号 `admin`、默认密码 `kynofront`。装 `tun` 后：安装目录下只有 `kyno-tun` 与 `tun.yml`；先在网关管理界面的 Tunnels 页面创建 `(name, token)`，把 `tun.yml` 里 `gateways` 列表那一项的 `token` 换成真值，再执行 `sudo systemctl enable --now kyno-tun`。
 
-**装完网关先改两处**：默认密码 `pangolin` 是公开值；管理界面默认监听 `0.0.0.0:9081`，对整个网络开放。完整清单见 [安装与上线](./docs/getting-started.md)。
+**装完网关先改两处**：默认密码 `kynofront` 是公开值；管理界面默认监听 `0.0.0.0:9081`，对整个网络开放。完整清单见 [安装与上线](./docs/getting-started.md)。
 
 ### RPM 仓库（RHEL / Rocky / Alma）
 
 仓库由项目托管并签名，后续 `dnf upgrade` 随版本升级。先添加仓库源：
 
 ```bash
-sudo tee /etc/yum.repos.d/pangolin.repo > /dev/null <<'EOF'
-[pangolin]
-name=Pangolin
-baseurl=https://kynocdn.github.io/pangolin/rpm/
+sudo tee /etc/yum.repos.d/kynofront.repo > /dev/null <<'EOF'
+[kynofront]
+name=KynoFront
+baseurl=https://kynocdn.github.io/kynofront/rpm/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=https://kynocdn.github.io/pangolin/pangolin-archive-keyring.asc
+gpgkey=https://kynocdn.github.io/kynofront/kynofront-archive-keyring.asc
 EOF
 ```
 
-安装网关（安装后不会自动启动；改完配置执行 `sudo systemctl start pangolin-ngx`）：
+安装网关（安装后不会自动启动；改完配置执行 `sudo systemctl start kyno-front`）：
 
 ```bash
-sudo dnf install pangolin-ngx
+sudo dnf install kyno-front
 ```
 
 隧道客户端是独立软件包，安装在能够访问后端服务的主机上：
 
 ```bash
-sudo dnf install pangolin-tun
+sudo dnf install kyno-tun
 ```
 
 **Debian / Ubuntu（APT）** 也可以使用同一个签名仓库：
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://kynocdn.github.io/pangolin/pangolin-archive-keyring.gpg \
-  | sudo tee /etc/apt/keyrings/pangolin-archive-keyring.gpg > /dev/null
-echo "deb [signed-by=/etc/apt/keyrings/pangolin-archive-keyring.gpg] https://kynocdn.github.io/pangolin stable main" \
-  | sudo tee /etc/apt/sources.list.d/pangolin.list
+curl -fsSL https://kynocdn.github.io/kynofront/kynofront-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/kynofront-archive-keyring.gpg > /dev/null
+echo "deb [signed-by=/etc/apt/keyrings/kynofront-archive-keyring.gpg] https://kynocdn.github.io/kynofront stable main" \
+  | sudo tee /etc/apt/sources.list.d/kynofront.list
 sudo apt update
-sudo apt install pangolin-ngx
-sudo apt install pangolin-tun
+sudo apt install kyno-front
+sudo apt install kyno-tun
 ```
 
-隧道节点包安装后同样不会自动启用或启动。请先在网关管理界面的 Tunnels 页面创建 `(name, token)`，再编辑 `/etc/pangolin/tun.yml` 的 `gateways` 列表（一个网关一项）：`server` 填网关的 `tunnel.addr`（默认端口 `9001`），`token` 填入相同的 token，`name` 填节点名，然后执行：
+隧道节点包安装后同样不会自动启用或启动。请先在网关管理界面的 Tunnels 页面创建 `(name, token)`，再编辑 `/etc/kynofront/tun.yml` 的 `gateways` 列表（一个网关一项）：`server` 填网关的 `tunnel.addr`（默认端口 `9001`），`token` 填入相同的 token，`name` 填节点名，然后执行：
 
 ```bash
-sudo systemctl enable --now pangolin-tun
+sudo systemctl enable --now kyno-tun
 ```
 
 同时请在网关防火墙放行该端口的 TCP（WebSocket 回退）与 UDP（QUIC）。
@@ -274,43 +274,43 @@ sudo systemctl enable --now pangolin-tun
 
 ```bash
 # 网关
-docker pull ghcr.io/kynocdn/pangolin-ngx:latest
+docker pull ghcr.io/kynocdn/kyno-front:latest
 
 # 隧道节点
-docker pull ghcr.io/kynocdn/pangolin-tun:latest
+docker pull ghcr.io/kynocdn/kyno-tun:latest
 ```
 
-网关镜像里的配置是**打包版**模板，落在 `/etc/pangolin/ngx.yml`（权限 `0640`），所以默认管理账号是 `admin`、默认密码是 `admin` —— 和 deb / rpm 包一致。一键安装脚本是唯一的例外：它写进去的密码是 `pangolin`。
+网关镜像里的配置是**打包版**模板，落在 `/etc/kynofront/front.yml`（权限 `0640`），所以默认管理账号是 `admin`、默认密码是 `admin` —— 和 deb / rpm 包一致。一键安装脚本是唯一的例外：它写进去的密码是 `kynofront`。
 
 如需固定版本，请把 `latest` 换成对应的 release tag（例如 `v0.4.0`）。需要挂载哪些 volume、映射哪些端口以及如何配置 `tun.yml`，见 [安装与上线](./docs/getting-started.md)。
 
 ### 手动归档安装
 
-适合指定版本、离线环境或 Windows `.zip`。Linux / macOS 的 tarball 里是四个文件：`pangolin-ngx`、`pangolin-tun`、`ngx.yml` 和 `tun.yml`。Windows 的 `.zip` **只有隧道节点**（`pangolin-tun.exe` 与 `tun.yml`）—— 没有 Windows 版网关，pingora 0.9 需要 Unix 专有的 API。以下以 `v0.4.0` 为例，按需替换版本号：
+适合指定版本、离线环境或 Windows `.zip`。Linux / macOS 的 tarball 里是四个文件：`kyno-front`、`kyno-tun`、`front.yml` 和 `tun.yml`。Windows 的 `.zip` **只有隧道节点**（`kyno-tun.exe` 与 `tun.yml`）—— 没有 Windows 版网关，pingora 0.9 需要 Unix 专有的 API。以下以 `v0.4.0` 为例，按需替换版本号：
 
 ```bash
 VERSION=v0.4.0
-curl -fsSLO "https://github.com/kynocdn/pangolin/releases/download/${VERSION}/pangolin_${VERSION}_linux_amd64.tar.gz"
-curl -fsSLO "https://github.com/kynocdn/pangolin/releases/download/${VERSION}/SHA256SUMS.txt"
+curl -fsSLO "https://github.com/kynocdn/kynofront/releases/download/${VERSION}/kynofront_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "https://github.com/kynocdn/kynofront/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
-sudo mkdir -p /usr/local/pangolin && sudo tar -xzf "pangolin_${VERSION}_linux_amd64.tar.gz" -C /usr/local/pangolin
+sudo mkdir -p /usr/local/kynofront && sudo tar -xzf "kynofront_${VERSION}_linux_amd64.tar.gz" -C /usr/local/kynofront
 ```
 
 解包后启动网关：
 
 ```bash
-cd /usr/local/pangolin && ./pangolin-ngx
+cd /usr/local/kynofront && ./kyno-front
 ```
 
-管理界面在 `http://<host>:9081/`（默认账号密码都是 `admin`）；归档里也有 `pangolin-tun` 与 `tun.yml`，创建 `(name, token)` 并改完配置后，用 `./pangolin-tun --config ./tun.yml` 启动隧道节点。
+管理界面在 `http://<host>:9081/`（默认账号密码都是 `admin`）；归档里也有 `kyno-tun` 与 `tun.yml`，创建 `(name, token)` 并改完配置后，用 `./kyno-tun --config ./tun.yml` 启动隧道节点。
 
-归档自带的 `ngx.yml` 是**开发默认配置**，上线前要改端口、管理密码与路径；`tun.yml` 里的 token 换成真值。完整步骤和上线清单见 [安装与上线](./docs/getting-started.md)。
+归档自带的 `front.yml` 是**开发默认配置**，上线前要改端口、管理密码与路径；`tun.yml` 里的 token 换成真值。完整步骤和上线清单见 [安装与上线](./docs/getting-started.md)。
 
 ## 文档
 
 - [安装与上线](./docs/getting-started.md)：安装方式、生产配置和日志位置。
 - [功能详解](./docs/features.md)：域名路由、爬虫验证、限速、引荐日志和隧道。
-- [Pangolin、NGINX 和 Cloudflare 对比](./docs/comparison.md)：如何选择，以及何时在 CDN 后部署 Pangolin。
+- [KynoFront、NGINX 和 Cloudflare 对比](./docs/comparison.md)：如何选择，以及何时在 CDN 后部署 KynoFront。
 - [配置参考](./docs/configuration.md)与[不停机重载](./docs/design/graceful-reload.md)。
 - [文档索引](./docs/README.md)：完整的运维指南和工程参考资料。
 
@@ -320,4 +320,4 @@ cd /usr/local/pangolin && ./pangolin-ngx
 
 ## 许可证
 
-Pangolin 以 [Apache License 2.0](./LICENSE) 发布。
+KynoFront 以 [Apache License 2.0](./LICENSE) 发布。

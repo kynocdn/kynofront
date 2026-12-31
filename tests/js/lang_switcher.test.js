@@ -107,7 +107,7 @@ test('the script reads its strings from the server-rendered dictionary', () => {
   // The dictionary the base layout writes into the page.
   const source = fs.readFileSync(APP_JS, 'utf8');
   assert.ok(
-    source.includes('window.__PANGOLIN_I18N'),
+    source.includes('window.__KYNO_FRONT_I18N'),
     'the script must read the dictionary the server rendered'
   );
   // The four strings the issue lists must come from the dictionary,

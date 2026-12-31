@@ -1,7 +1,7 @@
 {% extends "layouts/base.html" %}
 {% import "components/_secret_field.html" as secret %}
 
-{% block title %}{{ lang.t("settings.page_title") }} — Pangolin{% endblock %}
+{% block title %}{{ lang.t("settings.page_title") }} — KynoFront{% endblock %}
 
 {% block content %}
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
@@ -134,14 +134,14 @@
             <label class="flex items-start gap-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors">
               {# Hidden field first: an unchecked checkbox is not submitted at all, so the
                  form always carries an explicit value. #}
-              <input type="hidden" name="pgl_headers_enabled" value="false">
-              <input type="checkbox" name="pgl_headers_enabled" value="true" {% if pgl_headers_enabled %}checked{% endif %}
+              <input type="hidden" name="kyno_headers_enabled" value="false">
+              <input type="checkbox" name="kyno_headers_enabled" value="true" {% if kyno_headers_enabled %}checked{% endif %}
                 class="mt-1 h-4 w-4 border-slate-300 text-accent-600 focus:ring-2 focus:ring-accent-500 focus:ring-offset-1">
               <div>
                 <div class="text-sm font-medium text-slate-900 dark:text-slate-100">{{ lang.t("settings.gateway_headers") }}</div>
                 <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {{ lang.t("settings.gateway_headers_hint_1") }} <code class="font-mono">P-Known-Bot</code>{{ lang.t("settings.gateway_headers_hint_2") }}<code class="font-mono">P-Client-Ip</code>,
-                  <code class="font-mono">P-Client-Country</code>{{ lang.t("settings.gateway_headers_hint_3") }}<code class="font-mono">P-Client-Region</code>
+                  {{ lang.t("settings.gateway_headers_hint_1") }} <code class="font-mono">Kyno-Known-Bot</code>{{ lang.t("settings.gateway_headers_hint_2") }}<code class="font-mono">Kyno-Client-Ip</code>,
+                  <code class="font-mono">Kyno-Client-Country</code>{{ lang.t("settings.gateway_headers_hint_3") }}<code class="font-mono">Kyno-Client-Region</code>
                   {{ lang.t("settings.gateway_headers_hint_4") }}
                 </div>
               </div>
@@ -373,7 +373,7 @@
 
   {# ── The IP reputation panel ──────────────────────────────────────── #}
   {# The IP reputation settings (issue #141). A separate form: the #}
-  {# settings live in the database, not in `ngx.yml`, and a failure #}
+  {# settings live in the database, not in `front.yml`, and a failure #}
   {# to save them must not block the gateway settings above.        #}
   <section id="settings-panel-reputation" {% if active_tab != "reputation" %}hidden{% endif %}
     class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-6">
@@ -390,7 +390,7 @@
             </p>
             <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">
               {{ lang.t("settings.ip_reputation_db_hint_1") }} <strong>database</strong>{{ lang.t("settings.ip_reputation_db_hint_2") }}
-              <code class="font-mono">ngx.yml</code> {{ lang.t("settings.ip_reputation_db_hint_3") }}
+              <code class="font-mono">front.yml</code> {{ lang.t("settings.ip_reputation_db_hint_3") }}
             </p>
           </div>
 
@@ -500,10 +500,10 @@
     </form>
   </section>
 
-  {# ── The KynoCDN Console panel ───────────────────────────────────── #}
+  {# ── The KynoDash panel ───────────────────────────────────── #}
   {# The console's settings (issue #185, reworked by issue #262, #366, #}
   {# #368 and #423). A separate form: the token and the console API live #}
-  {# in the database, not in `ngx.yml`, and a failure to save them must  #}
+  {# in the database, not in `front.yml`, and a failure to save them must  #}
   {# not block the other panels.                                          #}
   {#                                                                        #}
   {# One column, two groups: the connection to the console and the node's #}
@@ -740,7 +740,7 @@
       // Another region on the page: not ours to guard.
       if (detail.target && detail.target.id !== "dashboard-status") return;
       const xhr = detail.xhr;
-      if (!xhr || xhr.getResponseHeader("X-Pangolin-Fragment") !== "dashboard-status") {
+      if (!xhr || xhr.getResponseHeader("Kyno-Fragment") !== "dashboard-status") {
         detail.shouldSwap = false;
       }
     });

@@ -1,4 +1,4 @@
-//! DNS provider e2e tests — full HTTP requests against a real pangolin-ngx binary.
+//! DNS provider e2e tests — full HTTP requests against a real kyno-front binary.
 //!
 //! Covers the four DNS pages (/dns, /dns/new, /dns/{name}/edit, /dns/{name}/delete)
 //! plus the /dns/test connection probe.
@@ -7,28 +7,28 @@
 //! test-endpoint-403 regressions ship undetected: prior admin_ui_e2e.rs had no
 //! DNS coverage at all, so the broken markup passed review.
 //!
-//! Prerequisites: `make build` (or `cargo build --release -p ngx -p tun`)
+//! Prerequisites: `make build` (or `cargo build --release -p front -p tun`)
 
 use crate::admin_harness::AdminClient;
-use crate::harness::{NgxProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, init_kynofront_db};
 use scraper::{Html, Selector};
 
 fn new_client_no_redirect() -> reqwest::Client {
     AdminClient::build_http_client()
 }
 
-async fn start_ngx() -> NgxProcess {
-    NgxProcess::start(init_pangolin_db).await
+async fn start_front() -> FrontProcess {
+    FrontProcess::start(init_kynofront_db).await
 }
 
 // ── §1 — Unauthenticated requests redirect to /login ─────────────────────────
 
 #[tokio::test]
 async fn dns_unauth_redirects_to_login() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     for path in &["/dns", "/dns/new"] {
-        let resp = client.get(&ngx.admin_url(path)).send().await.unwrap();
+        let resp = client.get(&front.admin_url(path)).send().await.unwrap();
         assert_eq!(resp.status().as_u16(), 302, "{} should redirect", path);
         let loc = resp
             .headers()
@@ -48,8 +48,8 @@ async fn dns_unauth_redirects_to_login() {
 
 #[tokio::test]
 async fn dns_list_empty_renders() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/dns").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
@@ -68,8 +68,8 @@ async fn dns_list_empty_renders() {
 
 #[tokio::test]
 async fn dns_new_page_renders_all_panels() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/dns/new").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
@@ -115,8 +115,8 @@ async fn dns_new_page_renders_all_panels() {
 /// and the verdict it writes into must still be on the page.
 #[tokio::test]
 async fn dns_test_connection_sits_in_the_title_row() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -159,8 +159,8 @@ async fn dns_test_connection_sits_in_the_title_row() {
 
 #[tokio::test]
 async fn dns_new_page_no_broken_svg_path() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let body = client.get("/dns/new").await.unwrap().text().await.unwrap();
     // The original bug was an SVG path with 7 numbers for a c-command (which
@@ -181,8 +181,8 @@ async fn dns_new_page_no_broken_svg_path() {
 
 #[tokio::test]
 async fn dns_create_cloudflare_redirects() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -222,8 +222,8 @@ async fn dns_create_cloudflare_redirects() {
 
 #[tokio::test]
 async fn dns_create_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -249,8 +249,8 @@ async fn dns_create_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn dns_create_invalid_name_shows_error() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -294,8 +294,8 @@ async fn dns_create_invalid_name_shows_error() {
 
 #[tokio::test]
 async fn dns_test_endpoint_exists_and_handles_bad_input() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -339,8 +339,8 @@ async fn dns_test_cloudflare_valid_succeeds() {
     // static check requires. The remote API call would fail at runtime, but
     // for this test we only assert that the endpoint reaches the handler
     // (returns 200 with ok:true OR 400 with a network-related error).
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -380,8 +380,8 @@ async fn dns_test_cloudflare_valid_succeeds() {
 
 #[tokio::test]
 async fn dns_test_cloudflare_empty_token_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -422,8 +422,8 @@ async fn dns_test_cloudflare_empty_token_rejected() {
 
 #[tokio::test]
 async fn dns_create_aliyun_redirects() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -460,8 +460,8 @@ async fn dns_create_aliyun_redirects() {
 
 #[tokio::test]
 async fn dns_edit_page_prefilled() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create one first
@@ -500,8 +500,8 @@ async fn dns_edit_page_prefilled() {
 
 #[tokio::test]
 async fn dns_delete_removes_provider() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create
@@ -541,8 +541,8 @@ async fn dns_delete_removes_provider() {
 
 #[tokio::test]
 async fn dns_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     // Send a non-empty body (just `name`) so the pingora body-read doesn't
     // stall on empty POSTs; the missing _csrf is what the CSRF middleware
@@ -562,8 +562,8 @@ async fn dns_delete_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn dns_list_page_no_broken_svg() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let body = client.get("/dns").await.unwrap().text().await.unwrap();
     // The list page only shows a "+" add button, not an exclamation SVG, but
@@ -578,8 +578,8 @@ async fn dns_list_page_no_broken_svg() {
 
 #[tokio::test]
 async fn dns_new_form_embeds_csrf_token() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let body = client.get("/dns/new").await.unwrap().text().await.unwrap();
     let csrf = client
@@ -605,8 +605,8 @@ async fn dns_new_form_embeds_csrf_token() {
 /// never submitted.
 #[tokio::test]
 async fn dns_edit_form_saves_the_provider_it_edits() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // A provider to edit.
@@ -730,8 +730,8 @@ async fn dns_edit_form_saves_the_provider_it_edits() {
 /// would strand them on a page with no way back into the form.
 #[tokio::test]
 async fn dns_edit_re_renders_the_form_when_the_save_is_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // An Aliyun provider.
@@ -817,8 +817,8 @@ async fn dns_edit_re_renders_the_form_when_the_save_is_rejected() {
 
 #[tokio::test]
 async fn dns_create_with_a_taken_name_is_refused() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -874,7 +874,7 @@ async fn dns_create_with_a_taken_name_is_refused() {
         .expect("the error summary must name the edit page of the credential");
 
     // The stored credential is untouched.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let config: String = conn
         .query_row(
             "SELECT config FROM dns_providers WHERE name = 'main-cf'",

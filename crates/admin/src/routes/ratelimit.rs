@@ -17,7 +17,7 @@ use bytes::Bytes;
 use http::Response;
 use http_body_util::Full;
 
-use pangolin_core::ratelimit::{
+use kyno_core::ratelimit::{
     GLOBAL_SCOPE, IpRule, RateLimitPolicy, RateLimitSnapshot, RuleKind, normalize_cidr,
 };
 
@@ -35,11 +35,11 @@ type Resp = Response<Full<Bytes>>;
 /// Upper bound of a request / page limit.
 pub const MAX_LIMIT: u32 = 1_000_000;
 /// Upper bound of the custom 429 page (raw HTML), in bytes.
-pub const MAX_CUSTOM_429_BYTES: usize = pangolin_core::ratelimit::MAX_CUSTOM_PAGE_BYTES;
+pub const MAX_CUSTOM_429_BYTES: usize = kyno_core::ratelimit::MAX_CUSTOM_PAGE_BYTES;
 /// Upper bound of the custom 403 page (raw HTML), in bytes.
 ///
 /// The same limit as the 429 page — the two are siblings.
-pub const MAX_CUSTOM_403_BYTES: usize = pangolin_core::ratelimit::MAX_CUSTOM_PAGE_BYTES;
+pub const MAX_CUSTOM_403_BYTES: usize = kyno_core::ratelimit::MAX_CUSTOM_PAGE_BYTES;
 /// Upper bound of a counting window or the block window, in seconds.
 pub const MAX_WINDOW_SECS: u64 = 86_400;
 /// Upper bound of a ring capacity. Keeps a typo from allocating an
@@ -179,7 +179,7 @@ impl IpRuleFormError {
 
 /// Parse and validate an IP-rule form.
 ///
-/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
+/// The same parser serves the HTML form and the KynoDash-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same reason.
 ///
@@ -235,7 +235,7 @@ pub async fn handle_add_rule(
         // pool with the connection in hand (issue #254).
         match app
             .with_db(move |db| {
-                let known_sites = pangolin_core::db::list_sites(db)
+                let known_sites = kyno_core::db::list_sites(db)
                     .unwrap_or_default()
                     .iter()
                     .map(|s| s.name.clone())
@@ -267,7 +267,7 @@ pub async fn handle_add_rule(
         // The write runs on the blocking pool (issue #254).
         let rule_for_db = rule.clone();
         let _ = app
-            .with_db_res(move |db| pangolin_core::db::upsert_ip_rule(db, &rule_for_db))
+            .with_db_res(move |db| kyno_core::db::upsert_ip_rule(db, &rule_for_db))
             .await;
     }
     app.reload_indexes().await;
@@ -297,7 +297,7 @@ pub async fn api_handle_delete_rule(
     {
         // The write runs on the blocking pool (issue #254).
         let _ = app
-            .with_db_res(move |db| pangolin_core::db::delete_ip_rule(db, &id))
+            .with_db_res(move |db| kyno_core::db::delete_ip_rule(db, &id))
             .await;
     }
     app.reload_indexes().await;
@@ -317,8 +317,8 @@ async fn load_rules_and_sites(app: &Arc<App>) -> (Vec<IpRule>, Vec<String>) {
     match app
         .with_db(|db| {
             (
-                pangolin_core::db::list_ip_rules(db).unwrap_or_default(),
-                pangolin_core::db::list_sites(db)
+                kyno_core::db::list_ip_rules(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|s| s.name)
@@ -510,10 +510,10 @@ pub const BOT_LIMIT_APPLIED_FIELD: &str = "rate_limit_bots_applied";
 /// Only the bots whose registry id is safe as a form field name are
 /// offered: an id from a hand-written YAML could otherwise produce a
 /// field name the browser would not submit back under the same key.
-pub fn known_bot_options(app: &Arc<App>) -> Vec<pangolin_core::bot::BotInfo> {
-    pangolin_core::bot::registry(app.bot_verifier.as_deref())
+pub fn known_bot_options(app: &Arc<App>) -> Vec<kyno_core::bot::BotInfo> {
+    kyno_core::bot::registry(app.bot_verifier.as_deref())
         .into_iter()
-        .filter(|b| pangolin_core::bot::is_safe_bot_id(&b.name))
+        .filter(|b| kyno_core::bot::is_safe_bot_id(&b.name))
         .collect()
 }
 
@@ -595,7 +595,7 @@ pub fn parse_bot_limits(params: &HashMap<String, String>) -> Option<BTreeSet<Str
         if !is_truthy(value) {
             continue;
         }
-        if !pangolin_core::bot::is_safe_bot_id(id) {
+        if !kyno_core::bot::is_safe_bot_id(id) {
             continue;
         }
         bots.insert(id.to_string());

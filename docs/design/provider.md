@@ -2,19 +2,19 @@
 
 > Status: implemented (issue #122); the registry was expanded to
 > thirteen providers in issue #378.
-> Code: `crates/pangolin-core/src/provider.rs` (the registry),
-> `crates/pangolin-core/src/cidr.rs` (the range set),
-> `crates/ngx/src/provider_ip.rs` (the background fetch),
-> `crates/ngx/src/proxy.rs` (the request path).
+> Code: `crates/kyno-core/src/provider.rs` (the registry),
+> `crates/kyno-core/src/cidr.rs` (the range set),
+> `crates/front/src/provider_ip.rs` (the background fetch),
+> `crates/front/src/proxy.rs` (the request path).
 
 ## The problem
 
-In a direct deployment, clients connect to Pangolin. When Pangolin is
+In a direct deployment, clients connect to KynoFront. When KynoFront is
 deployed behind a CDN or load balancer, that provider normally receives
 client requests and forwards them to the gateway:
 
 ```
-client ──▶ Cloudflare ──▶ Pangolin ──▶ upstream backend
+client ──▶ Cloudflare ──▶ KynoFront ──▶ upstream backend
 ```
 
 If the gateway is also reachable directly, clients can bypass the CDN's
@@ -29,7 +29,7 @@ connection came through the provider.
 ## The provider registry
 
 A **provider** is a CDN or load balancer that forwards client requests
-to Pangolin. The registry (`pangolin_core::provider`) also includes
+to KynoFront. The registry (`kyno_core::provider`) also includes
 `direct` for deployments without one. Each entry defines:
 
 | Field        | What it is |
@@ -57,7 +57,7 @@ A registry entry gives an operator two **independent** capabilities:
 | **Automatic origin allowlist** | the provider's published source IP ranges | only providers that publish a list |
 
 A provider without published ranges can still supply the client IP for
-access logs, `P-Client-Ip`, bot verification, and per-IP rate limits.
+access logs, `Kyno-Client-Ip`, bot verification, and per-IP rate limits.
 To enable origin protection for a site in that case, configure manual
 ranges (`site_origin_allow`).
 
@@ -107,7 +107,7 @@ Four entries carry a caveat the operator has to know:
   the edge.** Fastly's own documentation says so: a client that sets
   the header is believed. Unless the service overwrites it in VCL
   (`set req.http.Fastly-Client-IP = client.ip;`), a visitor can send
-  any address they like — the access log, the `P-Client-Ip` header,
+  any address they like — the access log, the `Kyno-Client-Ip` header,
   the bot verification and the per-IP rate limits all follow it.
 * **CDN77 anonymizes the client IP.** The address CDN77 reports has
   its last octet zeroed (`192.1.1.1` → `192.1.1.0`); it is not a
@@ -134,7 +134,7 @@ copies of each other:
 
 | Where | What it carries |
 | ----- | --------------- |
-| `ProviderSpec::description` (the registry) | the short summary the KynoCDN Console reads (`GET /api/v1/providers`) |
+| `ProviderSpec::description` (the registry) | the short summary the KynoDash reads (`GET /api/v1/providers`) |
 | `common.provider.<key>.description` (the i18n catalog) | the operator-facing description, including CDN settings and caveats |
 
 Document caveats in the i18n catalog. Include them in the registry's API
@@ -175,8 +175,8 @@ needs it declares it, and the resolver stays generic.
 ### The shape of a published range list
 
 A provider's range list is fetched by the gateway and parsed by
-`pangolin-core` — the crate that parses has no HTTP client, so the
-fetching stays in `ngx`.
+`kyno-core` — the crate that parses has no HTTP client, so the
+fetching stays in `front`.
 
 Two encodings are supported:
 
@@ -261,7 +261,7 @@ reload swaps all three together.
 ## The origin guard
 
 When origin protection is enabled and the effective allowlist is nonempty,
-Pangolin returns `403` without forwarding requests from known TCP peers
+KynoFront returns `403` without forwarding requests from known TCP peers
 outside the allowlist. See [Failure modes](#failure-modes) for exceptions.
 
 The **effective allowlist** is the union of:
@@ -271,10 +271,10 @@ The **effective allowlist** is the union of:
 * the site's manual ranges (`site_origin_allow`).
 
 The comparison happens against `session.client_addr()`, normalized
-with `pangolin_core::client_ip::normalize_addr` (an IPv4-mapped IPv6
+with `kyno_core::client_ip::normalize_addr` (an IPv4-mapped IPv6
 address is unwrapped to its IPv4 form).
 
-The allowlist is a `CidrSet` (`crates/pangolin-core/src/cidr.rs`), and
+The allowlist is a `CidrSet` (`crates/kyno-core/src/cidr.rs`), and
 its ranges are matched through a **prefix tree** (issue #253): the
 lookup walks the address bit by bit, so the cost of the comparison
 does not depend on how many ranges the provider publishes. The guard
@@ -293,7 +293,7 @@ request path:
 * a provider without published ranges (`direct`, `custom_lb`, or a
   `cloudflare` deployment whose list was never fetched) is answered
   with **one process-wide empty set**,
-  `pangolin_core::provider::EMPTY_RANGES`, through
+  `kyno_core::provider::EMPTY_RANGES`, through
   `provider::ranges_for(map, provider)`. The guard used to allocate
   a fresh empty `CidrSet` per request for that case, which is the
   common case on a `direct` deployment.
@@ -355,7 +355,7 @@ the guard never locks the operator out.
 2. ACME HTTP-01 short-circuit            (before the site lookup)
 3. site lookup — one routing revision yields {site, limit config, site provider config}
 4. effective provider  →  snapshot its headers  →  resolve client IP + bot verdict
-                        →  write the P-* headers
+                        →  write the Kyno-* headers
 5. streaming detection
 6. WS / tunnel branch                      (reuses the site from step 3)
 7. origin protection                       → 403
@@ -370,11 +370,11 @@ tunnel path reuses that site lookup.
 
 Two consequences of step 3 moving earlier, both benign:
 
-* the ACME challenge response no longer carries the `P-*` headers
+* the ACME challenge response no longer carries the `Kyno-*` headers
   and no longer resolves a client IP. ACME responses are served
   inside `request_filter` and are not written to the access log (the
   access log is written by `response_filter` and by the two
-  short-circuit paths in `crates/ngx/src/proxy.rs`), so no log field
+  short-circuit paths in `crates/front/src/proxy.rs`), so no log field
   changes;
 * tunneled HTTP requests retain the resolved client IP.
 
@@ -383,8 +383,8 @@ Two consequences of step 3 moving earlier, both benign:
 The gateway's HTTP/3 endpoint serves **only** the sites whose
 effective provider is `direct` (issue #377).
 
-A CDN or load balancer in front of Pangolin terminates the client
-connection. Pangolin advertises its own HTTP/3 endpoint only for
+A CDN or load balancer in front of KynoFront terminates the client
+connection. KynoFront advertises its own HTTP/3 endpoint only for
 sites it serves directly.
 
 So the QUIC handshake resolves the SNI to the site's effective
@@ -399,10 +399,10 @@ a site the client talks to directly. See
 
 ## The background fetch
 
-`crates/ngx/src/provider_ip.rs` implements `ngx::runtime::Service`
-and is registered in `crates/ngx/src/main.rs` next to
+`crates/front/src/provider_ip.rs` implements `front::runtime::Service`
+and is registered in `crates/front/src/main.rs` next to
 `acme::AcmeService` and `tunnel::TunnelService`. `reqwest` is a
-dependency of the `ngx` crate, not of `pangolin-core` — the gateway
+dependency of the `front` crate, not of `kyno-core` — the gateway
 process is the only one that fetches.
 
 The loop:
@@ -440,7 +440,7 @@ The loop:
   following ones at `warn`.
 
 The interval is configurable — `provider.ip_refresh_interval_secs`
-in `ngx.yml`, default 3600 s.
+in `front.yml`, default 3600 s.
 
 The ranges are keyed by `(provider, url)`, so each URL keeps its own
 `ETag` / `Last-Modified` and one URL changing does not re-download
@@ -484,12 +484,12 @@ warnings with it.
 ## The 403 page
 
 Gateway-generated `403` responses from origin protection or IP block
-rules use the site's configured page. Pangolin passes through upstream
+rules use the site's configured page. KynoFront passes through upstream
 `403` responses unchanged.
 
 The model mirrors the custom `429` page:
 
-* a built-in default page (`pangolin_core::ratelimit::default_403_page`),
+* a built-in default page (`kyno_core::ratelimit::default_403_page`),
   a self-contained HTML document with no external references;
 * a per-site raw-HTML override (`site_rate_limits.custom_403_body`),
   served **verbatim**;
@@ -533,7 +533,7 @@ the class recipes live in [docs/admin/ui-ux.md](../admin/ui-ux.md).
   last error;
 * the guard rejection counter;
 * the two version counters of the global configuration, so an operator
-  can see whether the KynoCDN Console's next sync will overwrite a local
+  can see whether the KynoDash's next sync will overwrite a local
   change (issue #273 — see [the API
   specification](../apis/dash.md)).
 
@@ -558,5 +558,5 @@ the class recipes live in [docs/admin/ui-ux.md](../admin/ui-ux.md).
   confirmed and the provider is not registered.
 * **Per-domain granularity** — one provider and one guard per site,
   covering all of the site's domains.
-* **Changing the semantics of `X-Forwarded-For` or of the four `P-*`
+* **Changing the semantics of `X-Forwarded-For` or of the four `Kyno-*`
   gateway headers.**

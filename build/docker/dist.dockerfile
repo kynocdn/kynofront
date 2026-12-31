@@ -15,7 +15,7 @@
 #     base — they're Go-compiled binaries, not npm packages, so no
 #     Node.js is needed to run them).
 #
-#   pangolin-chef  → + project-specific build tools (cmake, libssl-dev,
+#   kynofront-chef  → + project-specific build tools (cmake, libssl-dev,
 #                    pkg-config, clang, mold) + cargo-chef + sccache
 #                    + cargo config (crates.io mirror + linker)
 #   planner        → recipe.json
@@ -33,9 +33,9 @@
 # subsequent builds reuse the local copy without a docker.io roundtrip —
 # no two-step FROM aliasing needed because we don't publish a local
 # rebuild of the base image from this repo.
-FROM imlangzi/yaitoo:rust-npm AS pangolin-chef
+FROM imlangzi/yaitoo:rust-npm AS kynofront-chef
 
-WORKDIR /pangolin
+WORKDIR /kynofront
 
 # Project-specific build tools.  Not in the base image because they are
 # tied to Rust-specific linking / native-deps requirements:
@@ -123,7 +123,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # `docker build` runs on the same machine.  CI never runs Docker, so
 # there is no cache to share with the pipeline.
 #
-# The ENV block lives in the `pangolin-chef` stage, so the planner,
+# The ENV block lives in the `kynofront-chef` stage, so the planner,
 # cooker and builder stages — which all derive from it — inherit it.
 ENV CARGO_BUILD_RUSTC_WRAPPER=/usr/local/cargo/bin/sccache \
     SCCACHE_DIR=/root/.cache/sccache \
@@ -131,7 +131,7 @@ ENV CARGO_BUILD_RUSTC_WRAPPER=/usr/local/cargo/bin/sccache \
     SCCACHE_CACHE_SIZE=20G
 
 # ── Stage B: produce recipe.json ───────────────────────────────────────────
-FROM pangolin-chef AS planner
+FROM kynofront-chef AS planner
 
 # Copy ONLY the manifest + lockfile + workspace crate dirs.
 # `cargo chef prepare` resolves the full dependency graph and emits
@@ -146,24 +146,24 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo chef prepare --recipe-path recipe.json
 
 # ── Stage C: cook all third-party dependencies ─────────────────────────────
-FROM pangolin-chef AS cooker
+FROM kynofront-chef AS cooker
 
-COPY --from=planner /pangolin/recipe.json recipe.json
+COPY --from=planner /kynofront/recipe.json recipe.json
 
 # The two cache mounts below are where the compilation reuse comes from:
 #
-#   /pangolin/target     — the cargo target dir.  This is what carries
+#   /kynofront/target     — the cargo target dir.  This is what carries
 #                          the bulk of the reuse between `docker build`
 #                          runs.
 #   /root/.cache/sccache — the sccache compiler cache, wired up by the
-#                          ENV block in the pangolin-chef stage.
+#                          ENV block in the kynofront-chef stage.
 #
 # Both are BuildKit cache mounts: they survive across `docker build`
 # runs on the same machine and are dropped by `docker builder prune`.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry/index,sharing=locked \
     --mount=type=cache,target=/root/.cache/sccache,sharing=locked \
-    --mount=type=cache,target=/pangolin/target,sharing=locked \
+    --mount=type=cache,target=/kynofront/target,sharing=locked \
     cargo chef cook --release --recipe-path recipe.json
 
 # ── Stage D: build the project's own crates ───────────────────────────────
@@ -183,19 +183,19 @@ COPY . .
 RUN tailwindcss -i ./assets/tailwindcss.css -o ./assets/app.css --minify && \
     esbuild ./assets/app.js --bundle --minify --format=esm --target=es2020 --allow-overwrite --outfile=./assets/app.js
 
-# Build ngx + tun binaries.  Single cargo invocation so shared crates
-# (pangolin-core, admin, pingora, …) are compiled and linked exactly
+# Build front + tun binaries.  Single cargo invocation so shared crates
+# (kyno-core, admin, pingora, …) are compiled and linked exactly
 # once.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry/index,sharing=locked \
     --mount=type=cache,target=/root/.cache/sccache,sharing=locked \
-    --mount=type=cache,target=/pangolin/target,sharing=locked \
-    cargo build --release -p ngx -p tun && \
-    mkdir -p /pangolin/bin && \
-    mv /pangolin/target/release/ngx /pangolin/bin/pangolin-ngx && \
-    mv /pangolin/target/release/tun  /pangolin/bin/pangolin-tun
+    --mount=type=cache,target=/kynofront/target,sharing=locked \
+    cargo build --release -p front -p tun && \
+    mkdir -p /kynofront/bin && \
+    mv /kynofront/target/release/front /kynofront/bin/kyno-front && \
+    mv /kynofront/target/release/tun  /kynofront/bin/kyno-tun
 
 # ── Stage E: export binaries ──────────────────────────────────────────────
 FROM scratch AS export-stage
-COPY --from=builder /pangolin/bin/pangolin-ngx /pangolin-ngx
-COPY --from=builder /pangolin/bin/pangolin-tun  /pangolin-tun
+COPY --from=builder /kynofront/bin/kyno-front /kyno-front
+COPY --from=builder /kynofront/bin/kyno-tun  /kyno-tun

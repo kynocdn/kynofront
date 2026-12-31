@@ -26,7 +26,7 @@ pub async fn handle_create(
     // node knows — so it is refused (issue #371, R11; renamed by issue
     // #423).
     let console_enabled = app
-        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await
         .is_some_and(|row| row.console_enabled);
     if console_enabled {
@@ -68,7 +68,7 @@ pub async fn handle_create(
         return render_create_page_with_error(&lang.t("certs.error.key_file_required"), csrf, lang);
     }
 
-    let c = pangolin_core::types::Cert {
+    let c = kyno_core::types::Cert {
         domain,
         cert_file,
         key_file,
@@ -81,7 +81,7 @@ pub async fn handle_create(
         issued_at: 0,
         // Manual uploads bypass the ACME flow entirely, so the row goes
         // straight to `Issued` with no `started_at` / `last_error`.
-        status: pangolin_core::types::CertStatus::Issued,
+        status: kyno_core::types::CertStatus::Issued,
         started_at: None,
         last_error: None,
         next_retry_at: None,
@@ -98,7 +98,7 @@ pub async fn handle_create(
     let cert_links = app.cert_links.clone();
     let result = app
         .with_db_res(move |db| {
-            let result = pangolin_core::db::upsert_cert(db, &c);
+            let result = kyno_core::db::upsert_cert(db, &c);
             // fix/cert_www: a manually-uploaded cert may be the best match
             // for any number of registered domains. Refresh the link cache
             // so the SNI callback picks it up immediately.
@@ -137,7 +137,7 @@ pub async fn handle_delete(
         let cert_links = app.cert_links.clone();
         let _ = app
             .with_db_res(move |db| {
-                let _ = pangolin_core::db::delete_cert(db, &d);
+                let _ = kyno_core::db::delete_cert(db, &d);
                 // fix/cert_www: the cert row is gone — drop any domain link
                 // that pointed at it. `relink_for_cert` re-derives from the
                 // current certs table, so any surviving cert will replace it.
@@ -170,7 +170,7 @@ pub async fn api_handle_delete(
     let cert_links = app.cert_links.clone();
     let _ = app
         .with_db_res(move |db| {
-            let _ = pangolin_core::db::delete_cert(db, &domain);
+            let _ = kyno_core::db::delete_cert(db, &domain);
             // fix/cert_www: see handle_delete above.
             if let Err(e) = cert_links.relink_for_cert(db, &domain) {
                 log::warn!(
@@ -192,9 +192,9 @@ pub async fn api_handle_delete(
 
 /// `POST /certs/retry` — operator-driven ACME retry (issue #45).
 ///
-/// Looks up the domain row and dispatches through the [`pangolin_core::CertRetrier`]
-/// bridge so this handler stays decoupled from `ngx::acme::AcmeState`
-/// (admin would otherwise have to depend on ngx + pingora). The
+/// Looks up the domain row and dispatches through the [`kyno_core::CertRetrier`]
+/// bridge so this handler stays decoupled from `front::acme::AcmeState`
+/// (admin would otherwise have to depend on front + pingora). The
 /// retrier itself drives the status row (`Pending`/`Issuing`/…), so
 /// this handler just kicks the work off and redirects back.
 ///

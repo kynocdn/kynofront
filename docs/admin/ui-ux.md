@@ -1,6 +1,6 @@
 # Admin UI — the operator's view
 
-This is the **single source of truth** for the shape of the Pangolin
+This is the **single source of truth** for the shape of the KynoFront
 admin UI: the page skeleton, the form pages, the feedback, the
 navigation, the class recipes, the colours and the typography.
 
@@ -186,7 +186,7 @@ control is a small button that sits on the vertical divider between
 the sidebar and the canvas, centered in the viewport. A click
 expands the rail to 256 pixels, and a second click collapses it
 again; the chevron points toward the action. The choice is stored
-in `localStorage` under `pangolin.nav.collapsed` (`1` collapsed,
+in `localStorage` under `kynofront.nav.collapsed` (`1` collapsed,
 `0` expanded) and applied again on the next page — a blocking
 script right after the sidebar applies a stored expanded choice
 before the deferred bundle runs, so a reload of an expanded rail
@@ -198,7 +198,7 @@ sidebar stays expanded, because the control that would open it
 cannot run.
 
 **The brand lockup.** The sidebar brand is the mark at 24×24
-pixels, the word `Pangolin`, and beside it the smaller line
+pixels, the word `KynoFront`, and beside it the smaller line
 `by KynoCDN` (`nav.brand_by`). The mobile top bar uses the same
 lockup. When the sidebar collapses to icons, the words hide and
 the mark stays. At 24 pixels the mark sits inside the 60-pixel
@@ -674,7 +674,7 @@ title that says so.
 ```
 
 The card names the three directories it affects and the process log's
-own file, read-only, and ends with the warning of §5 — the KynoCDN Console
+own file, read-only, and ends with the warning of §5 — the KynoDash
 owns the row, so its next sync overwrites a value changed here. The
 bounds the form advertises come from the parser: the maximum retention
 is `MAX_RETENTION_DAYS` and the cleanup interval is either `0` or at
@@ -694,7 +694,7 @@ log panel of its own (issue #424).
 
 ### The settings page's console panel
 
-The console panel configures the KynoCDN Console: the optional central
+The console panel configures the KynoDash: the optional central
 fleet manager the node connects to. It is **one column** with **two
 groups** — the connection to the console and the node's own identity
 on it (issue #423).
@@ -740,7 +740,7 @@ Every state the operator can be in has a shape of its own.
 | **Warning** (a secret in cleartext, a stale list) | an amber note with a `border-l-4 border-amber-500` |
 | **Success** (a save, a rotation) | an emerald note with a `border-l-4 border-emerald-500` |
 | **Notice** (a completed action) | the same emerald note, announced with `role="status"` |
-| **Live state** (the writer's health, the KynoCDN Console connection) | a polled widget; the polling interval belongs to the feature, not the page |
+| **Live state** (the writer's health, the KynoDash connection) | a polled widget; the polling interval belongs to the feature, not the page |
 
 - A message that belongs to a **field** sits with the field. A message
   that belongs to the **page** sits in the summary. A message that

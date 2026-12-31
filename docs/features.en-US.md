@@ -1,8 +1,8 @@
-# Pangolin features
+# KynoFront features
 
 [中文](./features.md)
 
-Pangolin is a self-hosted reverse proxy with automatic HTTPS for multiple
+KynoFront is a self-hosted reverse proxy with automatic HTTPS for multiple
 domains and logs for verified crawlers such as Googlebot. Run it directly or
 behind a CDN or load balancer. It can rate-limit HTTP requests by client IP,
 restrict direct access to the origin, and reach private backends through its
@@ -10,7 +10,7 @@ own tunnel.
 
 This guide explains what each feature does and where to find it in the local
 admin UI. See the [installation and production checklist](./getting-started.en-US.md)
-or [compare Pangolin with nginx and Cloudflare](./comparison.en-US.md).
+or [compare KynoFront with nginx and Cloudflare](./comparison.en-US.md).
 
 ## Four independent record channels
 
@@ -33,8 +33,8 @@ other recognized bots. See
 
 | Term | Meaning |
 | --- | --- |
-| **ngx** | The gateway process, `pangolin-ngx`. It listens for HTTP and HTTPS and proxies requests. |
-| **tun** | The tunnel client, `pangolin-tun`. It runs on the private network and opens an outbound connection to the gateway. |
+| **front** | The gateway process, `kyno-front`. It listens for HTTP and HTTPS and proxies requests. |
+| **tun** | The tunnel client, `kyno-tun`. It runs on the private network and opens an outbound connection to the gateway. |
 | **Tunnel node** | A tunnel client instance registered on a gateway. |
 | **Direct path** | The gateway reaches the backend without a tunnel, even if a CDN is in front of the gateway. |
 | **Tunnel path** | The gateway relays traffic through the tunnel client to reach a backend it cannot contact directly. |
@@ -65,7 +65,7 @@ The `tun_name` rules:
 - Use 1 to 32 characters from `[a-z0-9_-]`.
 - Use at least one character other than a digit. Numeric-only names are
   reserved for legacy integer IDs.
-- Pangolin stores and matches names in lowercase.
+- KynoFront stores and matches names in lowercase.
 - An invalid backend address fails validation at startup, before the gateway
   handles requests.
 
@@ -93,10 +93,10 @@ A request counts as a verified bot only when **both** conditions hold:
 1. the User-Agent marker matches byte for byte (case-sensitive, on a word
    boundary — a hyphen is a boundary, so `AdsBot-Google-Mobile` matches
    `AdsBot`, but `MyGooglebot` does not match `Googlebot`);
-2. Pangolin verifies the client IP against the bot's address ranges (published
+2. KynoFront verifies the client IP against the bot's address ranges (published
    or manually configured) or against its configured reverse DNS domains.
 
-A matching User-Agent alone does not establish identity. If Pangolin cannot
+A matching User-Agent alone does not establish identity. If KynoFront cannot
 verify the IP, the request is handled like ordinary traffic, without a bot
 exemption. For Googlebot, checking published IP
 ranges follows [Google's guidance for automated verification](https://developers.google.com/search/docs/crawling-indexing/verifying-googlebot).
@@ -108,7 +108,7 @@ ranges follows [Google's guidance for automated verification](https://developers
 - In **Bot logs**, the **Verification status** panel shows whether the
   verification sources are ready and flags any unavailable lists.
 
-> Code: `crates/pangolin-core/src/bot.rs`, `crates/pangolin-core/src/ratelimit.rs` · Design: [knownbots.md](./design/knownbots.md)
+> Code: `crates/kyno-core/src/bot.rs`, `crates/kyno-core/src/ratelimit.rs` · Design: [knownbots.md](./design/knownbots.md)
 
 ### Bot logs and statistics
 
@@ -131,14 +131,14 @@ Each line is a flat JSON object:
 - `/logs/bots/history` — browse the JSONL on disk, day by day;
 - `/logs/bots/stats` — per-day statistics.
 
-> Code: `crates/pangolin-core/src/bot_log.rs`, `crates/pangolin-core/src/bot_stats.rs` · Design: [bot-log.md](./design/bot-log.md)
+> Code: `crates/kyno-core/src/bot_log.rs`, `crates/kyno-core/src/bot_stats.rs` · Design: [bot-log.md](./design/bot-log.md)
 
 ### Per-site rate limiting and IP rules
 
 Limits are configured **per site** and counted **per client IP**. They help
 control HTTP request floods and other application-layer abuse at the gateway.
-In a direct deployment, Pangolin uses the peer IP. Behind a CDN or load
-balancer, select the matching provider so Pangolin can read the forwarded
+In a direct deployment, KynoFront uses the peer IP. Behind a CDN or load
+balancer, select the matching provider so KynoFront can read the forwarded
 client IP. Only rely on that header when your deployment restricts access to
 trusted upstream proxies and those proxies set it correctly. See
 [provider setup and header caveats](./design/provider.md).
@@ -178,7 +178,7 @@ count and the time it was first blocked**, plus a live list of blocked clients
 across all sites. The counters themselves live in memory and reset on
 restart; only the policy is persisted.
 
-> Code: `crates/pangolin-core/src/ratelimit.rs`, `crates/pangolin-core/src/reputation.rs` · Design: [rate-limit.md](./design/rate-limit.md)
+> Code: `crates/kyno-core/src/ratelimit.rs`, `crates/kyno-core/src/reputation.rs` · Design: [rate-limit.md](./design/rate-limit.md)
 
 ### Referral attribution
 
@@ -201,7 +201,7 @@ top 10 referrers), `/logs/referers/history` (browse the JSONL day by day) and
 `/logs/referers/stats` (per-day statistics: hit count, distinct referrers,
 distinct client IPs, and the distribution by referrer and by path).
 
-> Code: `crates/pangolin-core/src/referer.rs`, `crates/pangolin-core/src/referer_log.rs`, `crates/pangolin-core/src/referer_stats.rs` · Design: [referer-log.md](./design/referer-log.md)
+> Code: `crates/kyno-core/src/referer.rs`, `crates/kyno-core/src/referer_log.rs`, `crates/kyno-core/src/referer_stats.rs` · Design: [referer-log.md](./design/referer-log.md)
 
 ### Live traffic and the access log
 
@@ -222,22 +222,22 @@ lost on restart:
 - two tables: by host (requests, bytes out, 4xx, 5xx, average duration) and by
   path (hits).
 
-> Code: `crates/pangolin-core/src/events.rs`, `crates/pangolin-core/src/access_log.rs`, `crates/pangolin-core/src/jsonl.rs`, `crates/pangolin-core/src/traffic.rs` · Design: [access-log.md](./design/access-log.md), [traffic.md](./design/traffic.md)
+> Code: `crates/kyno-core/src/events.rs`, `crates/kyno-core/src/access_log.rs`, `crates/kyno-core/src/jsonl.rs`, `crates/kyno-core/src/traffic.rs` · Design: [access-log.md](./design/access-log.md), [traffic.md](./design/traffic.md)
 
 ### Gateway headers and origin protection
 
-When gateway headers are enabled, Pangolin sends four headers to the backend:
+When gateway headers are enabled, KynoFront sends four headers to the backend:
 
 | Header | Value |
 | --- | --- |
-| `P-Known-Bot` | The registry ID of a verified bot (for example `googlebot`); an **empty string** otherwise |
-| `P-Client-Ip` | The normalized client IP |
-| `P-Client-Country` | The client's country code; an empty string when unknown |
-| `P-Client-Region` | The client's region code; an empty string when unknown |
+| `Kyno-Known-Bot` | The registry ID of a verified bot (for example `googlebot`); an **empty string** otherwise |
+| `Kyno-Client-Ip` | The normalized client IP |
+| `Kyno-Client-Country` | The client's country code; an empty string when unknown |
+| `Kyno-Client-Region` | The client's region code; an empty string when unknown |
 
 When enabled, all four headers are present, although values may be empty.
-`P-Known-Bot` carries a name, not `1` or `0`; the backend should check
-whether the value is nonempty. Pangolin always strips incoming headers with
+`Kyno-Known-Bot` carries a name, not `1` or `0`; the backend should check
+whether the value is nonempty. KynoFront always strips incoming headers with
 these names, even if the gateway headers are disabled in `/settings`.
 
 **Origin protection** (`origin_guard`) helps prevent direct access to the
@@ -245,7 +245,7 @@ gateway behind a CDN or load balancer, even if the gateway's address is
 known:
 
 - the site allowlist combines manually entered ranges and any published ranges
-  Pangolin obtains for the selected provider;
+  KynoFront obtains for the selected provider;
 - the check uses the **TCP peer address**, not the client IP reported in a
   request header;
 - an empty allowlist **allows** the request (fail-open) and logs a warning —
@@ -257,7 +257,7 @@ known:
 the total number of rejections. On the site edit page, use **Origin
 protection** to inherit or override the global setting and add IP ranges.
 
-> Code: `crates/pangolin-core/src/pgl.rs`, `crates/pangolin-core/src/provider.rs`, `crates/ngx/src/provider_ip.rs` · Design: [gateway-headers.md](./design/gateway-headers.md), [provider.md](./design/provider.md)
+> Code: `crates/kyno-core/src/gateway_headers.rs`, `crates/kyno-core/src/provider.rs`, `crates/front/src/provider_ip.rs` · Design: [gateway-headers.md](./design/gateway-headers.md), [provider.md](./design/provider.md)
 
 ### Certificate issuance and the tunnel
 
@@ -307,7 +307,7 @@ status and the failure reason, and lets you upload a certificate by hand or
 retry an issuance; the `/tun` page manages the tunnel nodes and their
 `(name, token)` rows.
 
-> Code: `crates/ngx/src/acme.rs`, `crates/ngx/src/tunnel.rs`, `crates/ngx/src/tunnel/quic.rs` · Design: [tunnel.md](./design/tunnel.md), [cert-link.md](./design/cert-link.md)
+> Code: `crates/front/src/acme.rs`, `crates/front/src/tunnel.rs`, `crates/front/src/tunnel/quic.rs` · Design: [tunnel.md](./design/tunnel.md), [cert-link.md](./design/cert-link.md)
 
 ### The edge cache
 
@@ -326,4 +326,4 @@ in front of a **1 GiB disk tier**. See [the configuration reference](./configura
 **What you see in the admin UI:** the cache card on Overview, and
 `POST /cache/clear` to empty it.
 
-> Code: `crates/ngx/src/cache/` · Design: [cache.md](./design/cache.md)
+> Code: `crates/front/src/cache/` · Design: [cache.md](./design/cache.md)

@@ -1,9 +1,9 @@
 //! Real-binary e2e test harness.
 //!
-//! Each e2e test that needs a running `pangolin-ngx` (and optionally a
-//! `pangolin-tun`) gets fresh subprocesses via the wrappers in this
+//! Each e2e test that needs a running `kyno-front` (and optionally a
+//! `kyno-tun`) gets fresh subprocesses via the wrappers in this
 //! module. Unlike the rest of the test suite — which exercises
-//! `pangolin-core` as a library with in-process mock backends — these
+//! `kyno-core` as a library with in-process mock backends — these
 //! tests drive the **actual binaries** the way production would:
 //!   - real port binding
 //!   - real signal handling
@@ -48,12 +48,12 @@ fn target_release() -> PathBuf {
         .join("release")
 }
 
-pub fn ngx_binary() -> PathBuf {
-    resolve_binary("pangolin-ngx", "ngx")
+pub fn front_binary() -> PathBuf {
+    resolve_binary("kyno-front", "front")
 }
 
 fn tun_binary() -> PathBuf {
-    resolve_binary("pangolin-tun", "tun")
+    resolve_binary("kyno-tun", "tun")
 }
 
 /// Find the binary, preferring the Makefile-managed `bin/` copies
@@ -114,7 +114,7 @@ pub fn free_port() -> u16 {
     panic!("Failed to allocate a free port after 100 attempts");
 }
 
-/// Release a port back to the pool. Called automatically by NgxProcess::drop
+/// Release a port back to the pool. Called automatically by FrontProcess::drop
 /// and TunProcess::drop.
 pub fn release_port(port: u16) {
     PORT_ALLOCATOR.lock().unwrap().remove(&port);
@@ -444,7 +444,7 @@ pub async fn raw_request_raw(
 /// on that boundary).
 ///
 /// `cookie` is the raw `Cookie:` header value (e.g.
-/// `"pangolin_session=abc; pangolin_csrf=def"`). Every admin SSE
+/// `"kynofront_session=abc; kynofront_csrf=def"`). Every admin SSE
 /// endpoint requires an authenticated admin session — without it the
 /// handshake returns 401 (see `sse.rs::write_sse_unauth`). Pass
 /// `None` to exercise the unauthenticated path on purpose.
@@ -475,7 +475,7 @@ pub async fn read_sse_data_frames(
          Host: 127.0.0.1\r\n\
          Accept: text/event-stream\r\n\
          Connection: close\r\n\
-         User-Agent: pangolin-access-log-e2e\r\n\
+         User-Agent: kynofront-access-log-e2e\r\n\
          {cookie_line}\r\n"
     );
     stream.write_all(req.as_bytes()).await?;
@@ -567,20 +567,20 @@ pub async fn read_sse_data_frames(
 }
 
 /// Log in to the admin UI as `admin` / `admin` and return the raw
-/// `pangolin_session=<token>` cookie value.
+/// `kynofront_session=<token>` cookie value.
 ///
 /// The admin SSE endpoints need the **raw** cookie: the low-level
 /// reader ([`read_sse_data_frames`]) opens a bare TCP socket, and
 /// `reqwest`'s cookie store is opaque to it. `AdminClient` logs in
 /// and keeps the cookie to itself, so this helper fetches the value
 /// once and hands it to the raw reader.
-pub async fn admin_session_cookie(ngx: &NgxProcess) -> String {
+pub async fn admin_session_cookie(front: &FrontProcess) -> String {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("build raw client");
     let resp = client
-        .post(ngx.admin_url("/login"))
+        .post(front.admin_url("/login"))
         .form(&[("username", "admin"), ("password", "admin")])
         .send()
         .await
@@ -596,17 +596,17 @@ pub async fn admin_session_cookie(ngx: &NgxProcess) -> String {
         .iter()
         .filter_map(|v| v.to_str().ok())
         .find_map(|v| {
-            // Set-Cookie: pangolin_session=<token>; HttpOnly; ...
+            // Set-Cookie: kynofront_session=<token>; HttpOnly; ...
             v.split(';').next().and_then(|kv| {
                 let kv = kv.trim();
-                if kv.starts_with("pangolin_session=") {
+                if kv.starts_with("kynofront_session=") {
                     Some(kv.to_string())
                 } else {
                     None
                 }
             })
         })
-        .expect("login response must Set-Cookie pangolin_session=")
+        .expect("login response must Set-Cookie kynofront_session=")
 }
 
 /// Async readiness check — keep trying `TcpStream::connect` until
@@ -628,7 +628,7 @@ async fn wait_for_port(port: u16, timeout: Duration, log: &Arc<Mutex<Vec<u8>>>) 
                 String::from_utf8_lossy(&buf).into_owned()
             };
             panic!(
-                "pangolin-ngx did not start listening on port {} within {:?}.\n\
+                "kyno-front did not start listening on port {} within {:?}.\n\
                  --- captured stdout+stderr ---\n{}\n--- end ---\n\
                  Common causes: cold-start of a release binary under CI load \
                  (the 30s budget here replaces the original 5s, which flaked \
@@ -658,15 +658,15 @@ pub fn gen_self_signed(sans: &[&str], host: &str, cert_dir: &Path) -> PathBuf {
     blob_path
 }
 
-/// Create a fresh `pangolin.db` at `path` with the standard schema
+/// Create a fresh `kynofront.db` at `path` with the standard schema
 /// applied via refinery migrations. The test then opens the same path
 /// with rusqlite to insert sites/domains/tokens before the binary starts.
-pub fn init_pangolin_db(path: &Path) {
+pub fn init_kynofront_db(path: &Path) {
     if path.exists() {
-        std::fs::remove_file(path).expect("remove existing pangolin.db");
+        std::fs::remove_file(path).expect("remove existing kynofront.db");
     }
-    let mut conn = pangolin_core::db::open(path).expect("open pangolin.db");
-    pangolin_core::db::migrate(&mut conn).expect("run migrations");
+    let mut conn = kyno_core::db::open(path).expect("open kynofront.db");
+    kyno_core::db::migrate(&mut conn).expect("run migrations");
     // The reputation check is on by default (issue #141), and a
     // gateway that has it on fetches the publishers' lists over the
     // network on every start. The e2e suite spawns a gateway per test,
@@ -681,12 +681,12 @@ pub fn init_pangolin_db(path: &Path) {
 /// Turn the IP reputation check on for a seeded database (issue
 /// #141).
 ///
-/// The counterpart of the `UPDATE` in [`init_pangolin_db`]: a test
+/// The counterpart of the `UPDATE` in [`init_kynofront_db`]: a test
 /// that exercises the escalation — a throttled client whose user
 /// agent declares itself a bot is answered `403` instead of `429` —
 /// turns the check on and pays for exactly one set of list fetches.
 pub fn enable_badbots(path: &Path) {
-    let conn = pangolin_core::db::open(path).expect("open pangolin.db");
+    let conn = kyno_core::db::open(path).expect("open kynofront.db");
     conn.execute("UPDATE badbots_config SET enabled = 1 WHERE id = 1", [])
         .expect("enable the reputation check");
 }
@@ -722,7 +722,7 @@ pub type CapturedLog = Arc<Mutex<Vec<u8>>>;
 
 /// Capture child stdout+stderr into a shared `Vec<u8>` so failing tests
 /// can dump the binary's log output. Returns the `JoinHandle`s of the
-/// reader tasks so `NgxProcess::drop` can `abort()` them — otherwise
+/// reader tasks so `FrontProcess::drop` can `abort()` them — otherwise
 /// they keep the tokio runtime alive after the test process tries to
 /// exit, and `cargo test` hangs indefinitely.
 pub fn spawn_with_log_capture(mut cmd: Command) -> (Child, CapturedLog, Vec<JoinHandle<()>>) {
@@ -761,24 +761,24 @@ pub fn spawn_with_log_capture(mut cmd: Command) -> (Child, CapturedLog, Vec<Join
     (child, log, handles)
 }
 
-/// RAII handle for a running `pangolin-ngx` subprocess. On drop, the
+/// RAII handle for a running `kyno-front` subprocess. On drop, the
 /// child is sent SIGTERM, polled for 2s, then SIGKILL'd if still alive.
-pub struct NgxProcess {
+pub struct FrontProcess {
     pub child: Option<Child>,
     pub http_port: u16,
     pub tls_port: u16,
     pub tunnel_port: u16,
     pub admin_port: u16,
     /// Held so the occupied UDP port stays occupied for the lifetime
-    /// of the process (see [`NgxProcess::start_with_quic_blocked`]).
+    /// of the process (see [`FrontProcess::start_with_quic_blocked`]).
     _udp_blocker: Option<std::net::UdpSocket>,
     /// Held so the occupied HTTP/3 UDP port stays occupied for the
     /// lifetime of the process (see
-    /// [`NgxProcess::start_with_h3_blocked`]).
+    /// [`FrontProcess::start_with_h3_blocked`]).
     _h3_udp_blocker: Option<std::net::UdpSocket>,
     /// Held so the occupied admin port stays occupied for the
     /// lifetime of the process (see
-    /// [`NgxProcess::start_with_admin_port_blocked`]).
+    /// [`FrontProcess::start_with_admin_port_blocked`]).
     _admin_blocker: Option<std::net::TcpListener>,
     pub data_dir: PathBuf,
     pub config_path: PathBuf,
@@ -794,12 +794,12 @@ pub struct NgxProcess {
     _tmpdir: TempDir,
 }
 
-impl NgxProcess {
-    /// Spawn `pangolin-ngx` with a per-test config, wait for the HTTP
+impl FrontProcess {
+    /// Spawn `kyno-front` with a per-test config, wait for the HTTP
     /// port to accept connections, return a ready-to-use handle.
     ///
     /// `seed_db` is invoked with the path of the not-yet-created
-    /// `pangolin.db` so the test can pre-populate sites/domains/tokens
+    /// `kynofront.db` so the test can pre-populate sites/domains/tokens
     /// **before** the binary boots. The binary reads the DB and builds
     /// in-memory indexes on startup, so this is the only point at
     /// which seed data is visible without an explicit
@@ -808,11 +808,11 @@ impl NgxProcess {
         Self::start_inner(seed_db, false, false, "", "", false).await
     }
 
-    /// Spawn `pangolin-ngx` with extra top-level YAML merged into its
+    /// Spawn `kyno-front` with extra top-level YAML merged into its
     /// configuration.
     ///
     /// `extra_config` is a YAML block that lands at the top level of
-    /// `ngx.yml`, the way an operator would write it — a `[cache]`
+    /// `front.yml`, the way an operator would write it — a `[cache]`
     /// section, say (issue #259). The block is written as it is: it
     /// is a top-level section, so indenting it would nest it under
     /// the section above it, where the loader ignores it.
@@ -820,7 +820,7 @@ impl NgxProcess {
         Self::start_inner(seed_db, false, false, "", extra_config, false).await
     }
 
-    /// Spawn `pangolin-ngx` with extra keys merged into its `[log]`
+    /// Spawn `kyno-front` with extra keys merged into its `[log]`
     /// section.
     ///
     /// `extra_log` is YAML that lands inside the `log:` block, so a
@@ -845,7 +845,7 @@ impl NgxProcess {
         Self::start_inner(seed_db, false, false, &indented, "", false).await
     }
 
-    /// Start ngx with the tunnel's **UDP** port already occupied by a
+    /// Start front with the tunnel's **UDP** port already occupied by a
     /// socket that never answers.
     ///
     /// The gateway's QUIC listener cannot bind then, so it logs a
@@ -857,7 +857,7 @@ impl NgxProcess {
         Self::start_inner(seed_db, true, false, "", "", false).await
     }
 
-    /// Start ngx with the **HTTP/3** UDP port already occupied by a
+    /// Start front with the **HTTP/3** UDP port already occupied by a
     /// socket that never answers.
     ///
     /// The gateway's HTTP/3 endpoint cannot bind then, so it logs a
@@ -868,7 +868,7 @@ impl NgxProcess {
         Self::start_inner(seed_db, false, false, "", "", true).await
     }
 
-    /// Start ngx with its **admin port** already occupied by another
+    /// Start front with its **admin port** already occupied by another
     /// socket.
     ///
     /// The admin listener of the gateway cannot bind then, so it
@@ -891,15 +891,15 @@ impl NgxProcess {
         occupy_h3_udp: bool,
     ) -> Self {
         let tmpdir = tempfile::Builder::new()
-            .prefix("pangolin-e2e-ngx-")
+            .prefix("kynofront-e2e-front-")
             .tempdir()
-            .expect("create tempdir for ngx e2e");
+            .expect("create tempdir for front e2e");
         let data_dir = tmpdir.path().join("data");
         std::fs::create_dir_all(&data_dir).expect("mkdir data");
         let cert_dir = tmpdir.path().join("certs");
         std::fs::create_dir_all(&cert_dir).expect("mkdir certs");
         // No `default` blob: v2 has no `default` SNI fallback
-        // (see `pangolin_core::app::resolve_cert_fails_without_default_fallback`).
+        // (see `kyno_core::app::resolve_cert_fails_without_default_fallback`).
         // Generating one here would be auto-imported into the
         // `certs` table on every test boot, polluting cert counts
         // in unrelated tests.
@@ -986,38 +986,38 @@ acme:
             extra_log = extra_log,
             extra_config = extra_config,
         );
-        let config_path = tmpdir.path().join("ngx.yml");
-        std::fs::write(&config_path, config).expect("write ngx.yml");
+        let config_path = tmpdir.path().join("front.yml");
+        std::fs::write(&config_path, config).expect("write front.yml");
 
-        // The binary creates pangolin.db at runtime in CWD. We want
+        // The binary creates kynofront.db at runtime in CWD. We want
         // it in our tempdir so the test owns the DB lifecycle.
-        let db_path = tmpdir.path().join("pangolin.db");
+        let db_path = tmpdir.path().join("kynofront.db");
         seed_db(&db_path);
 
         // Sanity check: the binary must exist. The Makefile's `test-e2e`
         // depends on `build`, but if a developer runs `cargo test`
         // directly without building first, fail loudly with a helpful
         // message rather than a confusing "no such file".
-        let bin = ngx_binary();
+        let bin = front_binary();
         if !bin.exists() {
             panic!(
-                "pangolin-ngx binary not found at {}. Run `make build` (or `cargo build --release -p ngx -p tun`) first.",
+                "kyno-front binary not found at {}. Run `make build` (or `cargo build --release -p front -p tun`) first.",
                 bin.display()
             );
         }
 
         let mut cmd = Command::new(&bin);
         cmd.arg("--config").arg(&config_path);
-        // Spawn with CWD = tempdir so `pangolin.db` (which the binary
-        // builds from the hardcoded relative path `pangolin.db`) lands
+        // Spawn with CWD = tempdir so `kynofront.db` (which the binary
+        // builds from the hardcoded relative path `kynofront.db`) lands
         // in the tempdir alongside the seeded data.
         cmd.current_dir(tmpdir.path());
         // env_logger in the binary reads RUST_LOG, not the
-        // [log] section of pangolin.toml. Pass it explicitly so test
+        // [log] section of kynofront.toml. Pass it explicitly so test
         // failures surface useful proxy/lookup debug logs.
         cmd.env("RUST_LOG", "debug");
         cmd.kill_on_drop(true);
-        // Strip HTTP_PROXY/HTTPS_PROXY/all_proxy/NO_PROXY: ngx uses
+        // Strip HTTP_PROXY/HTTPS_PROXY/all_proxy/NO_PROXY: front uses
         // reqwest for ACME HTTP-01 validation; a shell-configured
         // SOCKS/HTTP proxy would otherwise route those checks
         // through the user's proxy and fail with ECONNREFUSED
@@ -1039,8 +1039,8 @@ acme:
         // HTTP port is the most reliable readiness signal — pingora
         // logs "Server starting" then binds listeners shortly after.
         // We must also wait for `admin_port` (and the others) because
-        // tests that exercise the admin API call `ngx.admin_url(...)`
-        // immediately after `start_ngx()`, and hitting a port that the
+        // tests that exercise the admin API call `front.admin_url(...)`
+        // immediately after `start_front()`, and hitting a port that the
         // binary hasn't `bind()`'d yet surfaces as a flaky
         // "Connection reset by peer" error.
         //
@@ -1083,7 +1083,7 @@ acme:
         format!("http://127.0.0.1:{}{}", self.admin_port, path)
     }
 
-    /// Cert directory used by the running `pangolin-ngx`. SNI
+    /// Cert directory used by the running `kyno-front`. SNI
     /// callback loads blobs from here. Use [`gen_self_signed`] to
     /// install a per-host cert before connecting with TLS+SNI.
     pub fn cert_dir(&self) -> PathBuf {
@@ -1093,7 +1093,7 @@ acme:
     /// The binary's working directory — the per-test tempdir. The
     /// child process is spawned with `current_dir(tmpdir)`, so every
     /// *relative* path the binary uses (the default
-    /// `./logs/referers`, the `pangolin.db` file) lands here.
+    /// `./logs/referers`, the `kynofront.db` file) lands here.
     ///
     /// A test that needs to inspect a file the binary wrote reads it
     /// under this directory.
@@ -1101,19 +1101,19 @@ acme:
         self._tmpdir.path().to_path_buf()
     }
 
-    /// Path to the SQLite database backing this `pangolin-ngx`. Lives
+    /// Path to the SQLite database backing this `kyno-front`. Lives
     /// in the per-test tempdir (NOT `data_dir`; the binary writes
-    /// `pangolin.db` directly to its CWD, which the harness sets to
+    /// `kynofront.db` directly to its CWD, which the harness sets to
     /// `tmpdir`, see `start()` above). Each test gets its own DB and
     /// can poke rows directly via rusqlite without interfering with
     /// the running process (the process opens the same file with WAL).
     pub fn db_path(&self) -> PathBuf {
-        // data_dir is `tmpdir/data`; pangolin.db is `tmpdir/pangolin.db`.
+        // data_dir is `tmpdir/data`; kynofront.db is `tmpdir/kynofront.db`.
         // Walk up one level to land on tmpdir.
         self.data_dir
             .parent()
             .expect("data_dir under tmpdir")
-            .join("pangolin.db")
+            .join("kynofront.db")
     }
 
     /// Drain the captured log into a String for diagnostic asserts.
@@ -1146,7 +1146,7 @@ pub async fn wait_for_log(log: &Arc<Mutex<Vec<u8>>>, needle: &str, timeout: Dura
     }
 }
 
-impl Drop for NgxProcess {
+impl Drop for FrontProcess {
     fn drop(&mut self) {
         // Release allocated ports back to the pool so other tests can use them
         release_port(self.http_port);
@@ -1218,18 +1218,18 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    /// A gateway on `ngx`, with the given tun name and token.
-    pub fn of(ngx: &NgxProcess, name: &str, token: &str) -> Self {
+    /// A gateway on `front`, with the given tun name and token.
+    pub fn of(front: &FrontProcess, name: &str, token: &str) -> Self {
         Self {
-            server: format!("127.0.0.1:{}", ngx.tunnel_port),
+            server: format!("127.0.0.1:{}", front.tunnel_port),
             name: name.to_string(),
             token: token.to_string(),
         }
     }
 }
 
-/// RAII handle for a running `pangolin-tun` subprocess. On drop the
-/// child is SIGTERM'd then SIGKILL'd, same lifecycle as `NgxProcess`.
+/// RAII handle for a running `kyno-tun` subprocess. On drop the
+/// child is SIGTERM'd then SIGKILL'd, same lifecycle as `FrontProcess`.
 pub struct TunProcess {
     pub child: Option<Child>,
     pub name: String,
@@ -1241,36 +1241,36 @@ pub struct TunProcess {
 }
 
 impl TunProcess {
-    /// Spawn `pangolin-tun` pointing at the given ngx instance.
+    /// Spawn `kyno-tun` pointing at the given front instance.
     /// Waits for the transport session to come up before returning
-    /// (the tun logs "tun X connected to ngx ... over <transport>" on
+    /// (the tun logs "tun X connected to front ... over <transport>" on
     /// success; if the auth fails the log captures the rejection).
     ///
     /// The tun uses its default transport selector (`auto`): it tries
     /// QUIC first and falls back to the WebSocket/TCP transport.
-    pub async fn start(ngx: &NgxProcess, name: &str, token: &str) -> Self {
-        Self::start_with_transport(ngx, name, token, "auto").await
+    pub async fn start(front: &FrontProcess, name: &str, token: &str) -> Self {
+        Self::start_with_transport(front, name, token, "auto").await
     }
 
-    /// Spawn `pangolin-tun` pinned to one transport.
+    /// Spawn `kyno-tun` pinned to one transport.
     ///
     /// `transport` is `auto`, `quic` or `tcp`. A test that cannot pin
     /// the transport cannot tell a QUIC session from a fallback
     /// session that silently happened — so the QUIC tests pin `quic`
     /// and the fallback tests pin `tcp`.
     pub async fn start_with_transport(
-        ngx: &NgxProcess,
+        front: &FrontProcess,
         name: &str,
         token: &str,
         transport: &str,
     ) -> Self {
-        // The **tunnel** port (where ngx's WS tunnel server listens),
+        // The **tunnel** port (where front's WS tunnel server listens),
         // not the admin port.
-        let server = format!("127.0.0.1:{}", ngx.tunnel_port);
+        let server = format!("127.0.0.1:{}", front.tunnel_port);
         Self::start_with_transport_at(&server, name, token, transport).await
     }
 
-    /// Spawn `pangolin-tun` pinned to one transport, pointed at an
+    /// Spawn `kyno-tun` pinned to one transport, pointed at an
     /// explicit server address.
     ///
     /// `server` is the `host:port` the tun dials — the gateway's
@@ -1295,7 +1295,7 @@ impl TunProcess {
         .await
     }
 
-    /// Spawn `pangolin-tun` with one entry per gateway.
+    /// Spawn `kyno-tun` with one entry per gateway.
     ///
     /// The tun opens one tunnel session per entry, so this is how a
     /// test gets several gateways into one process. It waits until
@@ -1304,13 +1304,13 @@ impl TunProcess {
         Self::start_with_gateways_at(gateways, transport).await
     }
 
-    /// Spawn `pangolin-tun` with one entry per gateway, pointed at
+    /// Spawn `kyno-tun` with one entry per gateway, pointed at
     /// explicit server addresses.
     pub async fn start_with_gateways_at(gateways: Vec<Gateway>, transport: &str) -> Self {
         let bin = tun_binary();
         if !bin.exists() {
             panic!(
-                "pangolin-tun binary not found at {}. Run `make build` first.",
+                "kyno-tun binary not found at {}. Run `make build` first.",
                 bin.display()
             );
         }
@@ -1383,11 +1383,11 @@ gateways:
         cmd.env("TUN_LOCK_DIR", &lock_dir);
         let (child, log, log_tasks) = spawn_with_log_capture(cmd);
 
-        // The tun's own "connected to ngx ... over <transport>" log is
+        // The tun's own "connected to front ... over <transport>" log is
         // the cleanest readiness signal — it fires AFTER the
         // transport session is up (the WebSocket upgrade succeeded, or
         // the QUIC handshake and the AUTH control line both went
-        // through). Earlier we waited for "connected to ngx", which
+        // through). Earlier we waited for "connected to front", which
         // fires after the TCP/WS handshake but before the yamux
         // open-stream exchange — on cold CI runners that gap is
         // enough for the test's first request to race ahead and hit
@@ -1409,16 +1409,16 @@ gateways:
         // observed warm-cache local finish of <1s.
         let deadline = Instant::now() + Duration::from_secs(15);
         // One session per entry: the tun is ready when every entry
-        // has logged its own "connected to ngx".
+        // has logged its own "connected to front".
         let wanted = gateways.len();
         loop {
             let log_s = String::from_utf8_lossy(&log.lock().unwrap()).into_owned();
-            if log_s.matches("connected to ngx").count() >= wanted {
+            if log_s.matches("connected to front").count() >= wanted {
                 break;
             }
             // Legacy fallback for older tun builds that don't log the
-            // "connected to ngx" marker. Keep this so a freshly-built
-            // test crate running against an old `bin/pangolin-tun` still
+            // "connected to front" marker. Keep this so a freshly-built
+            // test crate running against an old `bin/kyno-tun` still
             // finds the tun ready.
             if log_s.contains("yamux session live") {
                 break;
@@ -1456,7 +1456,7 @@ gateways:
 
 impl Drop for TunProcess {
     fn drop(&mut self) {
-        // Same rationale as NgxProcess::drop: abort the detached
+        // Same rationale as FrontProcess::drop: abort the detached
         // log-reader tasks so they don't keep the runtime alive after
         // we kill the child.
         for h in self.log_tasks.drain(..) {

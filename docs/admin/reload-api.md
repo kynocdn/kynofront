@@ -13,7 +13,7 @@ Call this endpoint after you change the database out-of-band:
 
 ## Why it exists
 
-`pangolin-ngx` loads its configuration from the database into an in-memory index (`App.indexes`) at startup, and serves every request from that index. All Admin UI mutations call `reload_indexes()` automatically so the in-memory copy stays in sync. Direct database edits do not, so the in-memory index silently goes stale until the next restart. `/api/reload` is the explicit "I just changed the DB out-of-band" hook.
+`kyno-front` loads its configuration from the database into an in-memory index (`App.indexes`) at startup, and serves every request from that index. All Admin UI mutations call `reload_indexes()` automatically so the in-memory copy stays in sync. Direct database edits do not, so the in-memory index silently goes stale until the next restart. `/api/reload` is the explicit "I just changed the DB out-of-band" hook.
 
 ## Usage
 
@@ -82,7 +82,7 @@ curl -b cookies.txt -X POST "http://127.0.0.1:9081/api/reload?_csrf=$CSRF"
 
 - Route definition: `crates/admin/src/lib.rs:225`
 - Handler: `crates/admin/src/routes/system.rs`
-- Core logic: `crates/pangolin-core/src/app.rs:218` (`reload_indexes()`)
+- Core logic: `crates/kyno-core/src/app.rs:218` (`reload_indexes()`)
 
 ## What gets reloaded
 
@@ -112,7 +112,7 @@ After the reload, `dns_change_notify` fires, so the ACME background task picks u
 | -------- | ---- | ---- |
 | **`POST /api/reload`** | No restart, fast, scriptable | Needs auth + CSRF token |
 | **Re-save via Admin UI** | Simplest, auto-fires the reload | Manual, one resource at a time |
-| **Restart `pangolin-ngx`** | Most thorough, no auth needed | Drops all connections, longer recovery |
+| **Restart `kyno-front`** | Most thorough, no auth needed | Drops all connections, longer recovery |
 
 ## Possible future additions
 

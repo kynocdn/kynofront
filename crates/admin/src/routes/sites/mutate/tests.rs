@@ -1,6 +1,6 @@
 use super::*;
-use pangolin_core::CertManager;
-use pangolin_core::config::Config;
+use kyno_core::CertManager;
+use kyno_core::config::Config;
 use std::collections::BTreeSet;
 use tempfile::TempDir;
 
@@ -60,7 +60,7 @@ async fn sixteen_concurrent_site_writes_all_land() {
         );
     }
     let sites = app
-        .with_db(pangolin_core::db::list_sites)
+        .with_db(kyno_core::db::list_sites)
         .await
         .expect("the query ran")
         .expect("the rows were read");
@@ -82,7 +82,7 @@ async fn the_checked_boxes_are_saved_as_the_site_list() {
     assert_eq!(resp.status().as_u16(), 302);
 
     let stored = app
-        .with_db(|db| pangolin_core::db::get_site_rate_limit_bots(db, "a"))
+        .with_db(|db| kyno_core::db::get_site_rate_limit_bots(db, "a"))
         .await
         .expect("the query ran")
         .expect("the rows were read");
@@ -116,7 +116,7 @@ async fn a_submission_without_the_list_keeps_the_stored_list() {
     assert_eq!(resp.status().as_u16(), 302);
 
     let stored = app
-        .with_db(|db| pangolin_core::db::get_site_rate_limit_bots(db, "a"))
+        .with_db(|db| kyno_core::db::get_site_rate_limit_bots(db, "a"))
         .await
         .expect("the query ran")
         .expect("the rows were read");
@@ -149,7 +149,7 @@ async fn unchecking_every_box_empties_the_list() {
     assert_eq!(resp.status().as_u16(), 302);
 
     let stored = app
-        .with_db(|db| pangolin_core::db::get_site_rate_limit_bots(db, "a"))
+        .with_db(|db| kyno_core::db::get_site_rate_limit_bots(db, "a"))
         .await
         .expect("the query ran")
         .expect("the rows were read");
@@ -193,7 +193,7 @@ async fn a_stored_id_the_form_cannot_show_survives_a_save() {
         let bots = ["gptbot".to_string(), "my.bot".to_string()]
             .into_iter()
             .collect::<BTreeSet<String>>();
-        app.with_db_res(move |db| pangolin_core::db::set_site_rate_limit_bots(db, "a", &bots))
+        app.with_db_res(move |db| kyno_core::db::set_site_rate_limit_bots(db, "a", &bots))
             .await
             .expect("the write ran");
     }
@@ -211,7 +211,7 @@ async fn a_stored_id_the_form_cannot_show_survives_a_save() {
     assert_eq!(resp.status().as_u16(), 302);
 
     let stored = app
-        .with_db(|db| pangolin_core::db::get_site_rate_limit_bots(db, "a"))
+        .with_db(|db| kyno_core::db::get_site_rate_limit_bots(db, "a"))
         .await
         .expect("the query ran")
         .expect("the rows were read");

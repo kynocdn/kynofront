@@ -1,9 +1,9 @@
-# Pangolin integration test checklist
+# KynoFront integration test checklist
 
 > Last updated: 2026-06-07
 > Status as of that date: 65 of 65 core and end-to-end integration tests complete; four end-to-end tests added that run the binaries.
 > Run with: `cargo test --features integration --workspace`
-> Real-binary tests require: `make build` (or `cargo build --release -p ngx -p tun`)
+> Real-binary tests require: `make build` (or `cargo build --release -p front -p tun`)
 
 ---
 
@@ -34,7 +34,7 @@
 - [x] `direct_path_prefix` — backend `/api` prefix routing
 
 ### Tunnel Path — Unit (5)
-- [x] `tunnel_basic` — WS round-trip via MockNgx
+- [x] `tunnel_basic` — WS round-trip via MockFront
 - [x] `tunnel_offline` — connection refused to offline server
 - [x] `tunnel_concurrent` — two concurrent WS frames
 - [x] `tunnel_multi` — 5 frames from 2 sites via same WS
@@ -100,25 +100,25 @@
 - [x] `e2e_direct_http_post` — POST with JSON body → 200 + echoed
 - [x] `e2e_direct_http_404` — GET with unknown domain → 404
 
-### ACME — ngx crate (2)
+### ACME — front crate (2)
 - [x] `cert_manager_resolve_existing` — resolve existing cert from disk
 - [x] `acme_issue_certificate` — issue cert via Pebble ACME
 
 ---
 
-## Missing — E2E with Live ngx (1 test)
+## Missing — E2E with Live front (1 test)
 
 ### Static File E2E (2)
 - [x] `e2e_direct_static_file` — GET `/index.html` → TCP proxy → `file:///tmp/static` → 200
 - [x] `e2e_direct_static_file_not_found` — file not found → 404
 
 ### Tunnel E2E (1)
-- [x] `e2e_tunnel_full` — ngx WS tunnel + tun client + backend → 200
+- [x] `e2e_tunnel_full` — front WS tunnel + tun client + backend → 200
   - Implemented as `real_e2e_tunnel_full` in `tests/src/real_e2e.rs`,
-    launching real `pangolin-ngx` + `pangolin-tun` binaries via the
+    launching real `kyno-front` + `kyno-tun` binaries via the
     `harness` module.
   - tunnel.rs `validate_token()` checks expiry, returns 401
-  - MockNgx doesn't do token validation; needs tunnel server + tun client
+  - MockFront doesn't do token validation; needs tunnel server + tun client
 
 ---
 
@@ -129,21 +129,21 @@
 - `e2e_direct_static_file_not_found` — missing file → 404
 
 ### Phase B: Tunnel E2E ✅
-- `e2e_tunnel_full` — ngx WS tunnel + tun client + backend → 200
+- `e2e_tunnel_full` — front WS tunnel + tun client + backend → 200
 - `validate_token_expired_active` — tunnel auth with expired token → 401
-  - proxy_tunnel (5 tests) already cover tun client + MockNgx WS at unit level
+  - proxy_tunnel (5 tests) already cover tun client + MockFront WS at unit level
   - Full E2E requires real proxy + tunnel + backend running
 
 ### Phase C: Real-binary e2e (production-like) ✅ (2026-06-07)
-- `tests/src/harness.rs` — RAII wrappers (`NgxProcess`, `TunProcess`)
-  that spawn real `pangolin-ngx` and `pangolin-tun` subprocesses with
+- `tests/src/harness.rs` — RAII wrappers (`FrontProcess`, `TunProcess`)
+  that spawn real `kyno-front` and `kyno-tun` subprocesses with
   per-test ports, per-test certs, and per-test config.
 - `tests/src/real_e2e.rs` — 3 tests (the JSON API `real_e2e_admin_endpoint`
-  test was removed along with `crates/ngx/src/admin_api.rs` in the
+  test was removed along with `crates/front/src/admin_api.rs` in the
   dashboard URL refactor, see issue #31):
   - [x] `real_e2e_static_file` — `file:///` backend serves a static
     file through the real proxy
-  - [x] `real_e2e_tunnel_full` — real `ngx` + real `tun` + mock HTTP
+  - [x] `real_e2e_tunnel_full` — real `front` + real `tun` + mock HTTP
     backend; GET through the tunnel returns the backend's response
   - [x] `real_e2e_tunnel_token_rejected` — `tun` with an expired token
     fails auth and the connection is closed
@@ -154,16 +154,16 @@
 
 | Component | Port | Role |
 |-----------|------|------|
-| ngx (test) | dynamic | Test proxy instance |
+| front (test) | dynamic | Test proxy instance |
 | mock backend HTTP | dynamic | Simple HTTP server for E2E |
-| static file dir | /tmp/pangolin-test-static | Static files for file:/// tests |
+| static file dir | /tmp/kynofront-test-static | Static files for file:/// tests |
 | Pebble ACME | 14000 | ACME test CA (via podman) |
 
 ## Running Tests
 
 ```bash
 cargo test --features integration --workspace
-cargo test --features integration -p pangolin-integration-tests e2e
+cargo test --features integration -p kyno-integration-tests e2e
 ```
 
 

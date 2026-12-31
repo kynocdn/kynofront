@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site};
 use reqwest::Client;
 use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use crate::admin_harness::AdminClient;
-use crate::harness::{NgxProcess, init_pangolin_db, raw_request};
+use crate::harness::{FrontProcess, init_kynofront_db, raw_request};
 
 fn seed_site(conn: &Connection, name: &str, backend: &str) {
     let now = Utc::now();
@@ -101,13 +101,13 @@ impl MockHttpBackend {
 
 #[tokio::test]
 async fn traffic_admin_page_requires_auth() {
-    let _ngx = NgxProcess::start(init_pangolin_db).await;
+    let _front = FrontProcess::start(init_kynofront_db).await;
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let resp = client
-        .get(&format!("http://127.0.0.1:{}/traffic", _ngx.admin_port))
+        .get(&format!("http://127.0.0.1:{}/traffic", _front.admin_port))
         .send()
         .await
         .expect("GET /traffic");
@@ -122,8 +122,8 @@ async fn traffic_admin_page_requires_auth() {
 
 #[tokio::test]
 async fn traffic_admin_page_renders() {
-    let _ngx = NgxProcess::start(init_pangolin_db).await;
-    let client = AdminClient::new(&_ngx);
+    let _front = FrontProcess::start(init_kynofront_db).await;
+    let client = AdminClient::new(&_front);
     client.login("admin", "admin").await.expect("login");
     let resp = client.get("/traffic").await.expect("GET /traffic");
     assert_eq!(resp.status().as_u16(), 200);
@@ -138,8 +138,8 @@ async fn traffic_admin_page_renders() {
 #[tokio::test]
 async fn traffic_kpis_count_proxied_request() {
     let backend = MockHttpBackend::start().await;
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).unwrap();
         seed_site(&conn, "web", &format!("http://{}", backend.addr));
         seed_domain(&conn, "traffic.test", "web");
@@ -147,7 +147,7 @@ async fn traffic_kpis_count_proxied_request() {
     .await;
 
     let (status, _) = raw_request(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "traffic.test",
         "GET",
         "/hello",
@@ -156,7 +156,7 @@ async fn traffic_kpis_count_proxied_request() {
     .await;
     assert_eq!(status, 200, "proxied GET must succeed");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let mut saw = false;

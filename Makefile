@@ -1,11 +1,11 @@
-# Pangolin Makefile
+# KynoFront Makefile
 # Local development + Docker build + Ansible deploy
 
 CARGO := cargo
 RUSTUP := rustup
 TOOLCHAIN := 1.96
 
-APP_NAME := pangolin
+APP_NAME := kynofront
 
 # ── .env auto-loading ────────────────────────────────────────────────────
 # `.env` is git-ignored; `.env.example` is the tracked template.
@@ -14,16 +14,16 @@ APP_NAME := pangolin
 # with its compiled-in defaults. Copy `.env` only when you actually
 # want to override a value.
 #
-# `make start-ngx` does **not** read `.env`: the development gateway
-# runs with the repository's own `ngx.yml` (ports 8000 / 8443, the dev
+# `make start-front` does **not** read `.env`: the development gateway
+# runs with the repository's own `front.yml` (ports 8000 / 8443, the dev
 # log level). A `.env` written for a deployment carries the production
-# values (`NGX_ADDR__HTTP=0.0.0.0:80`), and sourcing it made a
+# values (`FRONT_ADDR__HTTP=0.0.0.0:80`), and sourcing it made a
 # non-root development run fail to bind a privileged port.
 #
 # Two layers of integration:
 #
 #   (a) `include $(ENV_FILE)` — make itself parses the file, so
-#       `$(ngx_admin_password)` works in any recipe line below.
+#       `$(front_admin_password)` works in any recipe line below.
 #       This is for *make-level* expansion only (currently unused
 #       in recipes, but keeps `.env` discoverable from `make -p`).
 #
@@ -31,7 +31,7 @@ APP_NAME := pangolin
 #       sources the env file in a subshell so every var reaches the
 #       subprocess. Ansible picks them up automatically (host facts
 #       from env), and the Rust binaries pick them up via their
-#       existing `NGX_*` / `TUN_*` env-override layer (see the mapping
+#       existing `FRONT_*` / `TUN_*` env-override layer (see the mapping
 #       table in `.env.example`).
 #
 # At the *make* level an already-exported shell var wins over `.env`
@@ -75,7 +75,7 @@ export
 unexport PLAY_TUN_CONFIG_ORIGIN PLAY_TUN_CONFIG_ENV
 endif
 
-# Soft notice when `.env` is missing. Non-fatal — `make start-ngx`
+# Soft notice when `.env` is missing. Non-fatal — `make start-front`
 # continues with the binary's compiled-in defaults. Operators who
 # want to override a value copy `.env.example` to `.env` and edit.
 warn-env-fallback:
@@ -83,22 +83,22 @@ warn-env-fallback:
 		echo "  ℹ no .env found; using binary defaults (cp .env.example .env to override)" >&2; \
 	fi
 
-.PHONY: help setup build build-ngx build-tun build-dist build-debug build-css build-ui dev-ui download-ui-tools purge-ui-cache warn-env-fallback clean lint test test-js test-e2e fmt fmt-check clippy ci ci-full dist container-build init-data start-ngx start-tun stop-local-ngx install-ngx install-tun install-service stop stop-ngx stop-tun status-ngx status-tun env-show env-load play play-ngx play-tun play-ngx-qa cargo-mirror cargo-mirror-off bench
+.PHONY: help setup build build-front build-tun build-dist build-debug build-css build-ui dev-ui download-ui-tools purge-ui-cache warn-env-fallback clean lint test test-js test-e2e fmt fmt-check clippy ci ci-full dist container-build init-data start-front start-tun stop-local-front install-front install-tun install-service stop stop-front stop-tun status-front status-tun env-show env-load play play-front play-tun play-front-qa cargo-mirror cargo-mirror-off bench
 
 help:
 	@echo "=== Config ==="
 	@echo "  make env-show      # Print vars loaded from .env (or show .env.example template if .env missing)"
 	@echo ""
 	@echo "=== Build ==="
-	@echo "  make build         # Local build ngx + tun (release; unstyled UI unless build-ui run)"
-	@echo "  make build-ngx     # Local build ngx only"
+	@echo "  make build         # Local build front + tun (release; unstyled UI unless build-ui run)"
+	@echo "  make build-front     # Local build front only"
 	@echo "  make build-tun     # Local build tun only"
 	@echo "  make build-css     # Minify assets/tailwindcss.css → assets/app.css"
 	@echo "  make build-ui      # Opt-in: unminified admin CSS (dev watch input)"
 	@echo "  make dev-ui        # Opt-in: watch templates + assets, rebuild UI on save"
 	@echo "  make build-dist    # Docker build (UI minified in-container), export to build/output/"
 	@echo "  make dist          # Same as build-dist"
-	@echo "  make container-build # Runtime images (pangolin-ngx:local, pangolin-tun:local) from the release binaries"
+	@echo "  make container-build # Runtime images (kyno-front:local, kyno-tun:local) from the release binaries"
 	@echo "  make purge-ui-cache # Wipe the system UI-tools cache (re-download on next build-ui)"
 	@echo ""
 	@echo "=== Cargo ==="
@@ -108,20 +108,20 @@ help:
 	@echo "=== Local Run ==="
 	@echo "  make init-data     # Write 7 days of bot JSONL under ./logs/bots (History / Stats)"
 	@echo "  make bench         # Reproducible data-plane load-test baseline (needs oha or wrk)"
-	@echo "  make start-ngx     # build-css, build ngx, fixture logs, stop previous, run"
-	@echo "  make start-tun     # Build + run ./bin/pangolin-tun (foreground, no sudo)"
-	@echo "  make install-ngx   # Install + start ngx as systemd service (sudo)"
+	@echo "  make start-front     # build-css, build front, fixture logs, stop previous, run"
+	@echo "  make start-tun     # Build + run ./bin/kyno-tun (foreground, no sudo)"
+	@echo "  make install-front   # Install + start front as systemd service (sudo)"
 	@echo "  make install-tun   # Install + start tun as systemd service (sudo)"
-	@echo "  make stop          # Stop dev-mode processes holding pangolin ports (lsof, SIGTERM→SIGKILL)"
-	@echo "  make stop-ngx      # Stop ngx systemd service"
+	@echo "  make stop          # Stop dev-mode processes holding kynofront ports (lsof, SIGTERM→SIGKILL)"
+	@echo "  make stop-front      # Stop front systemd service"
 	@echo "  make stop-tun      # Stop tun systemd service"
-	@echo "  make status-ngx    # Check ngx systemd status"
+	@echo "  make status-front    # Check front systemd status"
 	@echo "  make status-tun    # Check tun systemd status"
 	@echo ""
 	@echo "=== Deploy ==="
-	@echo "  make play          # Deploy ngx + tun"
-	@echo "  make play-ngx      # Deploy ngx to [ngx] hosts"
-	@echo "  make play-ngx-qa   # Deploy ngx to the QA host only (sh-ali)"
+	@echo "  make play          # Deploy front + tun"
+	@echo "  make play-front      # Deploy front to [front] hosts"
+	@echo "  make play-front-qa   # Deploy front to the QA host only (sh-ali)"
 	@echo "  make play-tun      # Deploy tun to [tun] hosts (PLAY_TUN_CONFIG=skip keeps the remote tun.yml)"
 	@echo ""
 	@echo "=== Development ==="
@@ -157,10 +157,10 @@ ASSETS_DIR        := ./assets
 TAILWIND_INPUT    := $(ASSETS_DIR)/tailwindcss.css
 TAILWIND_OUTPUT   := $(ASSETS_DIR)/app.css
 
-# Output binary basenames (built from cargo crates `ngx` and `tun`).
+# Output binary basenames (built from cargo crates `front` and `tun`).
 # Single source of truth so `clean` doesn't silently rot when a new
 # binary is added — append to this list and the cargo `-p` flags below.
-BINS := pangolin-ngx pangolin-tun
+BINS := kyno-front kyno-tun
 
 # Shared curl flags for the two UI tool downloads: fail on HTTP error
 # (-f), follow redirects (-L, GitHub release URL → release-assets
@@ -171,9 +171,9 @@ CURL_FLAGS := -fL --progress-bar -C -
 # ── UI tool cache (3-tier pattern, mirrors xun-web) ──────────────────────────
 #
 # Tier 1 — system cache: one canonical copy per host per version, at
-#          `$(PANGOLIN_UI_CACHE)` (default `~/.cache/pangolin-ui-tools/`,
+#          `$(KYNO_FRONT_UI_CACHE)` (default `~/.cache/kynofront-ui-tools/`,
 #          override via env var). Downloaded once per (host × version),
-#          shared across every pangolin checkout on the host (multiple
+#          shared across every kynofront checkout on the host (multiple
 #          clones, worktrees, feature branches all reuse the same file).
 # Tier 2 — project-local symlink: `./bin/tailwindcss` and `./bin/esbuild`
 #          point at the tier-1 binary. Re-linked by `download-ui-tools`
@@ -188,10 +188,10 @@ CURL_FLAGS := -fL --progress-bar -C -
 # coexist. To roll forward, bump TAILWIND_VERSION / ESBUILD_VERSION;
 # old versions stay in the cache and can be purged with
 # `make purge-ui-cache`. To use a host-local cache, point
-# `PANGOLIN_UI_CACHE` at any writable dir (CI jobs sometimes set
+# `KYNO_FRONT_UI_CACHE` at any writable dir (CI jobs sometimes set
 # `$HOME` to a fresh path per build, in which case set the env var
-# explicitly to a stable location like `/opt/pangolin-ui-tools`).
-PANGOLIN_UI_CACHE ?= $(HOME)/.cache/pangolin-ui-tools
+# explicitly to a stable location like `/opt/kynofront-ui-tools`).
+KYNO_FRONT_UI_CACHE ?= $(HOME)/.cache/kynofront-ui-tools
 
 TAILWIND_VERSION := 3.4.17
 ESBUILD_VERSION  := 0.28.0
@@ -200,7 +200,7 @@ ESBUILD_VERSION  := 0.28.0
 # first is required — without it the binary serves empty CSS/JS.
 #
 # Single cargo invocation for both binaries so the shared crates
-# (pangolin-core, admin, pingora, …) are compiled and linked exactly
+# (kyno-core, admin, pingora, …) are compiled and linked exactly
 # once, not twice. Two separate `cargo build` calls re-link every
 # shared crate.
 #
@@ -215,9 +215,9 @@ ESBUILD_VERSION  := 0.28.0
 # docs/development.md.
 build: build-css
 	mkdir -p $(OUT_DIR)
-	$(CARGO) build --release -p ngx -p tun
-	install -m 0755 $(CARGO_TARGET_DIR)/release/ngx $(OUT_DIR)/pangolin-ngx
-	install -m 0755 $(CARGO_TARGET_DIR)/release/tun $(OUT_DIR)/pangolin-tun
+	$(CARGO) build --release -p front -p tun
+	install -m 0755 $(CARGO_TARGET_DIR)/release/front $(OUT_DIR)/kyno-front
+	install -m 0755 $(CARGO_TARGET_DIR)/release/tun $(OUT_DIR)/kyno-tun
 
 # Individual binary targets for callers that want only one.  These
 # each run their own cargo invocation, so they re-link shared deps.
@@ -233,28 +233,28 @@ build: build-css
 # when the CSS changed. The touch is still needed for the one case
 # cargo cannot see: a `app.css` that did not exist when the admin
 # crate was compiled last is not in its dep-info.
-build-ngx: build-css
+build-front: build-css
 	mkdir -p $(OUT_DIR)
 	@if [ $(TAILWIND_OUTPUT) -nt crates/admin/src/assets.rs ]; then \
 		touch crates/admin/src/assets.rs; \
 	fi
-	$(CARGO) build --release -p ngx
-	install -m 0755 $(CARGO_TARGET_DIR)/release/ngx $(OUT_DIR)/pangolin-ngx
+	$(CARGO) build --release -p front
+	install -m 0755 $(CARGO_TARGET_DIR)/release/front $(OUT_DIR)/kyno-front
 
 build-tun:
 	mkdir -p $(OUT_DIR)
 	$(CARGO) build --release -p tun
-	install -m 0755 $(CARGO_TARGET_DIR)/release/tun $(OUT_DIR)/pangolin-tun
+	install -m 0755 $(CARGO_TARGET_DIR)/release/tun $(OUT_DIR)/kyno-tun
 
 # Reproducible data-plane load-test baseline (issue #324). The script
 # allocates its own temporary directory and ports, cleans up on exit, and
-# leaves the repository's ngx.yml / pangolin.db untouched. See
+# leaves the repository's front.yml / kynofront.db untouched. See
 # docs/development.md#load-testing.
 bench: build
 	sh scripts/bench.sh
 
 build-debug:
-	$(CARGO) build -p ngx -p tun
+	$(CARGO) build -p front -p tun
 
 # Download tailwindcss + esbuild CLIs to the system cache, then
 # symlink them into ./bin/. Mirrors the 3-tier pattern from
@@ -300,9 +300,9 @@ download-ui-tools:
 		echo "  ERROR: Unsupported OS: $$OS" >&2; \
 		exit 1; \
 	fi; \
-	TAILWIND_CACHE="$(PANGOLIN_UI_CACHE)/tailwindcss-v$(TAILWIND_VERSION)-$$TAILWIND_PLATFORM"; \
-	ESBUILD_CACHE="$(PANGOLIN_UI_CACHE)/esbuild-v$(ESBUILD_VERSION)-$${ESBUILD_PACKAGE#@esbuild/}"; \
-	mkdir -p "$(PANGOLIN_UI_CACHE)"; \
+	TAILWIND_CACHE="$(KYNO_FRONT_UI_CACHE)/tailwindcss-v$(TAILWIND_VERSION)-$$TAILWIND_PLATFORM"; \
+	ESBUILD_CACHE="$(KYNO_FRONT_UI_CACHE)/esbuild-v$(ESBUILD_VERSION)-$${ESBUILD_PACKAGE#@esbuild/}"; \
+	mkdir -p "$(KYNO_FRONT_UI_CACHE)"; \
 	TAILWIND_PATH=$$(command -v tailwindcss 2>/dev/null || true); \
 	if [ -x "$$TAILWIND_PATH" ]; then \
 		TAILWIND_BIN="$$TAILWIND_PATH"; \
@@ -362,8 +362,8 @@ download-ui-tools:
 # The output keeps its old mtime when Tailwind produced byte-identical
 # CSS.  Cargo tracks `assets/app.css` through the admin crate's
 # dep-info and compares mtimes, so rewriting the file with unchanged
-# content marks the admin crate dirty: every `make start-ngx` would
-# recompile `admin` and relink `ngx` for nothing.  The CSS is embedded
+# content marks the admin crate dirty: every `make start-front` would
+# recompile `admin` and relink `front` for nothing.  The CSS is embedded
 # at compile time, so a stale file here is a stale UI — the content
 # itself is never stale, only its timestamp is.
 build-css: download-ui-tools
@@ -406,7 +406,7 @@ build-ui: download-ui-tools
 dev-ui: download-ui-tools
 	bin/tailwindcss -i $(TAILWIND_INPUT) -o $(TAILWIND_OUTPUT) --watch
 
-# Wipe the system UI-tools cache (`$(PANGOLIN_UI_CACHE)`). Use
+# Wipe the system UI-tools cache (`$(KYNO_FRONT_UI_CACHE)`). Use
 # after a version bump or when an old binary is suspected
 # corrupted. Re-running `download-ui-tools` after this
 # re-downloads both CLIs from upstream — subsequent runs use
@@ -414,8 +414,8 @@ dev-ui: download-ui-tools
 # (they're re-linked on the next `download-ui-tools` run if
 # their cache target disappears).
 purge-ui-cache:
-	@echo "Removing UI tools cache at $(PANGOLIN_UI_CACHE)..."
-	@rm -rf $(PANGOLIN_UI_CACHE)
+	@echo "Removing UI tools cache at $(KYNO_FRONT_UI_CACHE)..."
+	@rm -rf $(KYNO_FRONT_UI_CACHE)
 	@echo "  done. Next `make build-ui` will re-download."
 
 # Base image (`docker.io/imlangzi/yaitoo:rust-npm`) is a pre-built shared
@@ -429,7 +429,7 @@ purge-ui-cache:
 # does NOT depend on `build-ui` either — there's no need to download the
 # tailwindcss CLI onto the host just to build a self-contained image.
 # The host-side UI build is only needed when producing a local binary
-# (see `build`, `build-ngx`).
+# (see `build`, `build-front`).
 build-dist: dist
 
 dist:
@@ -437,8 +437,8 @@ dist:
 
 # ── Runtime container images ────────────────────────────────────────────────
 #
-# The two images the release publishes to GHCR — `pangolin-ngx` and
-# `pangolin-tun` — built locally out of the release binaries.  The
+# The two images the release publishes to GHCR — `kyno-front` and
+# `kyno-tun` — built locally out of the release binaries.  The
 # binary is *assembled* into the image and never compiled inside it:
 # the image has to carry the same bytes as the GitHub Release assets,
 # and the image in `build/docker/dist.dockerfile` is compiled with a
@@ -467,10 +467,10 @@ endif
 
 container-build:
 	sh packaging/container/stage.sh --bin-dir $(CONTAINER_BIN_DIR) --out-dir $(CONTAINER_STAGE_DIR)
-	docker build --file packaging/container/runtime.dockerfile --target ngx \
-		--tag pangolin-ngx:$(CONTAINER_TAG) $(CONTAINER_STAGE_DIR)
+	docker build --file packaging/container/runtime.dockerfile --target front \
+		--tag kyno-front:$(CONTAINER_TAG) $(CONTAINER_STAGE_DIR)
 	docker build --file packaging/container/runtime.dockerfile --target tun \
-		--tag pangolin-tun:$(CONTAINER_TAG) $(CONTAINER_STAGE_DIR)
+		--tag kyno-tun:$(CONTAINER_TAG) $(CONTAINER_STAGE_DIR)
 
 # ── Host-side crates.io mirror ─────────────────────────────────────────────
 #
@@ -525,8 +525,8 @@ test-js:
 	fi; \
 	node --test tests/js/*.test.js
 
-# Real-binary e2e tests require the ngx + tun binaries at
-# target/release/{ngx,tun}, so depend on `build` to ensure they exist.
+# Real-binary e2e tests require the front + tun binaries at
+# target/release/{front,tun}, so depend on `build` to ensure they exist.
 # The 65 lib-level tests under tests/src/* still run (and dominate the
 # test count); the new real-binary tests live in tests/src/real_e2e.rs
 # and only run when both binaries are present.
@@ -540,7 +540,7 @@ test-e2e: build
 	$(CARGO) test --workspace --features integration
 
 test-admin-e2e: build
-	$(CARGO) test -p pangolin-integration-tests --features integration admin_ui_e2e
+	$(CARGO) test -p kyno-integration-tests --features integration admin_ui_e2e
 
 lint: fmt-check clippy test test-js
 	@echo "✓ all checks passed"
@@ -553,13 +553,13 @@ ci-full: fmt-check clippy test test-e2e build build-dist
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
 
-play: play-ngx play-tun
+play: play-front play-tun
 
 # The `vars:` block of each playbook bridges `.env` into the
-# lowercase `ngx_*` / `tun_*` names the templates expect, with
+# lowercase `front_*` / `tun_*` names the templates expect, with
 # `lookup('env', …)` — Ansible does not put the controller's
 # environment into the template namespace on its own (see the
-# `vars:` comment in `deploy/playbooks/ngx.yml`). The bridge is the
+# `vars:` comment in `deploy/playbooks/front.yml`). The bridge is the
 # only place that knows about the casing mismatch, so
 # `deploy/playbooks/hosts` stays as it is.
 #
@@ -573,27 +573,27 @@ play: play-ngx play-tun
 # subsequently-defined variable in the ansible-playbook process as
 # auto-exported too. The final `&&` chain runs ansible-playbook
 # *after* the subshell exits and we've `cd`'d into the playbooks dir.
-play-ngx: warn-env-fallback
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./ngx.yml -i hosts
+play-front: warn-env-fallback
+	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts
 
-# Single-host variant of `play-ngx` for the QA / staging slot.
+# Single-host variant of `play-front` for the QA / staging slot.
 # Same playbook, just limited to one host via ansible's
 # `--limit` — reuses the role's templates and task graph so the
 # single-host path can't drift from the all-hosts path.
 #
 # The limit string is the inventory hostname (the leftmost
-# token on the `[ngx]` line), not `ansible_host` — `--limit`
+# token on the `[front]` line), not `ansible_host` — `--limit`
 # matches inventory names, not connection targets. The Makefile
 # target name is the *role* ("qa") while the limit is the
 # underlying *host* ("sh-ali") — the two are intentionally
 # decoupled so swapping the host behind the qa role (e.g.
 # standing up a fresh ECS for QA) is a one-line Makefile edit
 # with no inventory churn.
-play-ngx-qa: warn-env-fallback
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./ngx.yml -i hosts --limit sh-ali
+play-front-qa: warn-env-fallback
+	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts --limit sh-ali
 
 # `PLAY_TUN_CONFIG` decides what `make play-tun` does with the remote
-# `/usr/local/pangolin/tun.yml`:
+# `/usr/local/kynofront/tun.yml`:
 #
 #   deploy  re-render it from the `.env` bridge (the default)
 #   skip    leave the file on the host exactly as it is
@@ -623,7 +623,7 @@ unexport play_tun_config_value play_tun_config_deploy play_tun_config_skip play_
 # before `ansible-playbook` is reached, and never reaches a shell.
 play-tun: warn-env-fallback
 	@if [ "$(play_tun_upload_config)" = false ]; then \
-		echo "  ⚠ PLAY_TUN_CONFIG=skip — keeping the remote /usr/local/pangolin/tun.yml" >&2; \
+		echo "  ⚠ PLAY_TUN_CONFIG=skip — keeping the remote /usr/local/kynofront/tun.yml" >&2; \
 	fi
 	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./tun.yml -i hosts -e tun_config_upload=$(play_tun_upload_config)
 
@@ -631,29 +631,29 @@ play-tun: warn-env-fallback
 # Run the locally-built binary directly. Foreground — Ctrl-C to stop.
 # No sudo, no systemd. For a daemon-mode install see install-* below.
 
-# `ENV_LOAD` sources .env so every `ngx_*` / `tun_*` value reaches the
-# binary as a `NGX_*` / `TUN_*` env var (binary reads via figment —
-# see ngx.yml / tun.yml header comments for the env-var schema).
+# `ENV_LOAD` sources .env so every `front_*` / `tun_*` value reaches the
+# binary as a `FRONT_*` / `TUN_*` env var (binary reads via figment —
+# see front.yml / tun.yml header comments for the env-var schema).
 #
-# `stop-local-ngx` runs in the recipe, after `build-ngx`. The previous
+# `stop-local-front` runs in the recipe, after `build-front`. The previous
 # process keeps the ports through the compile, then we signal it and
 # exec. Stopping first would leave the ports empty for the whole build,
-# and a leftover `pangolin-ngx` makes the new process exit on
+# and a leftover `kyno-front` makes the new process exit on
 # EADDRINUSE.
 #
 # `init-data` runs after the build and before the old process is
 # stopped. It rewrites the last 7 UTC bot JSONL files so History and
 # Stats have pages, hosts, and a trend on a fresh start. A cargo
-# invocation here would race `build-ngx` if it were a prerequisite.
-# The development gateway runs with the repository's own `ngx.yml`, so
+# invocation here would race `build-front` if it were a prerequisite.
+# The development gateway runs with the repository's own `front.yml`, so
 # `warn-env-fallback` is not a prerequisite here: this target does not
 # read `.env` at all. A `.env` written for a deployment carries the
 # production ports, and sourcing it made a non-root development run
 # fail to bind a privileged port.
-start-ngx: build-css build-ngx
+start-front: build-css build-front
 	@$(MAKE) --no-print-directory init-data
-	@$(MAKE) --no-print-directory stop-local-ngx
-	./bin/pangolin-ngx
+	@$(MAKE) --no-print-directory stop-local-front
+	./bin/kyno-front
 
 # Dev bot logs for History and Stats. Overwrites
 # `./logs/bots/bot-<today>.jsonl` and the six UTC days before it.
@@ -663,7 +663,7 @@ start-ngx: build-css build-ngx
 #
 # `BOT_LOG_DIR` defaults to `./logs/bots` — the same path the
 # binary defaults to (`log.bot.dir`). Operators who point the
-# binary at a non-default path via `NGX_LOG__BOT__DIR` should set
+# binary at a non-default path via `FRONT_LOG__BOT__DIR` should set
 # `BOT_LOG_DIR` to the same value (the Makefile does not auto-read
 # it because the binary is launched as a subshell and the var is
 # not always exported).
@@ -676,18 +676,18 @@ start-ngx: build-css build-ngx
 # full heuristic.
 BOT_LOG_DIR ?= ./logs/bots
 init-data:
-	$(CARGO) run --release -p pangolin-core --example init_bot_logs -- --dir $(BOT_LOG_DIR) --force
+	$(CARGO) run --release -p kyno-core --example init_bot_logs -- --dir $(BOT_LOG_DIR) --force
 
-# Stop a foreground `pangolin-ngx` left by a previous `make start-ngx`.
+# Stop a foreground `kyno-front` left by a previous `make start-front`.
 # Matches the executable name only, so a different program listening on
 # 8000 or 9081 is left alone. No matching process is success.
 # SIGTERM, then SIGKILL after $(STOP_TIMEOUT)s.
-stop-local-ngx:
-	@PIDS=$$(pgrep -x pangolin-ngx || true); \
+stop-local-front:
+	@PIDS=$$(pgrep -x kyno-front || true); \
 	if [ -z "$$PIDS" ]; then \
 		exit 0; \
 	fi; \
-	echo "Stopping previous pangolin-ngx ($$PIDS)"; \
+	echo "Stopping previous kyno-front ($$PIDS)"; \
 	echo "$$PIDS" | xargs -r kill 2>/dev/null || true; \
 	i=0; \
 	alive="$$PIDS"; \
@@ -697,7 +697,7 @@ stop-local-ngx:
 			if kill -0 $$pid 2>/dev/null; then alive="$$alive $$pid"; fi; \
 		done; \
 		if [ -z "$$alive" ]; then \
-			echo "  ✓ previous pangolin-ngx stopped"; \
+			echo "  ✓ previous kyno-front stopped"; \
 			exit 0; \
 		fi; \
 		i=$$((i + 1)); \
@@ -711,13 +711,13 @@ stop-local-ngx:
 		if kill -0 $$pid 2>/dev/null; then still="$$still $$pid"; fi; \
 	done; \
 	if [ -n "$$still" ]; then \
-		echo "pangolin-ngx still running:$$still" >&2; \
+		echo "kyno-front still running:$$still" >&2; \
 		exit 1; \
 	fi; \
-	echo "  ✓ previous pangolin-ngx killed"
+	echo "  ✓ previous kyno-front killed"
 
 start-tun: build-tun warn-env-fallback
-	$(ENV_LOAD) ./bin/pangolin-tun
+	$(ENV_LOAD) ./bin/kyno-tun
 
 # Debug helper: show which env vars are being injected. Useful for
 # "why isn't my .env value reaching the binary?" questions. With no
@@ -733,40 +733,40 @@ env-show: warn-env-fallback
 
 # ── Install as systemd service (needs sudo) ──────────────────────────────────
 
-install-ngx: build-ngx
-	$(MAKE) install-service SVC=ngx
+install-front: build-front
+	$(MAKE) install-service SVC=front
 
 install-tun: build-tun
 	$(MAKE) install-service SVC=tun
 
-# Parameterized installer: `make install-service SVC=ngx` copies the
+# Parameterized installer: `make install-service SVC=front` copies the
 # service file and restarts the matching systemd unit. Keeps
-# install-ngx / install-tun as one-liners and centralizes the steps
+# install-front / install-tun as one-liners and centralizes the steps
 # that always run together (daemon-reload, enable, restart).
 install-service:
-	@if [ -z "$(SVC)" ]; then echo "usage: make install-service SVC=ngx|tun" >&2; exit 2; fi
-	sudo cp ./deploy/playbooks/roles/$(SVC)/files/$(SVC).service /etc/systemd/system/pangolin-$(SVC).service
+	@if [ -z "$(SVC)" ]; then echo "usage: make install-service SVC=front|tun" >&2; exit 2; fi
+	sudo cp ./deploy/playbooks/roles/$(SVC)/files/$(SVC).service /etc/systemd/system/kyno-$(SVC).service
 	sudo systemctl daemon-reload
-	sudo systemctl enable pangolin-$(SVC)
-	sudo systemctl restart pangolin-$(SVC)
+	sudo systemctl enable kyno-$(SVC)
+	sudo systemctl restart kyno-$(SVC)
 	@echo "$(SVC) installed and started"
 
 # ── Stop / status (operates on the systemd service installed by install-*) ───
 
-stop-ngx:
-	sudo systemctl stop pangolin-ngx || true
-	@echo "ngx stopped"
+stop-front:
+	sudo systemctl stop kyno-front || true
+	@echo "front stopped"
 
 stop-tun:
-	sudo systemctl stop pangolin-tun || true
+	sudo systemctl stop kyno-tun || true
 	@echo "tun stopped"
 
-# Stop any pangolin processes holding the standard listener ports
-# (8080 / 8443 for ngx HTTP+HTTPS, 9001 for the tunnel WS endpoint,
+# Stop any kynofront processes holding the standard listener ports
+# (8080 / 8443 for front HTTP+HTTPS, 9001 for the tunnel WS endpoint,
 # 9081 for the admin UI). Detection is port-based — `lsof -ti
 # tcp:PORT -sTCP:LISTEN` — so:
-#   - We never accidentally kill a systemd-managed `pangolin-tun`
-#     or `pangolin-ngx` instance, which is what `stop-ngx` /
+#   - We never accidentally kill a systemd-managed `kyno-tun`
+#     or `kyno-front` instance, which is what `stop-front` /
 #     `stop-tun` are for (those use `sudo systemctl stop ...`).
 #   - We catch anything holding the ports, even if the binary was
 #     renamed or moved.
@@ -776,7 +776,7 @@ STOP_PORTS := 8000 8443 9001 9081
 STOP_TIMEOUT := 3
 
 stop:
-	@echo "Stopping processes holding pangolin ports ($(STOP_PORTS))..."
+	@echo "Stopping processes holding kynofront ports ($(STOP_PORTS))..."
 	@PIDS=""; \
 	for port in $(STOP_PORTS); do \
 		holders=$$(lsof -ti tcp:$$port -sTCP:LISTEN 2>/dev/null || true); \
@@ -803,8 +803,8 @@ stop:
 	fi; \
 	echo "  ✓ stopped"
 
-status-ngx:
-	@systemctl is-active pangolin-ngx || true
+status-front:
+	@systemctl is-active kyno-front || true
 
 status-tun:
-	@systemctl is-active pangolin-tun || true
+	@systemctl is-active kyno-tun || true

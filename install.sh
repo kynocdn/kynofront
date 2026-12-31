@@ -1,17 +1,17 @@
 #!/bin/sh
 #
-# One-line installer for one Pangolin component.  The gateway and the
+# One-line installer for one KynoFront component.  The gateway and the
 # tunnel node usually live on different hosts, so the installer installs
 # exactly one of them:
 #
-#   curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- ngx
-#   curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- tun
+#   curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- front
+#   curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- tun
 #
 # What it does, in order:
 #
 #   1. works out the platform (Linux / macOS, x86_64 / arm64), the
 #      version to install (the latest stable release unless
-#      PANGOLIN_VERSION pins one) and the component to install;
+#      KYNO_FRONT_VERSION pins one) and the component to install;
 #   2. downloads the release archive, the checksum file and the selected
 #      component's systemd unit — and verifies every one of them against
 #      SHA256SUMS.txt BEFORE touching the install directory, so a failed
@@ -20,7 +20,7 @@
 #      the selected component's binary (0755) and configuration (0600);
 #   4. for the gateway, rewrites the five gateway settings that have to
 #      change between a developer checkout and a production host;
-#   5. on Linux, creates the `pangolin` system user, installs the
+#   5. on Linux, creates the `kynofront` system user, installs the
 #      selected systemd unit and starts the gateway (the tunnel node is
 #      left stopped until its (name, token) row exists);
 #   6. prints what the operator still has to do.
@@ -31,39 +31,39 @@
 #
 # Environment variables (all optional except the component):
 #
-#   PANGOLIN_COMPONENT    what to install: `ngx` (gateway) or `tun`
+#   KYNO_FRONT_COMPONENT    what to install: `front` (gateway) or `tun`
 #                         (tunnel node).  Required unless passed as the
-#                         first argument (`sh -s -- ngx` / `sh -s -- tun`).
-#   PANGOLIN_VERSION      version to install, e.g. v0.3.0.  Unset means
+#                         first argument (`sh -s -- front` / `sh -s -- tun`).
+#   KYNO_FRONT_VERSION      version to install, e.g. v0.3.0.  Unset means
 #                         "the latest stable release".
-#   PANGOLIN_INSTALL_DIR  where the gateway is installed.
-#                         Default: /usr/local/pangolin
-#   PANGOLIN_BASE_URL     release download base.  The artefacts live at
-#                         $PANGOLIN_BASE_URL/$VERSION/<asset>.
-#                         Default: https://github.com/kynocdn/pangolin/releases/download
-#   PANGOLIN_LATEST_URL   where the latest version is resolved from.
-#                         Default: https://github.com/kynocdn/pangolin/releases/latest
-#   PANGOLIN_NO_SERVICE   set to 1 to skip the system user, the systemd
+#   KYNO_FRONT_INSTALL_DIR  where the gateway is installed.
+#                         Default: /usr/local/kynofront
+#   KYNO_FRONT_BASE_URL     release download base.  The artefacts live at
+#                         $KYNO_FRONT_BASE_URL/$VERSION/<asset>.
+#                         Default: https://github.com/kynocdn/kynofront/releases/download
+#   KYNO_FRONT_LATEST_URL   where the latest version is resolved from.
+#                         Default: https://github.com/kynocdn/kynofront/releases/latest
+#   KYNO_FRONT_NO_SERVICE   set to 1 to skip the system user, the systemd
 #                         units and every systemctl call.
-#   PANGOLIN_SYSTEMD_DIR  where the systemd units are installed.
+#   KYNO_FRONT_SYSTEMD_DIR  where the systemd units are installed.
 #                         Default: /etc/systemd/system
 
 set -eu
 
 # ── configuration ───────────────────────────────────────────────────────────
 
-install_dir_default='/usr/local/pangolin'
-base_url_default='https://github.com/kynocdn/pangolin/releases/download'
-latest_url_default='https://github.com/kynocdn/pangolin/releases/latest'
+install_dir_default='/usr/local/kynofront'
+base_url_default='https://github.com/kynocdn/kynofront/releases/download'
+latest_url_default='https://github.com/kynocdn/kynofront/releases/latest'
 systemd_dir_default='/etc/systemd/system'
 
-component="${PANGOLIN_COMPONENT:-}"
-version="${PANGOLIN_VERSION:-}"
-install_dir="${PANGOLIN_INSTALL_DIR:-$install_dir_default}"
-base_url="${PANGOLIN_BASE_URL:-$base_url_default}"
-latest_url="${PANGOLIN_LATEST_URL:-$latest_url_default}"
-no_service="${PANGOLIN_NO_SERVICE:-}"
-systemd_dir="${PANGOLIN_SYSTEMD_DIR:-$systemd_dir_default}"
+component="${KYNO_FRONT_COMPONENT:-}"
+version="${KYNO_FRONT_VERSION:-}"
+install_dir="${KYNO_FRONT_INSTALL_DIR:-$install_dir_default}"
+base_url="${KYNO_FRONT_BASE_URL:-$base_url_default}"
+latest_url="${KYNO_FRONT_LATEST_URL:-$latest_url_default}"
+no_service="${KYNO_FRONT_NO_SERVICE:-}"
+systemd_dir="${KYNO_FRONT_SYSTEMD_DIR:-$systemd_dir_default}"
 
 # A trailing slash would leak into the systemd unit paths.
 case "$install_dir" in
@@ -75,7 +75,7 @@ case "$systemd_dir" in
     */) systemd_dir="${systemd_dir%/}" ;;
 esac
 
-# The gateway's own defaults in the shipped ngx.yml.  The installer
+# The gateway's own defaults in the shipped front.yml.  The installer
 # rewrites the two listen addresses and the log level; the tunnel port
 # is left alone and only reported in the summary.
 #
@@ -83,7 +83,7 @@ esac
 # fallbacks for a configuration that does not carry the key.
 admin_addr_default='0.0.0.0:9081'
 admin_user_default='admin'
-admin_password_default='pangolin'
+admin_password_default='kynofront'
 tunnel_addr_default='0.0.0.0:9001'
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -122,7 +122,7 @@ print_admin_warning() {
 WARNING: The default admin configuration is not for public access.
   * The admin UI listens on all interfaces (0.0.0.0:9081).
   * It uses plain HTTP, so credentials and session cookies are not encrypted.
-  * The installer sets the public default password "pangolin".
+  * The installer sets the public default password "kynofront".
     The release archive uses the public default "admin".
 Change the password and restrict `admin.addr` before exposing this host
 to an untrusted network.
@@ -157,10 +157,10 @@ config_value() {
 # The command that prints the whole install procedure — used when the
 # script cannot do it itself (no systemd) and on macOS.
 print_manual_start() {
-    if [ "$want_ngx" -eq 1 ]; then
+    if [ "$want_front" -eq 1 ]; then
         log ""
         log "Start the gateway manually:"
-        log "  cd $install_dir && ./pangolin-ngx --config $install_dir/ngx.yml"
+        log "  cd $install_dir && ./kyno-front --config $install_dir/front.yml"
         log ""
         log "The installed configuration binds $http_addr and $https_addr."
         if [ "$http_port" -lt 1024 ] 2>/dev/null; then
@@ -171,7 +171,7 @@ print_manual_start() {
     else
         log ""
         log "Start the tunnel client manually:"
-        log "  cd $install_dir && ./pangolin-tun --config $install_dir/tun.yml"
+        log "  cd $install_dir && ./kyno-tun --config $install_dir/tun.yml"
     fi
 }
 
@@ -179,15 +179,15 @@ print_manual_start() {
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        ngx|tun)
+        front|tun)
             if [ -n "$component" ] && [ "$component" != "$1" ]; then
-                die "conflicting components: PANGOLIN_COMPONENT=$component and argument $1"
+                die "conflicting components: KYNO_FRONT_COMPONENT=$component and argument $1"
             fi
             component="$1"
             shift
             ;;
         --component)
-            [ "$#" -ge 2 ] || die "--component needs a value (ngx or tun)"
+            [ "$#" -ge 2 ] || die "--component needs a value (front or tun)"
             component="$2"
             shift 2
             ;;
@@ -196,27 +196,27 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         -h|--help)
-            log "usage: install.sh ngx|tun"
-            log "  ngx  install the gateway (pangolin-ngx)"
-            log "  tun  install the tunnel node (pangolin-tun)"
+            log "usage: install.sh front|tun"
+            log "  front  install the gateway (kyno-front)"
+            log "  tun  install the tunnel node (kyno-tun)"
             exit 0
             ;;
         *)
-            die "unknown argument '$1' — usage: install.sh ngx|tun"
+            die "unknown argument '$1' — usage: install.sh front|tun"
             ;;
     esac
 done
 
 case "$component" in
-    ngx) want_ngx=1; want_tun=0 ;;
-    tun) want_ngx=0; want_tun=1 ;;
+    front) want_front=1; want_tun=0 ;;
+    tun) want_front=0; want_tun=1 ;;
     '')
-        die "choose what to install: ngx (gateway) or tun (tunnel node).
-  curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- ngx
-  curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- tun"
+        die "choose what to install: front (gateway) or tun (tunnel node).
+  curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- front
+  curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- tun"
         ;;
     *)
-        die "unknown component '$component' — choose ngx (gateway) or tun (tunnel node)"
+        die "unknown component '$component' — choose front (gateway) or tun (tunnel node)"
         ;;
 esac
 
@@ -224,12 +224,12 @@ esac
 
 unsupported_platform() {
     die "unsupported platform: $os_name/$arch_name
-Pangolin publishes one-line installers for these four platforms:
+KynoFront publishes one-line installers for these four platforms:
   linux_amd64   Linux   x86_64
   linux_arm64   Linux   aarch64
   macos_arm64   macOS   Apple Silicon
   macos_x64     macOS   Intel
-Install by hand instead: https://github.com/kynocdn/pangolin/blob/main/docs/getting-started.md"
+Install by hand instead: https://github.com/kynocdn/kynofront/blob/main/docs/getting-started.md"
 }
 
 os_name=$(uname -s 2>/dev/null || printf 'unknown')
@@ -266,17 +266,17 @@ command -v tar >/dev/null 2>&1 || die "tar is required — install tar and run t
 # that is not there.
 case "$install_dir" in
     /*) ;;
-    *) die "PANGOLIN_INSTALL_DIR must be an absolute path, got '$install_dir'" ;;
+    *) die "KYNO_FRONT_INSTALL_DIR must be an absolute path, got '$install_dir'" ;;
 esac
 
-if [ "$want_ngx" -eq 1 ]; then
+if [ "$want_front" -eq 1 ]; then
     print_admin_warning
 fi
 
 # ── the version ─────────────────────────────────────────────────────────────
 
 # A version is `v<something>`; the leading `v` is added when it is
-# missing so that `PANGOLIN_VERSION=0.3.0` and `PANGOLIN_VERSION=v0.3.0`
+# missing so that `KYNO_FRONT_VERSION=0.3.0` and `KYNO_FRONT_VERSION=v0.3.0`
 # mean the same thing.
 validate_version() {
     vv_tag="$1"
@@ -300,7 +300,7 @@ if [ -n "$version" ]; then
         v*) ;;
         *) version="v$version" ;;
     esac
-    validate_version "$version" "PANGOLIN_VERSION"
+    validate_version "$version" "KYNO_FRONT_VERSION"
 else
     # The `releases/latest` URL redirects to the tag page of the newest
     # stable release; the tag is the last path segment of the URL the
@@ -315,17 +315,17 @@ else
     validate_version "$version" "the latest release at $latest_url"
 fi
 
-archive_name="pangolin_${version}_${target}.tar.gz"
+archive_name="kynofront_${version}_${target}.tar.gz"
 archive_url="$base_url/$version/$archive_name"
 sums_name='SHA256SUMS.txt'
 sums_url="$base_url/$version/$sums_name"
-unit_ngx_name='pangolin-ngx.service'
-unit_tun_name='pangolin-tun.service'
-unit_ngx_url="$base_url/$version/$unit_ngx_name"
+unit_front_name='kyno-front.service'
+unit_tun_name='kyno-tun.service'
+unit_front_url="$base_url/$version/$unit_front_name"
 unit_tun_url="$base_url/$version/$unit_tun_name"
-if [ "$want_ngx" -eq 1 ]; then
-    unit_name="$unit_ngx_name"
-    unit_url="$unit_ngx_url"
+if [ "$want_front" -eq 1 ]; then
+    unit_name="$unit_front_name"
+    unit_url="$unit_front_url"
 else
     unit_name="$unit_tun_name"
     unit_url="$unit_tun_url"
@@ -366,15 +366,15 @@ service_is_planned() {
 if ! is_root; then
     if [ ! -w "$(install_dir_parent "$install_dir")" ]; then
         die "$install_dir is not writable by $(id -un 2>/dev/null || printf 'this user') — re-run with sudo:
-  curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- $component"
+  curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- $component"
     fi
     if service_is_planned; then
-        if [ "$want_ngx" -eq 1 ]; then
+        if [ "$want_front" -eq 1 ]; then
             die "installing the systemd unit and starting the gateway needs root — re-run with sudo:
-  curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- ngx"
+  curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- front"
         else
             die "installing the systemd unit needs root — re-run with sudo:
-  curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- tun"
+  curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- tun"
         fi
     fi
 fi
@@ -420,7 +420,7 @@ if ! fetch_optional "$unit_url" "$work_dir/$unit_name"; then
     die "release $version does not ship $unit_name — it predates the one-line installer.
 Only a release that ships the packaged configuration and the systemd units can be
 installed with it.  Install this one by hand:
-  https://github.com/kynocdn/pangolin/blob/main/docs/getting-started.md"
+  https://github.com/kynocdn/kynofront/blob/main/docs/getting-started.md"
 fi
 
 # ── the checksums ───────────────────────────────────────────────────────────
@@ -487,42 +487,42 @@ verify_digest "$work_dir/$unit_name" "$unit_name"
 # The gateway and the tunnel node run as an unprivileged user; the unit
 # files say so.  The user is created before the files are installed,
 # because the install directory is handed over to it right after.
-pangolin_user_exists() {
-    id -u pangolin >/dev/null 2>&1
+kynofront_user_exists() {
+    id -u kynofront >/dev/null 2>&1
 }
 
-pangolin_group_exists() {
-    getent group pangolin >/dev/null 2>&1
+kynofront_group_exists() {
+    getent group kynofront >/dev/null 2>&1
 }
 
-ensure_pangolin_user() {
-    if pangolin_user_exists; then
-        log "The system user 'pangolin' already exists — keeping it."
+ensure_kynofront_user() {
+    if kynofront_user_exists; then
+        log "The system user 'kynofront' already exists — keeping it."
         return 0
     fi
     if command -v useradd >/dev/null 2>&1; then
-        # The group has to exist as well: the unit says `Group=pangolin`
-        # and the install directory is handed over to `pangolin:pangolin`.
+        # The group has to exist as well: the unit says `Group=kynofront`
+        # and the install directory is handed over to `kynofront:kynofront`.
         # `useradd` only creates a same-named group where
         # USERGROUPS_ENAB is yes (Debian) — on the RHEL family the user
         # would land in the default group instead, and the chown below
         # would fail.  `--user-group` asks for the group explicitly.
-        if pangolin_group_exists; then
-            useradd --system --no-create-home --shell /usr/sbin/nologin pangolin
+        if kynofront_group_exists; then
+            useradd --system --no-create-home --shell /usr/sbin/nologin kynofront
         else
-            useradd --system --no-create-home --user-group --shell /usr/sbin/nologin pangolin
+            useradd --system --no-create-home --user-group --shell /usr/sbin/nologin kynofront
         fi
     elif command -v adduser >/dev/null 2>&1; then
         # Debian's adduser creates the group with the user.
-        adduser --system pangolin
+        adduser --system kynofront
     else
-        die "neither useradd nor adduser is available — cannot create the 'pangolin' system user"
+        die "neither useradd nor adduser is available — cannot create the 'kynofront' system user"
     fi
-    log "Created the system user 'pangolin'."
+    log "Created the system user 'kynofront'."
 }
 
 if service_is_planned; then
-    ensure_pangolin_user
+    ensure_kynofront_user
 fi
 
 # ── unpacking ───────────────────────────────────────────────────────────────
@@ -535,19 +535,19 @@ tar -xzf "$work_dir/$archive_name" -C "$stage_dir"
 # holds the two binaries and nothing else.  There is no configuration
 # to install and nothing to rewrite, so such a release cannot be
 # installed by this script.
-if [ "$want_ngx" -eq 1 ]; then
-    required_config='ngx.yml'
+if [ "$want_front" -eq 1 ]; then
+    required_config='front.yml'
 else
     required_config='tun.yml'
 fi
 if [ ! -f "$stage_dir/$required_config" ]; then
     die "release $version ships no packaged configuration ($required_config) — it
 predates the one-line installer.  Install this one by hand:
-  https://github.com/kynocdn/pangolin/blob/main/docs/getting-started.md"
+  https://github.com/kynocdn/kynofront/blob/main/docs/getting-started.md"
 fi
 
 # One file at a time, because the operator's own configuration must
-# survive a re-run: the shipped ngx.yml / tun.yml are only installed
+# survive a re-run: the shipped front.yml / tun.yml are only installed
 # when they are not there yet, and an existing binary is moved aside to
 # <name>.bak first — the same rolling-backup convention the Ansible
 # role uses.
@@ -578,20 +578,20 @@ install_config() {
 log "Installing into $install_dir"
 mkdir -p "$install_dir"
 
-if [ "$want_ngx" -eq 1 ]; then
-    install_binary "$stage_dir/pangolin-ngx" "$install_dir/pangolin-ngx"
+if [ "$want_front" -eq 1 ]; then
+    install_binary "$stage_dir/kyno-front" "$install_dir/kyno-front"
 else
-    install_binary "$stage_dir/pangolin-tun" "$install_dir/pangolin-tun"
+    install_binary "$stage_dir/kyno-tun" "$install_dir/kyno-tun"
 fi
 
 # The flag is read before the call: `install_config` keeps an existing
 # file, and only a freshly installed one may be rewritten.
-ngx_installed=0
-if [ "$want_ngx" -eq 1 ]; then
-    if [ ! -e "$install_dir/ngx.yml" ]; then
-        ngx_installed=1
+front_installed=0
+if [ "$want_front" -eq 1 ]; then
+    if [ ! -e "$install_dir/front.yml" ]; then
+        front_installed=1
     fi
-    install_config "$stage_dir/ngx.yml" "$install_dir/ngx.yml"
+    install_config "$stage_dir/front.yml" "$install_dir/front.yml"
     # The relative paths in the shipped configuration (./certs,
     # ./logs/bots, ./logs/referers, ./logs/access) resolve against the
     # unit's working directory, so the directories have to exist before
@@ -610,7 +610,7 @@ acme_email_host=$(hostname -s 2>/dev/null || printf '')
 acme_email_host=$(printf '%s' "$acme_email_host" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-')
 acme_email_host=$(printf '%s' "$acme_email_host" | sed -e 's/^-*//' -e 's/-*$//')
 [ -n "$acme_email_host" ] || acme_email_host='localhost'
-acme_email="pangolin@${acme_email_host}.local"
+acme_email="kynofront@${acme_email_host}.local"
 
 # Five keys change between a developer checkout and a production host:
 # the two listen addresses, the admin password, the ACME contact and the
@@ -620,7 +620,7 @@ acme_email="pangolin@${acme_email_host}.local"
 # The keys are located by their section, not by their name alone: `addr`
 # is a section of its own and a key under `admin` and under `tunnel`,
 # and a global substitution would hit all three.
-rewrite_ngx_config() {
+rewrite_front_config() {
     awk \
         -v addr_http='0.0.0.0:80' \
         -v addr_https='0.0.0.0:443' \
@@ -672,16 +672,16 @@ rewrite_ngx_config() {
     ' "$1" > "$2"
 }
 
-if [ "$want_ngx" -eq 1 ]; then
-    if [ "$ngx_installed" -eq 1 ]; then
-        rewrite_ngx_config "$install_dir/ngx.yml" "$work_dir/ngx.yml"
+if [ "$want_front" -eq 1 ]; then
+    if [ "$front_installed" -eq 1 ]; then
+        rewrite_front_config "$install_dir/front.yml" "$work_dir/front.yml"
         # The rewritten file carries the admin password — it is 0600
         # before it is moved into place, never 0644.
-        chmod 0600 "$work_dir/ngx.yml"
-        mv "$work_dir/ngx.yml" "$install_dir/ngx.yml"
-        log "  rewrote addr.http/addr.https, admin.password, acme.email and log.level in ngx.yml"
+        chmod 0600 "$work_dir/front.yml"
+        mv "$work_dir/front.yml" "$install_dir/front.yml"
+        log "  rewrote addr.http/addr.https, admin.password, acme.email and log.level in front.yml"
     else
-        log "  ngx.yml was not rewritten — the existing configuration was kept"
+        log "  front.yml was not rewritten — the existing configuration was kept"
     fi
 fi
 
@@ -690,13 +690,13 @@ fi
 # The summary and the manual start instructions report the configuration
 # that is actually installed — which is the operator's own file when
 # they kept one.
-if [ "$want_ngx" -eq 1 ]; then
-    admin_addr=$(config_value "$install_dir/ngx.yml" admin addr)
-    admin_user=$(config_value "$install_dir/ngx.yml" admin username)
-    admin_password=$(config_value "$install_dir/ngx.yml" admin password)
-    http_addr=$(config_value "$install_dir/ngx.yml" addr http)
-    https_addr=$(config_value "$install_dir/ngx.yml" addr https)
-    tunnel_addr=$(config_value "$install_dir/ngx.yml" tunnel addr)
+if [ "$want_front" -eq 1 ]; then
+    admin_addr=$(config_value "$install_dir/front.yml" admin addr)
+    admin_user=$(config_value "$install_dir/front.yml" admin username)
+    admin_password=$(config_value "$install_dir/front.yml" admin password)
+    http_addr=$(config_value "$install_dir/front.yml" addr http)
+    https_addr=$(config_value "$install_dir/front.yml" addr https)
+    tunnel_addr=$(config_value "$install_dir/front.yml" tunnel addr)
 
     [ -n "$admin_addr" ] || admin_addr="$admin_addr_default"
     [ -n "$admin_user" ] || admin_user="$admin_user_default"
@@ -716,10 +716,10 @@ fi
 # The gateway writes its SQLite database, its certificates and its logs
 # into the install directory, so the directory belongs to the user the
 # unit runs as.
-if pangolin_user_exists; then
-    chown -R "pangolin:pangolin" "$install_dir" \
-        || die "could not hand $install_dir over to the 'pangolin' user — does the group 'pangolin' exist?"
-    log "  $install_dir now belongs to pangolin:pangolin"
+if kynofront_user_exists; then
+    chown -R "kynofront:kynofront" "$install_dir" \
+        || die "could not hand $install_dir over to the 'kynofront' user — does the group 'kynofront' exist?"
+    log "  $install_dir now belongs to kynofront:kynofront"
 fi
 
 # ── the service ─────────────────────────────────────────────────────────────
@@ -759,24 +759,24 @@ if service_is_planned; then
         service_ok=0
     fi
 
-    if [ "$want_ngx" -eq 1 ]; then
+    if [ "$want_front" -eq 1 ]; then
         # `enable --now` starts the unit — but a unit that is already
         # running is left alone, and then the binary that was just
         # installed would not be the one serving.  Restart it in that
         # case, the way the Ansible role's restart handler does.
-        if systemctl is-active --quiet pangolin-ngx; then
+        if systemctl is-active --quiet kyno-front; then
             was_active=1
         else
             was_active=0
         fi
 
-        if ! systemctl enable --now pangolin-ngx; then
-            warn "systemctl could not start the gateway — check 'systemctl status pangolin-ngx'"
+        if ! systemctl enable --now kyno-front; then
+            warn "systemctl could not start the gateway — check 'systemctl status kyno-front'"
             service_ok=0
         elif [ "$was_active" -eq 1 ]; then
             log "  the gateway was already running — restarting it with the new binary"
-            if ! systemctl restart pangolin-ngx; then
-                warn "systemctl could not restart the gateway — check 'systemctl status pangolin-ngx'"
+            if ! systemctl restart kyno-front; then
+                warn "systemctl could not restart the gateway — check 'systemctl status kyno-front'"
                 service_ok=0
             fi
         else
@@ -785,18 +785,18 @@ if service_is_planned; then
             # claims it is running.
             waited=0
             while [ "$waited" -lt 5 ]; do
-                if systemctl is-active --quiet pangolin-ngx; then
+                if systemctl is-active --quiet kyno-front; then
                     break
                 fi
                 waited=$((waited + 1))
                 sleep 1
             done
             if [ "$waited" -ge 5 ]; then
-                warn "The gateway did not start. Check 'systemctl status pangolin-ngx'."
+                warn "The gateway did not start. Check 'systemctl status kyno-front'."
                 service_ok=0
             fi
         fi
-        log "  systemctl enable --now pangolin-ngx"
+        log "  systemctl enable --now kyno-front"
     else
         # The tunnel node is installed but NOT started: the gateway
         # rejects a tun whose (name, token) row does not exist yet, so
@@ -805,7 +805,7 @@ if service_is_planned; then
     fi
 else
     if [ "$no_service" = '1' ]; then
-        log "PANGOLIN_NO_SERVICE=1 — no system user, no systemd unit, no systemctl call."
+        log "KYNO_FRONT_NO_SERVICE=1 — no system user, no systemd unit, no systemctl call."
     elif [ "$os_name" != 'Linux' ]; then
         log "macOS has no systemd — the component is not registered as a service."
     else
@@ -820,32 +820,32 @@ host_name=$(hostname -s 2>/dev/null || printf 'this-host')
 
 log ""
 log "--------------------------------------------------------------------------"
-if [ "$want_ngx" -eq 1 ]; then
+if [ "$want_front" -eq 1 ]; then
     if [ "$service_ok" -eq 1 ]; then
-        log "Pangolin gateway (pangolin-ngx) $version installed."
+        log "KynoFront gateway (kyno-front) $version installed."
     else
-        log "Pangolin gateway (pangolin-ngx) $version installed — but the gateway is not running."
-        log "Check 'systemctl status pangolin-ngx' and 'journalctl -u pangolin-ngx'."
+        log "KynoFront gateway (kyno-front) $version installed — but the gateway is not running."
+        log "Check 'systemctl status kyno-front' and 'journalctl -u kyno-front'."
     fi
     log ""
     log "  install directory : $install_dir"
     log "  version           : $version"
     log "  admin UI          : http://$host_name:$admin_port/  (bound to $admin_addr)"
     log "  admin credentials : $admin_user / $admin_password"
-    log "  database          : $install_dir/pangolin.db"
+    log "  database          : $install_dir/kynofront.db"
     log ""
     log "  Ports to open:"
     log "    TCP $http_port            HTTP"
     log "    TCP $https_port           HTTPS"
     log "    TCP+UDP $tunnel_port      tunnel (QUIC on UDP, WebSocket/TCP fallback)"
     log ""
-    log "  If you need a tunnel, install the tunnel client (pangolin-tun)"
+    log "  If you need a tunnel, install the tunnel client (kyno-tun)"
     log "  on a host that can reach your backend:"
-    log "    curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- tun"
+    log "    curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- tun"
     log ""
     print_admin_warning
 else
-    log "Pangolin tunnel client (pangolin-tun) $version installed."
+    log "KynoFront tunnel client (kyno-tun) $version installed."
     log ""
     log "  install directory : $install_dir"
     log "  version           : $version"
@@ -856,9 +856,9 @@ else
     log "    2. In $install_dir/tun.yml, set 'server' under 'gateways' to the"
     log "       gateway's tunnel address. Copy the registered 'name' and 'token'."
     if service_is_planned; then
-        log "    3. systemctl enable --now pangolin-tun"
+        log "    3. systemctl enable --now kyno-tun"
     else
-        log "    3. Start pangolin-tun manually."
+        log "    3. Start kyno-tun manually."
     fi
     log ""
     log "  Allow TCP and UDP to the gateway's tunnel port (9001 by default)."

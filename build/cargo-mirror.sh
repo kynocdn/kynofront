@@ -36,8 +36,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MIRROR_FILE="${SCRIPT_DIR}/cargo-mirror.toml"
-MARK_START="# >>> pangolin cargo mirror >>>"
-MARK_END="# <<< pangolin cargo mirror <<<"
+MARK_START="# >>> kynofront cargo mirror >>>"
+MARK_END="# <<< kynofront cargo mirror <<<"
 
 CARGO_HOME_DIR="${CARGO_HOME:-${HOME}/.cargo}"
 
@@ -228,7 +228,7 @@ strip_block() {
 write_config() {
     local src="$1" tmp
     mkdir -p -- "$(dirname -- "${CONFIG_FILE}")"
-    tmp="$(mktemp "$(dirname -- "${CONFIG_FILE}")/.config.toml.pangolin.XXXXXX")"
+    tmp="$(mktemp "$(dirname -- "${CONFIG_FILE}")/.config.toml.kynofront.XXXXXX")"
     if [ -f "${CONFIG_FILE}" ]; then
         cp -p -- "${CONFIG_FILE}" "$tmp" 2>/dev/null || true
     else

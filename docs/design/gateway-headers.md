@@ -1,10 +1,10 @@
-# Gateway headers (`P-*`)
+# Gateway headers (`Kyno-*`)
 
 > **Status:** implemented (issue #115)
-> **Code:** `crates/pangolin-core/src/pgl.rs`, `crates/pangolin-core/src/client_ip.rs`,
-> `crates/ngx/src/proxy.rs`, and the `pangolin-tun` crate (the tunnel client)
+> **Code:** `crates/kyno-core/src/gateway_headers.rs`, `crates/kyno-core/src/client_ip.rs`,
+> `crates/front/src/proxy.rs`, and the `pangolin-tun` crate (the tunnel client)
 
-> **⚠ Breaking change (issue #131):** `P-Known-Bot` no longer carries
+> **⚠ Breaking change (issue #131):** `Kyno-Known-Bot` no longer carries
 > `1` / `0`. It carries the verified bot's **registry id**
 > (`googlebot`, `gptbot`, …) and is empty when the request did not
 > come from a verified bot. A backend that compared the header to
@@ -12,28 +12,28 @@
 >
 > ```
 > # before
-> if ($http_p_known_bot = "1") { … }
+> if ($http_kyno_known_bot = "1") { … }
 > # after
-> if ($http_p_known_bot != "") { … }
+> if ($http_kyno_known_bot != "") { … }
 > ```
 >
 > When gateway headers are enabled, check the value rather than the
 > presence of the header.
 
-When enabled, Pangolin adds the same four gateway headers to every
+When enabled, KynoFront adds the same four gateway headers to every
 request it forwards:
 
 | Header              | Value                                    | Source |
 | ------------------- | ---------------------------------------- | ------ |
-| `P-Known-Bot`       | the verified bot's registry ID, or empty | knownbots verification (User-Agent + IP ownership) |
-| `P-Client-Ip`       | the normalized client IP, or empty       | the authoritative client IP |
-| `P-Client-Country`  | country code, or empty                    | `CF-IPCountry` / the configured key |
-| `P-Client-Region`   | region code, or empty                     | `CF-Region-Code` / `CF-Region` / the configured key |
+| `Kyno-Known-Bot`       | the verified bot's registry ID, or empty | knownbots verification (User-Agent + IP ownership) |
+| `Kyno-Client-Ip`       | the normalized client IP, or empty       | the authoritative client IP |
+| `Kyno-Client-Country`  | country code, or empty                    | `CF-IPCountry` / the configured key |
+| `Kyno-Client-Region`   | region code, or empty                     | `CF-Region-Code` / `CF-Region` / the configured key |
 
-Why the `P-` prefix: RFC 6648 reserves the `X-` prefix for
-non-standard fields and discourages new uses of it. `P-` is a valid
-HTTP token, so the names survive every proxy and framework in the
-path.
+Why the `Kyno-` prefix: RFC 6648 reserves the `X-` prefix for
+non-standard fields and discourages new uses of it. The short
+`Kyno-` product prefix is a valid HTTP token and unambiguous, so the
+names survive every proxy and framework in the path.
 
 ## The problem this solves
 
@@ -46,7 +46,7 @@ interpret provider-specific headers such as `CF-Connecting-IP`,
   a Cloudflare edge node, never the visitor.
 * The gateway resolved the client IP for the access log but never
   forwarded, so the backend saw the proxy hop.
-* Bot identity was visible only in Pangolin's bot logs.
+* Bot identity was visible only in KynoFront's bot logs.
 * Geo data (country / region) was never forwarded at all.
 * The client IP was resolved more than once per request, with
   different results on different paths.
@@ -76,14 +76,14 @@ where both the provider headers and the knownbots verifier are available.
 The tunnel client relays the values unchanged over either transport.
 
 ```
-client ──▶ [CDN / LB] ──▶ ngx ──────────────▶ backend        (direct)
-                             │  P-* headers + XFF
+client ──▶ [CDN / LB] ──▶ front ──────────────▶ backend        (direct)
+                             │  Kyno-* headers + XFF
                              └──▶ tun ──▶ backend             (tunnel / streaming / WS)
 ```
 
 `request_filter` mutates the downstream request header
 (`session.req_header_mut()`): it removes the four names and inserts
-pangolin's values. Every downstream path then inherits them without
+kynofront's values. Every downstream path then inherits them without
 further work, because
 
 * the direct path's upstream request is a clone of the downstream
@@ -93,12 +93,12 @@ further work, because
   request and writes those bytes into the tunnel stream — the
   tun forwards them unchanged.
 
-The pure value computation lives in `pangolin-core::pgl` so it can
+The pure value computation lives in `kyno-core::gateway_headers` so it can
 be unit-tested without pingora.
 
 **The values are borrowed, not copied** (issue #338). The country and
 the region are read out of the request headers, and the resolved
-values (`PglHeaders`) borrow them: a copy per request was an
+values (`GatewayHeaders`) borrow them: a copy per request was an
 allocation per value. The four `(name, value)` pairs are a
 fixed-size array — the same four headers, every time — and the client
 IP is the only value that has to be built.
@@ -126,7 +126,7 @@ chain.
 
 The **authoritative** client IP never falls back to the peer outside
 `direct` mode: behind a CDN the peer is a proxy hop, so putting it
-in `P-Client-Ip` would be wrong. The **access log** still falls back
+in `Kyno-Client-Ip` would be wrong. The **access log** still falls back
 to the peer, so operators can correlate with the CDN / LB logs; with
 no peer at all the log carries the literal `unknown`.
 
@@ -148,7 +148,7 @@ synthetic.
 A provider header that does not yield a valid IP address is treated as
 absent. The access log does not record the invalid value.
 
-## `P-Known-Bot`
+## `Kyno-Known-Bot`
 
 The **registry id** of the verified bot (`googlebot`, `gptbot`,
 `ccbot`) — the same string the JSONL bot log writes as `bot_name`.
@@ -195,7 +195,7 @@ The `system_config` singleton stores these settings (admin UI:
 
 | Key                     | Default | Meaning |
 | ----------------------- | ------- | ------- |
-| `pgl_headers_enabled`   | `true`  | master switch; when false the four headers are not added (their names are still stripped) |
+| `kyno_headers_enabled`   | `true`  | master switch; when false the four headers are not added (their names are still stripped) |
 | `client_ip_header`      | unset   | provider header containing the client IP (`custom_lb` only) |
 | `client_country_header` | unset   | provider header containing the country code (`custom_lb` only) |
 | `client_region_header`  | unset   | provider header containing the region code (`custom_lb` only) |
@@ -216,8 +216,8 @@ rejected by the admin handler with a message naming the field.
 
 `X-Forwarded-For` keeps standard proxy semantics: the incoming
 chain with the **TCP peer** appended, and nothing else. The resolved
-client IP is never injected into it by pangolin — that is what
-`P-Client-Ip` is for.
+client IP is never injected into it by kynofront — that is what
+`Kyno-Client-Ip` is for.
 
 ```
 client sends:  X-Forwarded-For: 1.2.3.4, 5.6.7.8
@@ -234,7 +234,7 @@ peer to the tun.)
 
 ## Failure matrix
 
-| Scenario | `P-Client-Ip` | `P-Known-Bot` | geo |
+| Scenario | `Kyno-Client-Ip` | `Kyno-Known-Bot` | geo |
 | --------- | ------------- | ------------- | --- |
 | `direct`, client `203.0.113.7` | `203.0.113.7` | empty | empty |
 | `cloudflare`, no `CF-Connecting-IP` | empty (log shows the peer) | empty | empty |
@@ -245,10 +245,10 @@ peer to the tun.)
 | bot UA + bot IP, RDNS cache cold | client IP | empty (fail closed) | — |
 | bot UA + bot IP, verified | client IP | the registry ID (`googlebot`) | — |
 | bot log disabled | client IP | empty | — |
-| `pgl_headers_enabled=false` | header absent (name still stripped) | absent | absent |
-| client sends `P-Client-Ip: 9.9.9.9` | the resolved value | the verified value | the resolved value |
-| `file://` backend | — (pangolin serves the file) | — | — |
-| ACME HTTP-01 challenge | — (served by pangolin) | — | — |
+| `kyno_headers_enabled=false` | header absent (name still stripped) | absent | absent |
+| client sends `Kyno-Client-Ip: 9.9.9.9` | the resolved value | the verified value | the resolved value |
+| `file://` backend | — (kynofront serves the file) | — | — |
+| ACME HTTP-01 challenge | — (served by kynofront) | — | — |
 
 ## Out of scope
 
@@ -256,10 +256,10 @@ peer to the tun.)
   `CF-Region-Code`, `CF-Region`) are **not** stripped — backends
   that read them today keep working. The spoofing surface they
   represent is pre-existing.
-* A separate `P-Bot-Name` header — the registry id travels in
-  `P-Known-Bot` itself, so there is no second header to keep in
+* A separate `Kyno-Bot-Name` header — the registry id travels in
+  `Kyno-Known-Bot` itself, so there is no second header to keep in
   sync (issue #131).
 * Geo resolution from a local MaxMind / GeoIP database — geo comes
   from the CDN's headers only.
-* `file://` backends — pangolin serves them itself, so there is no
+* `file://` backends — kynofront serves them itself, so there is no
   forwarding.

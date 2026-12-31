@@ -4,13 +4,13 @@ use askama::Template;
 
 use crate::i18n::Lang;
 use chrono::{DateTime, Utc};
-use pangolin_core::types::{Cert, CertErrorClass};
+use kyno_core::types::{Cert, CertErrorClass};
 
 /// Per-row view model for the certs table (issue #45).
 ///
 /// Pre-computed in `routes/certs/pages.rs` so the template can stay free
 /// of Rust path expressions (Askama's expression parser can't follow
-/// `crate::templates::relative_time(...)` or `pangolin_core::CertStatus::Failed`)
+/// `crate::templates::relative_time(...)` or `kyno_core::CertStatus::Failed`)
 /// without sacrificing the data the template needs to render the
 /// 5-state badge + retry button + relative-time column.
 #[derive(Clone)]
@@ -18,7 +18,7 @@ pub struct CertRow {
     pub domain: String,
     pub status: String,
     /// True when the row should expose a Retry button. Mirrors
-    /// [`pangolin_core::CertStatus::is_retryable`].
+    /// [`kyno_core::CertStatus::is_retryable`].
     pub retryable: bool,
     /// Pre-formatted "5m ago" string for the Started column. Empty when
     /// the row never went through ACME (manual upload).
@@ -43,7 +43,7 @@ pub struct CertRow {
     pub error_class_label: &'static str,
     /// Where the blob came from (issue #371): `acme` (the gateway
     /// signed it), `manual` (the operator's own file) or `central`
-    /// (the KynoCDN Console handed it down to a cluster node).
+    /// (the KynoDash handed it down to a cluster node).
     pub source: String,
 }
 

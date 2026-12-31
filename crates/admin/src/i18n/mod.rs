@@ -42,8 +42,8 @@ mod quality;
 ///
 /// It reads the catalogs and the templates and rejects the old
 /// product name in either of them: the central fleet manager is
-/// called the KynoCDN Console, and a string that still carries the
-/// old name would tell the operator that two products manage the
+/// called KynoDash, and a string that still carries a retired
+/// name would tell the operator that two products manage the
 /// node.
 ///
 /// The templates are scanned for **prose**, not for the substring:
@@ -63,7 +63,7 @@ pub use catalog::{AREAS, COMPLETED_AREAS, Catalog, catalog_for};
 ///
 /// The cookie is written by the server and read by the server, so it
 /// is `HttpOnly` like every other admin cookie.
-pub const LANG_COOKIE: &str = "pangolin_lang";
+pub const LANG_COOKIE: &str = "kynofront_lang";
 
 /// One year, in seconds — how long the language cookie lives.
 const LANG_COOKIE_MAX_AGE: u32 = 31_536_000;
@@ -196,7 +196,7 @@ impl Lang {
 
     /// The dictionary the client-side script reads.
     ///
-    /// Rendered into the page as `window.__PANGOLIN_I18N` so
+    /// Rendered into the page as `window.__KYNO_FRONT_I18N` so
     /// `assets/app.js` can speak the operator's language in the
     /// places the server does not render: the login form's live
     /// validation and the backend URL preview.

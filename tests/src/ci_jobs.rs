@@ -484,13 +484,13 @@ fn the_gate_names_the_integration_targets_and_nothing_else() {
 
     assert!(
         runs.iter()
-            .any(|run| run == "cargo test -p pangolin-core --test allocations"),
+            .any(|run| run == "cargo test -p kyno-core --test allocations"),
         "the gate has to run the core allocation target"
     );
     assert!(
         runs.iter()
-            .any(|run| run == "cargo test -p ngx --test allocations --test cert_link"),
-        "the gate has to run the ngx allocation and cert-link targets"
+            .any(|run| run == "cargo test -p front --test allocations --test cert_link"),
+        "the gate has to run the front allocation and cert-link targets"
     );
     assert!(
         !runs
@@ -560,10 +560,10 @@ fn the_gate_carries_the_three_phases_in_order() {
         run_of(step).trim() == "make lint"
     });
     let core_tests = step_index(&steps, "core integration tests", |step| {
-        run_of(step).trim() == "cargo test -p pangolin-core --test allocations"
+        run_of(step).trim() == "cargo test -p kyno-core --test allocations"
     });
-    let ngx_tests = step_index(&steps, "ngx integration tests", |step| {
-        run_of(step).trim() == "cargo test -p ngx --test allocations --test cert_link"
+    let front_tests = step_index(&steps, "front integration tests", |step| {
+        run_of(step).trim() == "cargo test -p front --test allocations --test cert_link"
     });
     let build = step_index(&steps, "release compile", |step| {
         run_of(step).trim() == "make build"
@@ -580,7 +580,7 @@ fn the_gate_carries_the_three_phases_in_order() {
         ("the cargo cache", cache),
         ("the lint phase", lint),
         ("the core integration tests", core_tests),
-        ("the ngx integration tests", ngx_tests),
+        ("the front integration tests", front_tests),
         ("the release compile", build),
         ("the artifact upload", upload),
     ];
@@ -713,7 +713,7 @@ fn the_gate_uploads_the_release_binaries() {
 
     assert_eq!(
         with_entry(upload, "name").as_deref(),
-        Some("pangolin-linux-amd64"),
+        Some("kynofront-linux-amd64"),
         "the artifact keeps its name: the packaging and e2e jobs \
          download it by name"
     );
@@ -726,10 +726,7 @@ fn the_gate_uploads_the_release_binaries() {
         .collect();
     assert_eq!(
         paths,
-        vec![
-            "bin/pangolin-ngx".to_string(),
-            "bin/pangolin-tun".to_string()
-        ],
+        vec!["bin/kyno-front".to_string(), "bin/kyno-tun".to_string()],
         "the artifact holds the two binaries"
     );
 
@@ -818,7 +815,7 @@ fn the_e2e_job_downloads_the_binaries_it_tests() {
             .get("with")
             .and_then(|with| with.get("name"))
             .and_then(Value::as_str),
-        Some("pangolin-linux-amd64"),
+        Some("kynofront-linux-amd64"),
         "the e2e job downloads the gate's artifact"
     );
     assert_eq!(
@@ -838,7 +835,7 @@ fn the_e2e_job_downloads_the_binaries_it_tests() {
         .iter()
         .position(|step| {
             let run = run_of(step);
-            run.contains("chmod") && run.contains("pangolin-ngx") && run.contains("pangolin-tun")
+            run.contains("chmod") && run.contains("kyno-front") && run.contains("kyno-tun")
         })
         .expect("the e2e job makes the downloaded binaries executable");
     assert!(
@@ -871,13 +868,13 @@ fn the_e2e_job_runs_the_e2e_tier_and_the_acme_tier() {
 
     assert!(
         runs.iter().any(|run| {
-            run == "cargo test -p pangolin-integration-tests --features integration --lib"
+            run == "cargo test -p kyno-integration-tests --features integration --lib"
         }),
         "the e2e job has to run the e2e tier"
     );
     assert!(
         runs.iter()
-            .any(|run| run == "cargo test -p ngx --features integration --test acme"),
+            .any(|run| run == "cargo test -p front --features integration --test acme"),
         "the e2e job has to run the ACME tier"
     );
 

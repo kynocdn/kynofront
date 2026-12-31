@@ -14,12 +14,12 @@
 use std::sync::Arc;
 
 use api::server::{ApiRequest, ApiState};
-use pangolin_core::{App, CertManager};
+use kyno_core::{App, CertManager};
 
 /// The node id the suite's gateway is known by — the machine's
 /// hostname, read at runtime (issue #364).
 fn node_id() -> String {
-    pangolin_core::node_id()
+    kyno_core::node_id()
 }
 
 /// A running gateway behind the router.
@@ -48,11 +48,11 @@ impl ApiServer {
 /// Start a gateway behind the router.
 async fn start_api() -> ApiServer {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("pangolin.db");
+    let db_path = dir.path().join("kynofront.db");
     // The log directories point into the tempdir — the default ones
     // are relative to the working directory, and a test must not write
     // into the repository.
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -67,9 +67,9 @@ async fn start_api() -> ApiServer {
     // The row the instance view reads.
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: "the-test-node-key".into(),
                 access_token: "the-test-access-token".into(),
@@ -249,7 +249,7 @@ async fn the_system_config_is_merged() {
     // Set values first.
     let body = serde_json::json!({
         "provider": "cloudflare",
-        "pgl_headers_enabled": false,
+        "kyno_headers_enabled": false,
         "client_ip_header": "CF-Connecting-IP",
         "client_country_header": "CF-IPCountry",
     })
@@ -277,7 +277,7 @@ async fn the_system_config_is_merged() {
         "an omitted header keeps the stored value: {json}"
     );
     assert_eq!(
-        json["pgl_headers_enabled"], false,
+        json["kyno_headers_enabled"], false,
         "an omitted switch keeps the stored value: {json}"
     );
 }
@@ -336,7 +336,7 @@ async fn a_dashboard_push_without_the_retention_keeps_it() {
     // `log_process_retention_days`.
     let body = serde_json::json!({
         "provider": "direct",
-        "pgl_headers_enabled": true,
+        "kyno_headers_enabled": true,
         "client_ip_header": null,
         "client_country_header": null,
         "client_region_header": null,
@@ -393,7 +393,7 @@ async fn a_system_config_without_a_provider_keeps_the_stored_one() {
         .await;
     assert_eq!(status, 200);
 
-    let body = serde_json::json!({ "pgl_headers_enabled": false }).to_string();
+    let body = serde_json::json!({ "kyno_headers_enabled": false }).to_string();
     let (status, json) = server
         .call("PUT", "/api/v1/system_config", body.as_bytes())
         .await;
@@ -402,7 +402,7 @@ async fn a_system_config_without_a_provider_keeps_the_stored_one() {
         json["provider"], "cloudflare",
         "the stored provider is kept: {json}"
     );
-    assert_eq!(json["pgl_headers_enabled"], false, "{json}");
+    assert_eq!(json["kyno_headers_enabled"], false, "{json}");
 }
 
 /// The global origin guard may not be switched on for a provider that
@@ -694,18 +694,14 @@ async fn a_local_write_leaves_the_row_drifted() {
     // The operator changes the configuration in the admin UI.
     let mut local = server
         .app
-        .with_db_res(pangolin_core::db::get_system_config)
+        .with_db_res(kyno_core::db::get_system_config)
         .await
         .expect("the row exists");
-    local.provider = pangolin_core::ProviderKey::CustomLb;
+    local.provider = kyno_core::ProviderKey::CustomLb;
     server
         .app
         .with_db_res(move |db| {
-            pangolin_core::db::update_system_config(
-                db,
-                &local,
-                pangolin_core::ConfigWriteSource::Admin,
-            )
+            kyno_core::db::update_system_config(db, &local, kyno_core::ConfigWriteSource::Admin)
         })
         .await
         .expect("the local write lands");
@@ -766,7 +762,7 @@ async fn the_instance_describes_the_node() {
         json.get("instance_id").is_none(),
         "the instance id is gone — the node id is the hostname: {json}"
     );
-    assert_eq!(json["version"], pangolin_core::VERSION);
+    assert_eq!(json["version"], kyno_core::VERSION);
     assert!(json["uptime_seconds"].is_number(), "{json}");
     assert_eq!(
         json["dashboard_key_fingerprint"],
@@ -801,15 +797,15 @@ async fn the_instance_reports_the_built_in_console_api_when_none_is_configured()
     let server = start_api().await;
     {
         let db = server.app.db.lock().await;
-        let mut row = pangolin_core::db::get_api_config(&db)
+        let mut row = kyno_core::db::get_api_config(&db)
             .expect("the row")
             .expect("the row");
         row.console_api = String::new();
-        pangolin_core::db::upsert_api_config(&db, &row).expect("write");
+        kyno_core::db::upsert_api_config(&db, &row).expect("write");
     }
     let (status, json) = server.call("GET", "/api/v1/instance", b"").await;
     assert_eq!(status, 200, "{json}");
-    assert_eq!(json["console_api"], pangolin_core::db::DEFAULT_CONSOLE_API);
+    assert_eq!(json["console_api"], kyno_core::db::DEFAULT_CONSOLE_API);
 }
 
 #[tokio::test]
@@ -818,7 +814,7 @@ async fn the_raw_logs_are_returned_byte_for_byte() {
     let dir = server.app.config.log.bot.dir.clone();
     std::fs::create_dir_all(&dir).expect("mkdir the bot log dir");
     let date = chrono::Utc::now().date_naive();
-    let path = pangolin_core::bot_log::file_path_for(&dir, date);
+    let path = kyno_core::bot_log::file_path_for(&dir, date);
     let content = b"{\"line\":1}\n{\"line\":2}\n";
     std::fs::write(&path, content).expect("write the log file");
 
@@ -862,8 +858,8 @@ async fn the_tun_log_snapshot_carries_the_rows() {
     assert_eq!(status, 200, "{json}");
     assert_eq!(json, serde_json::json!([]));
 
-    server.app.push_tun_log(pangolin_core::TunLogEntry::new(
-        pangolin_core::TunLogKind::Error,
+    server.app.push_tun_log(kyno_core::TunLogEntry::new(
+        kyno_core::TunLogKind::Error,
         "office",
     ));
 
@@ -899,13 +895,13 @@ async fn a_rotated_token_is_the_one_the_tunnel_uses() {
 
     let db = server.app.db.lock().await;
     assert!(
-        pangolin_core::db::auth_tun(&db, "office", "the-new-token")
+        kyno_core::db::auth_tun(&db, "office", "the-new-token")
             .expect("the lookup")
             .is_some(),
         "the rotated token has to be the stored one"
     );
     assert!(
-        pangolin_core::db::auth_tun(&db, "office", &old_token)
+        kyno_core::db::auth_tun(&db, "office", &old_token)
             .expect("the lookup")
             .is_none(),
         "the old token has to stop working"
@@ -987,7 +983,7 @@ async fn a_per_site_write_for_a_site_that_does_not_exist_is_written() {
 
 /// A DNS provider credential is written **by its name**.
 ///
-/// The KynoCDN Console pushes a credential to the nodes that are
+/// The KynoDash pushes a credential to the nodes that are
 /// supposed to hold it: a node that already has the name has to take
 /// the write, and a node that has not has to be able to create it
 /// (issue #432, R1 and R2).
@@ -1021,7 +1017,7 @@ async fn a_dns_provider_is_written_by_its_name() {
 
     // The stored credential is the new one.
     let db = server.app.db.lock().await;
-    let stored = pangolin_core::db::get_dns_provider(&db, "cf")
+    let stored = kyno_core::db::get_dns_provider(&db, "cf")
         .expect("the lookup")
         .expect("the credential is stored");
     let config: serde_json::Value =
@@ -1032,7 +1028,7 @@ async fn a_dns_provider_is_written_by_its_name() {
 /// A `PUT` under a name the node does not hold creates the
 /// credential.
 ///
-/// The KynoCDN Console's update push must not be refused by a node
+/// The KynoDash's update push must not be refused by a node
 /// that never saw the credential (issue #432, R2).
 #[tokio::test]
 async fn a_dns_provider_put_creates_the_credential_the_node_does_not_hold() {
@@ -1113,7 +1109,7 @@ async fn a_tun_overwrite_keeps_the_stored_token() {
 
     let db = server.app.db.lock().await;
     assert!(
-        pangolin_core::db::auth_tun(&db, "office", &token)
+        kyno_core::db::auth_tun(&db, "office", &token)
             .expect("the lookup")
             .is_some(),
         "the stored token survives the overwrite"
@@ -1516,8 +1512,8 @@ async fn a_sync_state_commit_survives_a_restart() {
     drop(state);
     drop(app);
 
-    let db_path = dir.path().join("pangolin.db");
-    let mut config = pangolin_core::Config::default();
+    let db_path = dir.path().join("kynofront.db");
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");

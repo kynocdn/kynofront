@@ -1,4 +1,4 @@
-//! The reference client — how the node talks to the KynoCDN Console.
+//! The reference client — how the node talks to the KynoDash.
 //!
 //! Since issue #366 the node's requests carry **no signature**. The
 //! node key is the node's own identity on the channel and travels as
@@ -7,20 +7,20 @@
 //!
 //! ```http
 //! Authorization: Bearer <node key>
-//! X-Pangolin-Node-Ts: <unix seconds>
-//! X-Pangolin-Node-Nonce: <32 hex characters>
+//! Kyno-Node-Ts: <unix seconds>
+//! Kyno-Node-Nonce: <32 hex characters>
 //! ```
 //!
 //! The connect request adds two more: the organisation's **access
 //! token** — the enrolment token — and the node's hostname, which is
 //! readable information and takes part in no check.
 //!
-//! The KynoCDN Console's answer to the connect request is signed with the
-//! KynoCDN Console's Ed25519 key, and the node verifies it against the key
+//! The KynoDash's answer to the connect request is signed with the
+//! KynoDash's Ed25519 key, and the node verifies it against the key
 //! compiled into the binary. That half of the protocol did not move.
 //!
 //! This module is the reference implementation of the node's side:
-//! the KynoCDN Console side mirrors it, and the end-to-end suite drives it —
+//! the KynoDash side mirrors it, and the end-to-end suite drives it —
 //! so the two cannot drift apart silently.
 //!
 //! The client does not open a socket — it hands the caller a
@@ -50,8 +50,8 @@ pub struct NodeRequest {
 /// The node's side of the channel.
 ///
 /// The client holds the **node key**: the credential the node
-/// authenticates with and the identity the KynoCDN Console knows it by. The
-/// node generates it itself (issue #366) — the KynoCDN Console only records
+/// authenticates with and the identity the KynoDash knows it by. The
+/// node generates it itself (issue #366) — the KynoDash only records
 /// it.
 #[derive(Debug, Clone)]
 pub struct NodeClient {
@@ -64,10 +64,10 @@ impl NodeClient {
     /// The node key has to be a value an `Authorization` header can
     /// carry — visible ASCII, no space. A key that cannot is refused
     /// here: the channel would die on its first request otherwise, and
-    /// the failure would look like a dead KynoCDN Console.
+    /// the failure would look like a dead KynoDash.
     pub fn new(node_key: impl Into<String>) -> Result<Self, ApiError> {
         let node_key = node_key.into();
-        if !pangolin_core::credential::is_valid_token(&node_key) {
+        if !kyno_core::credential::is_valid_token(&node_key) {
             return Err(ApiError::malformed(
                 "the node key must be visible ASCII without spaces — it cannot be sent in a header",
             ));
@@ -93,7 +93,7 @@ impl NodeClient {
     /// Build a request.
     ///
     /// `path` is the request target — the query string included. The
-    /// KynoCDN Console's signature covers the target **as it goes on the
+    /// KynoDash's signature covers the target **as it goes on the
     /// wire**, so the caller has to pass the target it is going to
     /// send, not the one it meant to send.
     pub fn request(

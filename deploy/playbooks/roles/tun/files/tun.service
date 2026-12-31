@@ -1,16 +1,16 @@
 [Unit]
-Description=Pangolin Tunnel (tun)
+Description=KynoFront Tunnel (tun)
 After=network.target
 
 [Service]
 Type=simple
-User=pangolin
-Group=pangolin
-WorkingDirectory=/usr/local/pangolin
-# tun reads its config from /usr/local/pangolin/tun.yml (a single YAML file
+User=kynofront
+Group=kynofront
+WorkingDirectory=/usr/local/kynofront
+# tun reads its config from /usr/local/kynofront/tun.yml (a single YAML file
 # managed by Ansible — see roles/tun/templates/tun.yml.j2). Override
 # the path with `--config` if needed.
-ExecStart=/usr/local/pangolin/pangolin-tun --config /usr/local/pangolin/tun.yml
+ExecStart=/usr/local/kynofront/kyno-tun --config /usr/local/kynofront/tun.yml
 ExecReload=/bin/kill -SIGUSR2 $MAINPID
 Restart=on-failure
 RestartSec=5s

@@ -55,9 +55,9 @@ const SIBLING_REPOS: [&str; 4] = [
 const ARTEFACTS: [&str; 11] = [
     "Cargo.toml",
     "install.sh",
-    "ngx.yml",
+    "front.yml",
     "tun.yml",
-    "packaging/config/ngx.yml",
+    "packaging/config/front.yml",
     "packaging/config/tun.yml",
     "packaging/nfpm.yaml",
     "packaging/container/runtime.dockerfile",
@@ -172,7 +172,7 @@ fn the_mask_covers_the_sibling_repositories_and_nothing_else() {
 /// The installer downloads from the current owner.
 ///
 /// The two defaults are what an operator gets when neither
-/// `PANGOLIN_BASE_URL` nor `PANGOLIN_LATEST_URL` is set, so they are
+/// `KYNO_FRONT_BASE_URL` nor `KYNO_FRONT_LATEST_URL` is set, so they are
 /// the addresses the one-line installer in the documentation resolves
 /// to.
 #[test]
@@ -183,12 +183,55 @@ fn the_installer_downloads_from_the_current_owner() {
         ("base_url_default", "releases/download"),
         ("latest_url_default", "releases/latest"),
     ] {
-        let expected = format!("https://github.com/{OWNER}/pangolin/{suffix}");
+        let expected = format!("https://github.com/{OWNER}/kynofront/{suffix}");
         let actual = shell_assignment(&installer, variable)
             .unwrap_or_else(|| panic!("install.sh must assign {variable}"));
         assert_eq!(
             actual, expected,
             "install.sh must set {variable} to {expected}"
         );
+    }
+}
+
+/// The retired names must not survive in a shipped artefact.
+///
+/// The rename is a clean break: no compatibility alias, no old path or
+/// package name.  `pangolin-tun` is deliberately not in the list — it
+/// is the published crate this repository consumes, not our binary.
+#[test]
+fn no_shipped_artefact_carries_a_retired_name() {
+    const RETIRED: &[&str] = &[
+        "Pangolin",
+        "pangolin-core",
+        "pangolin-ngx",
+        "pangolin-archive-keyring",
+        "pangolin.db",
+        "pangolin_session",
+        "NGX_",
+        "ngx.yml",
+        "crates/ngx",
+        "/usr/local/pangolin",
+        "/etc/pangolin",
+        "/var/lib/pangolin",
+        "/var/log/pangolin",
+        "/var/cache/pangolin",
+        "github.com/kynocdn/pangolin",
+        "kynocdn.github.io/pangolin",
+        "KynoCDN Console",
+        "KynoCDN 控制台",
+        "KynoConsole",
+        "Kyno Console",
+        "Kyno 控制台",
+        "X-KynoFront-",
+        "Kyno-Console-",
+        "KYNOFRONT_",
+    ];
+    for artefact in ARTEFACTS {
+        let text = read_repo_file(artefact);
+        for retired in RETIRED {
+            if let Some(line) = text.lines().find(|line| line.contains(retired)) {
+                panic!("{artefact} still carries the retired name {retired:?}: {line}");
+            }
+        }
     }
 }

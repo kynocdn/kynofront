@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use askama::Template;
 
 use crate::i18n::Lang;
-use pangolin_core::types::DnsProvider;
+use kyno_core::types::DnsProvider;
 
 /// The URL the **new** DNS provider form posts to.
 pub(super) const DNS_NEW_FORM_ACTION: &str = "/dns/new";
@@ -81,9 +81,9 @@ impl<'a> DnsProvidersNewTemplate<'a> {
     }
     pub fn kind_value(&self) -> &'static str {
         match self.provider.as_ref().map(|p| p.kind) {
-            Some(pangolin_core::DnsProviderKind::Cloudflare) => "cloudflare",
-            Some(pangolin_core::DnsProviderKind::Aliyun) => "aliyun",
-            Some(pangolin_core::DnsProviderKind::Tencent) => "tencent",
+            Some(kyno_core::DnsProviderKind::Cloudflare) => "cloudflare",
+            Some(kyno_core::DnsProviderKind::Aliyun) => "aliyun",
+            Some(kyno_core::DnsProviderKind::Tencent) => "tencent",
             None => "cloudflare",
         }
     }
@@ -139,9 +139,9 @@ impl<'a> DnsProvidersEditTemplate<'a> {
     }
     pub fn kind_value(&self) -> &'static str {
         match self.provider.as_ref().map(|p| p.kind) {
-            Some(pangolin_core::DnsProviderKind::Cloudflare) => "cloudflare",
-            Some(pangolin_core::DnsProviderKind::Aliyun) => "aliyun",
-            Some(pangolin_core::DnsProviderKind::Tencent) => "tencent",
+            Some(kyno_core::DnsProviderKind::Cloudflare) => "cloudflare",
+            Some(kyno_core::DnsProviderKind::Aliyun) => "aliyun",
+            Some(kyno_core::DnsProviderKind::Tencent) => "tencent",
             None => "cloudflare",
         }
     }
@@ -193,9 +193,9 @@ impl<'a> DnsProvidersFormFieldsView<'a> {
     }
     pub fn kind_value(&self) -> &'static str {
         match self.provider.as_ref().map(|p| p.kind) {
-            Some(pangolin_core::DnsProviderKind::Cloudflare) => "cloudflare",
-            Some(pangolin_core::DnsProviderKind::Aliyun) => "aliyun",
-            Some(pangolin_core::DnsProviderKind::Tencent) => "tencent",
+            Some(kyno_core::DnsProviderKind::Cloudflare) => "cloudflare",
+            Some(kyno_core::DnsProviderKind::Aliyun) => "aliyun",
+            Some(kyno_core::DnsProviderKind::Tencent) => "tencent",
             None => "cloudflare",
         }
     }

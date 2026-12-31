@@ -3,7 +3,7 @@
 //!
 //! ## What we exercise
 //!
-//! A real `pangolin-ngx`, started with `RUST_LOG=debug` so every
+//! A real `kyno-front`, started with `RUST_LOG=debug` so every
 //! captured line carries a `[LEVEL]` marker. The three tests pin the
 //! three shapes of the change:
 //!
@@ -19,23 +19,23 @@
 //!    **no** side channel of its own, so its level stays `warn`; only
 //!    the repetition is throttled.
 //!
-//! Prerequisite: `make build` (the tests spawn `pangolin-ngx` from
+//! Prerequisite: `make build` (the tests spawn `kyno-front` from
 //! `target/release/` or `bin/`).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::provider::{ProviderKey, SiteProviderOverride};
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::provider::{ProviderKey, SiteProviderOverride};
+use kyno_core::types::{Domain, HostMode, Site};
 use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use crate::harness::{
-    NgxProcess, init_pangolin_db, raw_request, raw_request_with_headers, wait_for_log,
+    FrontProcess, init_kynofront_db, raw_request, raw_request_with_headers, wait_for_log,
 };
 
 // ─────────────────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 /// Insert a tun row with a known token. The tun is **offline**: the
 /// tests below never need a live tunnel.
 fn seed_tun(conn: &Connection, name: &str) {
-    use pangolin_core::types::Tun;
+    use kyno_core::types::Tun;
     db::upsert_tun(
         conn,
         &Tun {
@@ -213,9 +213,9 @@ async fn settled_count(log: &Arc<Mutex<Vec<u8>>>, needle: &str) -> usize {
 /// and in the access log, so the line belongs at `debug`.
 #[tokio::test]
 async fn real_e2e_a_tunnel_request_writes_no_info_line() {
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office");
             // A backend nobody listens on — and no tun either, so the
@@ -228,15 +228,15 @@ async fn real_e2e_a_tunnel_request_writes_no_info_line() {
     })
     .await;
 
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     for i in 0..20 {
         let (status, _) =
             raw_request(&http_addr, "tun.test", "GET", &format!("/tun-{i}"), b"").await;
         assert!(
             (500..600).contains(&status),
-            "an offline tun must answer 5xx, got {status}\nngx log:\n{}",
-            ngx.log_string()
+            "an offline tun must answer 5xx, got {status}\nfront log:\n{}",
+            front.log_string()
         );
     }
 
@@ -251,16 +251,16 @@ async fn real_e2e_a_tunnel_request_writes_no_info_line() {
     );
     assert!(
         wait_for_log(
-            &ngx.log,
+            &front.log,
             "PROXY: request_filter path=/drain ",
             Duration::from_secs(10)
         )
         .await,
-        "the drain request never reached the request filter\nngx log:\n{}",
-        ngx.log_string()
+        "the drain request never reached the request filter\nfront log:\n{}",
+        front.log_string()
     );
 
-    let captured = ngx.log_string();
+    let captured = front.log_string();
     let offenders: Vec<&str> = captured
         .lines()
         .filter(|line| line.contains("[INFO]") && line.contains("Tunnel:"))
@@ -283,10 +283,10 @@ async fn real_e2e_a_tunnel_request_writes_no_info_line() {
 async fn real_e2e_the_empty_origin_guard_allowlist_warns_once() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "guard-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "guard.test", "guard-site");
@@ -308,7 +308,7 @@ async fn real_e2e_the_empty_origin_guard_allowlist_warns_once() {
     })
     .await;
 
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     for i in 0..20 {
         let (status, _) =
@@ -316,17 +316,17 @@ async fn real_e2e_the_empty_origin_guard_allowlist_warns_once() {
         assert_eq!(
             status,
             200,
-            "the guard fails open, so the request must reach the backend\nngx log:\n{}",
-            ngx.log_string()
+            "the guard fails open, so the request must reach the backend\nfront log:\n{}",
+            front.log_string()
         );
     }
 
-    let warnings = settled_count(&ngx.log, "has an empty allowlist").await;
+    let warnings = settled_count(&front.log, "has an empty allowlist").await;
     assert_eq!(
         warnings,
         1,
-        "the empty allowlist must be reported once, not once per request\nngx log:\n{}",
-        ngx.log_string()
+        "the empty allowlist must be reported once, not once per request\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -339,9 +339,9 @@ async fn real_e2e_the_empty_origin_guard_allowlist_warns_once() {
 /// throttled.
 #[tokio::test]
 async fn real_e2e_a_refused_file_backend_warns_once() {
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             // The doc root does not have to hold anything: the
             // refusal happens before the file is looked up.
@@ -357,7 +357,7 @@ async fn real_e2e_a_refused_file_backend_warns_once() {
     })
     .await;
 
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     for i in 0..20 {
         // `Accept: text/event-stream` is the streaming marker, so the
@@ -375,16 +375,16 @@ async fn real_e2e_a_refused_file_backend_warns_once() {
         assert_eq!(
             status,
             415,
-            "a streaming request for a file:// backend must be refused\nngx log:\n{}",
-            ngx.log_string()
+            "a streaming request for a file:// backend must be refused\nfront log:\n{}",
+            front.log_string()
         );
     }
 
-    let warnings = settled_count(&ngx.log, "refused on file:// backend").await;
+    let warnings = settled_count(&front.log, "refused on file:// backend").await;
     assert_eq!(
         warnings,
         1,
-        "the refusal must be reported once, not once per request\nngx log:\n{}",
-        ngx.log_string()
+        "the refusal must be reported once, not once per request\nfront log:\n{}",
+        front.log_string()
     );
 }

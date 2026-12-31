@@ -12,7 +12,7 @@ use askama::Template;
 use std::borrow::Cow;
 
 use crate::i18n::Lang;
-use pangolin_core::types::{DnsProvider, Domain, Site};
+use kyno_core::types::{DnsProvider, Domain, Site};
 
 /// True if the form's `challenge_kind_value` matches the given kind.
 /// The empty string is treated as "auto" (the planner's NULL default)

@@ -5,7 +5,7 @@
 //! HTML. Nothing here reuses the admin's cookie session or CSRF.
 //!
 //! Since issue #262 the API has **no listener of its own**: the node
-//! dials the KynoCDN Console, the KynoCDN Console sends commands down an SSE
+//! dials the KynoDash, the KynoDash sends commands down an SSE
 //! subscription, and the node executes them here. A command's
 //! credentials are checked by the **channel**, not by the router — a
 //! command that reaches `route()` has already been authenticated by
@@ -25,7 +25,7 @@ pub mod write;
 use std::sync::Arc;
 
 use http::HeaderMap;
-use pangolin_core::App;
+use kyno_core::App;
 
 use crate::protocol::error::{ApiError, codes, error_body};
 use crate::protocol::signature::DashboardKey;
@@ -102,7 +102,7 @@ impl ApiResponse {
 pub struct ApiState {
     /// The gateway's shared state.
     pub app: Arc<App>,
-    /// The KynoCDN Console key this node trusts.
+    /// The KynoDash key this node trusts.
     ///
     /// The **production** build holds the compile-time embedded key,
     /// so there is no runtime path that replaces it. The `instance`
@@ -296,7 +296,7 @@ async fn dispatch(ctx: Ctx<'_>) -> ApiResponse {
         // ── The certificates (issue #371) ──────────────────────────
         // The node has **no** inbound management port: these five
         // endpoints are the targets of the command frames the
-        // KynoCDN Console pushes down the subscription.
+        // KynoDash pushes down the subscription.
         ("GET", ["certs"]) => read::list_certs(&ctx).await,
         ("GET", ["certs", domain]) => read::get_cert(&ctx, domain).await,
         ("GET", ["certs", domain, "blob"]) => read::get_cert_blob(&ctx, domain).await,

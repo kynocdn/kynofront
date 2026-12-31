@@ -1,7 +1,7 @@
 # Tunnel Design
 
-The `pangolin-tun` tunnel client makes a private HTTP, HTTPS, or
-WebSocket backend reachable through a public `pangolin-ngx` gateway.
+The `kyno-tun` tunnel client makes a private HTTP, HTTPS, or
+WebSocket backend reachable through a public `kyno-front` gateway.
 
 Since issue #153, the tunnel has operated as a byte relay. The gateway's
 Pingora HTTP client treats each tunnel stream as an upstream socket. The
@@ -22,7 +22,7 @@ It is developed in `github.com/cnlangzi/pangolin-tun` and used here as a
 crates.io dependency. Both ends of the tunnel share the crate's protocol
 version, and other implementations can use it as a reference.
 
-This repository implements the gateway side (`crates/ngx/src/tunnel/`):
+This repository implements the gateway side (`crates/front/src/tunnel/`):
 the accept loops, token validation, session registry, and Pingora L4
 connector. The tunnel client binary (`crates/tun/`) reads `tun.yml` and
 passes the parsed settings to the crate. The crate provides the codecs,
@@ -160,7 +160,7 @@ transport, because the two refuse differently:
 
 - **QUIC** waits for a free stream instead of refusing one, so the
   gateway's own budget is what fires: the connector's `CONNECT_TIMEOUT`
-  (`crates/ngx/src/tunnel/connector.rs`) bounds the wait, the request
+  (`crates/front/src/tunnel/connector.rs`) bounds the wait, the request
   fails with the **`connect_timeout`** classification, and the client
   gets the **502** every other tunnel failure produces. The tun log
   carries the same row (`error_kind=connect_timeout`), so the operator
@@ -227,7 +227,7 @@ endpoint — run on a **runtime of their own**, which the gateway builds
 for them (issue #347).
 
 They used to share the **host runtime** with the ACME service, the
-admin UI, the outbound KynoCDN Console channel and the signal handlers — a
+admin UI, the outbound KynoDash channel and the signal handlers — a
 runtime with **two** worker threads, because that work is dominated by
 network I/O and a herd of idle OS threads would be worse than two
 live ones. The tunnel did not fit that budget: a yamux session pumps
@@ -342,7 +342,7 @@ The rules:
 
 ### Where the registry lives
 
-The registry is on the `App` (`pangolin_core::SessionRegistry`), not
+The registry is on the `App` (`kyno_core::SessionRegistry`), not
 in the gateway crate: the admin UI and the gateway are the same
 process and share one `Arc<App>`, and the `/tun` page has to show the
 sessions and let the operator act on them.
@@ -418,7 +418,7 @@ columns added by the V18 migration:
 | `last_error_at` | RFC-3339, when the gateway recorded it |
 | `last_error_transport` | `quic` or `tcp` — the transport the attempt came in on |
 
-`last_error_kind` is a **closed set**, so the KynoCDN Console can localise
+`last_error_kind` is a **closed set**, so the KynoDash can localise
 and aggregate on it while the free text keeps the detail:
 
 | kind | the gateway refused the connection because |
@@ -451,7 +451,7 @@ The rules around the four columns:
   `online`. The error describes the current failure, so there is no
   history and no "clear" button.
 - **The tunnel path owns the columns.** `db::upsert_tun` does not write
-  them, so an admin or KynoCDN Console write — which reads the whole row,
+  them, so an admin or KynoDash write — which reads the whole row,
   changes a field and writes it back — cannot blank a recorded error.
   Rotating the token, toggling `enabled` or moving `expires_at` leaves
   it alone; the next connection attempt overwrites or clears it.
@@ -486,7 +486,7 @@ tunnel listener accepts — and a generation that is draining does not
 write "offline" when a session ends. The cost is that a tun shows
 "offline" for the moment between the handover and its reconnect.
 
-Both `/tun` (the list page and the edit page) and the KynoCDN Console's
+Both `/tun` (the list page and the edit page) and the KynoDash's
 `TunView` show the recorded error next to the status: an offline tun
 with an error gets a red badge and a disabled one keeps its amber
 badge. See [`docs/apis/dash.md`](../apis/dash.md) for the view.
@@ -572,7 +572,7 @@ one gateway's `tun` table, so the same name on two gateways is two
 different nodes. The address is compared canonically — a host name is
 case-insensitive and a trailing dot names the same host — so one node
 cannot be listed twice under two spellings, and two spellings cannot
-end up with two locks for it. Two `pangolin-tun` processes for the same node on
+end up with two locks for it. Two `kyno-tun` processes for the same node on
 one machine fight over the same tunnel. The gateway refuses the second
 one — it keeps the first session and records a `duplicate_name` error
 against the tun row — but that is a *remote* symptom: the operator sees
@@ -584,7 +584,7 @@ the same node refuses to start and names the process it is fighting
 with.
 
 The lock file is named after the node —
-`pangolin-tun-<name>-<address>-<hash>.lock` — so the lock of one
+`kyno-tun-<name>-<address>-<hash>.lock` — so the lock of one
 gateway's node and the lock of another's never meet.
 
 The lock is a *file lock*, not a *lock file*: the kernel decides who
@@ -617,14 +617,14 @@ without rewriting it.
 **The boundary.** The lock is per **node** and per **lock directory**
 — two tuns whose configurations name different directories never
 contend. The default lock directory is the platform's runtime
-directory (`$XDG_RUNTIME_DIR` on Unix, `%LOCALAPPDATA%\Pangolin\lock`
+directory (`$XDG_RUNTIME_DIR` on Unix, `%LOCALAPPDATA%\KynoFront\lock`
 on Windows). The runtime directory belongs to the user session, so two
 users on one machine may each run a tun for the same node; the
 `/tmp` fallback the Unix default uses is shared by everybody, and
 there the second user's tun cannot even open the first user's lock
 file — it runs without the lock, and the "one tun per node" guarantee
 is gone. That is why the packaged service names its own `lock_dir`
-(`/var/lib/pangolin-tun/lock`). The lock says nothing about *other*
+(`/var/lib/kyno-tun/lock`). The lock says nothing about *other*
 machines — the same node on two hosts is the gateway's business, not
 the client's.
 
@@ -662,7 +662,7 @@ sessions of the same node, exactly as before.
 
 ## The gateway's delivery path
 
-`crates/ngx/src/proxy.rs` keeps its dispatch, but the tunnel arm
+`crates/front/src/proxy.rs` keeps its dispatch, but the tunnel arm
 changed:
 
 - The site lookup and `parse_backend_to_target` stay as they are, so a
@@ -768,7 +768,7 @@ order, because `connect` parks the task while it waits.
   without an error. The pool therefore hits, exactly as it did with
   the TCP pair.
   (`the_connection_pool_reuses_the_socket_pair` in
-  `crates/ngx/src/tunnel/connector/tests.rs` pins it, and
+  `crates/front/src/tunnel/connector/tests.rs` pins it, and
   `real_e2e_tunnel_reuses_the_pooled_connection` in
   `tests/src/real_e2e.rs` shows it end to end — two requests, one
   backend connection.)
@@ -801,10 +801,10 @@ order, because `connect` parks the task while it waits.
   would find it empty.
 - **The gateway is Unix-only, so the pair is `AF_UNIX` everywhere it
   runs.** tokio's `UnixStream` is Unix-only, and so is pingora's
-  `RawStream::Unix` — but the question does not arise: `crates/ngx`
+  `RawStream::Unix` — but the question does not arise: `crates/front`
   does not build for a non-Unix target at all (`docs/release.md`:
-  "There is no Windows `ngx` … a Windows ngx is a porting project, not
-  a build target"), and `crates/ngx/src/reload.rs` uses the Unix
+  "There is no Windows `front` … a Windows front is a porting project, not
+  a build target"), and `crates/front/src/reload.rs` uses the Unix
   process API unguarded. A port would carry the pair with it.
 - **pingora's upstream machinery has no TCP-only assumption on this
   path.** The connector returns the socket through
@@ -943,8 +943,8 @@ and the path is the request's own.
 
 ## Testing both transports
 
-The end-to-end suite covers, with the real `pangolin-ngx` and
-`pangolin-tun` binaries:
+The end-to-end suite covers, with the real `kyno-front` and
+`kyno-tun` binaries:
 
 - a normal request over a tun pinned to `quic`;
 - an endless response (SSE) over a tun pinned to `quic`;
@@ -975,7 +975,7 @@ Two moments decide whether a request crosses the tunnel, and they are
 not the same moment.
 
 - **At the handshake**, the TLS listener picks the protocol. The
-  per-SNI ALPN callback in `crates/ngx/src/tls.rs` reads the tunnel
+  per-SNI ALPN callback in `crates/front/src/tls.rs` reads the tunnel
   classification of the published routing revision, resolves the tun
   that serves the SNI, asks which transport its live session runs on,
   and offers `h2` or `http/1.1`. The choice is made **once per
@@ -984,7 +984,7 @@ not the same moment.
 - **At the request**, the proxy resolves the host in the routing table
   and parses `site.backend`: a `tun_name:` prefix sends the request
   into the tunnel, anything else dials the backend directly
-  (`crates/ngx/src/proxy.rs`, `upstream_peer`).
+  (`crates/front/src/proxy.rs`, `upstream_peer`).
 
 Nothing binds the two. A connection keeps the protocol it negotiated
 while its requests are routed by whatever the routing table says when

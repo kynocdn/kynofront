@@ -7,7 +7,7 @@ use http::Response;
 use http_body_util::Full;
 
 use crate::{App, redirect_response};
-use pangolin_core::types::Tun;
+use kyno_core::types::Tun;
 
 use super::helpers::{TunNameError, generate_token, parse_datetime, validate_tun_name};
 use super::pages::{render_create_page_with_error, render_edit_page_with_error};
@@ -30,7 +30,7 @@ pub struct TunForm {
 
 /// Parse and validate a tun form.
 ///
-/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
+/// The same parser serves the HTML form and the KynoDash-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same message.
 ///
@@ -111,7 +111,7 @@ pub async fn handle_create(
         let key = name.clone();
         let exists = app
             .with_db_or(move |db| {
-                pangolin_core::db::get_tun(db, &key)
+                kyno_core::db::get_tun(db, &key)
                     .unwrap_or_default()
                     .is_some()
             })
@@ -143,7 +143,7 @@ pub async fn handle_create(
 
     // The write runs on the blocking pool (issue #254).
     let result = app
-        .with_db_res(move |db| pangolin_core::db::upsert_tun(db, &tun))
+        .with_db_res(move |db| kyno_core::db::upsert_tun(db, &tun))
         .await;
 
     match result {
@@ -176,7 +176,7 @@ pub async fn handle_update(
     // The read runs on the blocking pool (issue #254).
     let key = name.clone();
     let existing = app
-        .with_db_or(move |db| pangolin_core::db::get_tun(db, &key).unwrap_or_default())
+        .with_db_or(move |db| kyno_core::db::get_tun(db, &key).unwrap_or_default())
         .await;
 
     let Some(mut tun) = existing else {
@@ -200,7 +200,7 @@ pub async fn handle_update(
 
     // The write runs on the blocking pool (issue #254).
     let result = app
-        .with_db_res(move |db| pangolin_core::db::upsert_tun(db, &tun))
+        .with_db_res(move |db| kyno_core::db::upsert_tun(db, &tun))
         .await;
 
     match result {
@@ -223,7 +223,7 @@ pub async fn handle_delete(
         && !n.is_empty()
     {
         let _ = app
-            .with_db_res(move |db| pangolin_core::db::delete_tun(db, &n))
+            .with_db_res(move |db| kyno_core::db::delete_tun(db, &n))
             .await;
     }
     Ok(redirect_response("/tun"))
@@ -245,7 +245,7 @@ pub async fn api_handle_delete(
         return Ok(crate::not_found(lang, csrf));
     }
     let _ = app
-        .with_db_res(move |db| pangolin_core::db::delete_tun(db, &name))
+        .with_db_res(move |db| kyno_core::db::delete_tun(db, &name))
         .await;
     Ok(Response::builder()
         .status(200)
@@ -281,7 +281,7 @@ pub async fn api_activate_session(
                 "tunnel: the operator made session {id} of the tunnel node '{name}' the active one"
             );
             if let Some(session) = app.tun_sessions.active_session(&name) {
-                pangolin_core::log_session_selected(&session);
+                kyno_core::log_session_selected(&session);
             }
             Ok(super::views::session_fragment(app, csrf, lang))
         }
@@ -298,12 +298,12 @@ pub async fn api_activate_session(
 ///
 /// The registry's own wording is technical and English; the operator
 /// reads the page in their own language (issue #291, R15).
-fn session_error_message(lang: Lang, error: &pangolin_core::SessionError) -> String {
+fn session_error_message(lang: Lang, error: &kyno_core::SessionError) -> String {
     match error {
-        pangolin_core::SessionError::SessionClosing { .. } => {
+        kyno_core::SessionError::SessionClosing { .. } => {
             lang.t("tunnels.error.session_closing").into_owned()
         }
-        pangolin_core::SessionError::SessionNotReady { .. } => {
+        kyno_core::SessionError::SessionNotReady { .. } => {
             lang.t("tunnels.error.session_not_ready").into_owned()
         }
         _ => lang.t("tunnels.error.session_not_found").into_owned(),

@@ -1,22 +1,22 @@
 # Database Migrations
 
-Pangolin uses [refinery](https://github.com/rust-db/refinery) to manage its
-SQLite schema. The `pangolin-ngx` binary embeds the migrations at build
+KynoFront uses [refinery](https://github.com/rust-db/refinery) to manage its
+SQLite schema. The `kyno-front` binary embeds the migrations at build
 time and runs pending migrations on startup.
 
 ## How migrations work
 
-- **Location**: `crates/pangolin-core/migrations/`
+- **Location**: `crates/kyno-core/migrations/`
 - **Naming**: `V{version}__{description}.sql` (e.g., `V1__initial_schema.sql`, `V2__merge_tokens_into_tun.sql`)
 - **Tracking**: `refinery_schema_history` records each applied migration and its checksum.
-- **Startup**: `pangolin-ngx` runs pending migrations and skips those already applied.
+- **Startup**: `kyno-front` runs pending migrations and skips those already applied.
 
 ## Migration files
 
 Each `.sql` file in `migrations/` represents one schema change:
 
 ```
-crates/pangolin-core/migrations/
+crates/kyno-core/migrations/
 ├── V1__initial_schema.sql
 └── V2__merge_tokens_into_tun.sql
 ```
@@ -28,17 +28,17 @@ recorded in the history table.
 
 ### Fresh database (development)
 
-On first startup, `pangolin-ngx`:
+On first startup, `kyno-front`:
 
-1. Creates `pangolin.db` in the current working directory.
+1. Creates `kynofront.db` in the current working directory.
 2. Runs all migrations in order (V1, V2, and so on).
 3. Records each migration in `refinery_schema_history`.
 
 ### Adding a new migration
 
-1. Create `crates/pangolin-core/migrations/V{N+1}__your_description.sql`
+1. Create `crates/kyno-core/migrations/V{N+1}__your_description.sql`
 2. Write the SQL statements (DDL only; data changes belong in application code)
-3. Rebuild `pangolin-ngx` (migrations are embedded at compile time)
+3. Rebuild `kyno-front` (migrations are embedded at compile time)
 4. Restart the binary — refinery runs the new migration automatically
 
 Example:
@@ -71,8 +71,8 @@ This means the content of a migration file **changed after it was applied**. Ref
 Delete the database and restart:
 
 ```bash
-rm pangolin.db pangolin.db-shm pangolin.db-wal
-make start-ngx
+rm kynofront.db kynofront.db-shm kynofront.db-wal
+make start-front
 ```
 
 The binary will recreate the database with the current migrations.
@@ -83,7 +83,7 @@ The binary will recreate the database with the current migrations.
 
 1. Identify which migration changed:
    ```bash
-   sqlite3 pangolin.db "SELECT version, description, checksum FROM refinery_schema_history;"
+   sqlite3 kynofront.db "SELECT version, description, checksum FROM refinery_schema_history;"
    ```
 
 2. If the change was intentional and backward-compatible:
@@ -132,13 +132,13 @@ ALTER TABLE tun DROP COLUMN tags;
 List applied migrations:
 
 ```bash
-sqlite3 pangolin.db "SELECT version, description, applied_on FROM refinery_schema_history ORDER BY version;"
+sqlite3 kynofront.db "SELECT version, description, applied_on FROM refinery_schema_history ORDER BY version;"
 ```
 
 List migration files on disk:
 
 ```bash
-ls -1 crates/pangolin-core/migrations/
+ls -1 crates/kyno-core/migrations/
 ```
 
 If the database has fewer rows than files, those migrations are pending and will run on next startup.
@@ -167,21 +167,22 @@ If the database has fewer rows than files, those migrations are pending and will
 | V9      | `add_site_rate_limits` | #117 | The per-site rate-limit policy (`site_rate_limits`) and the IP allow / block rules (`ip_rules`) |
 | V10     | `add_provider_config` | #122 | Renames `system_config.frontend_mode` to `provider` and adds `system_config.origin_guard_enabled`; adds the per-site provider configuration (`site_providers`), the manual allow ranges (`site_origin_allow`), the provider range lists (`provider_ip_lists`) and `site_rate_limits.custom_403_body` |
 | V11     | `add_site_rate_limit_bots` | #131 | The per-site list of known bots that are **not** exempt from that site's rate limits (`site_rate_limit_bots`); a site with no row exempts every verified bot |
-| V12     | `add_badbots_config` | #141 | The IP-reputation configuration (`badbots_config`): the master switch, the evidence policy and the AbuseIPDB / CrowdSec keys; the keys live in the database rather than in `ngx.yml` |
+| V12     | `add_badbots_config` | #141 | The IP-reputation configuration (`badbots_config`): the master switch, the evidence policy and the AbuseIPDB / CrowdSec keys; the keys live in the database rather than in `front.yml` |
 | V13     | `drop_badbots_feed_refresh_interval` | #151 | Drops `badbots_config.feed_refresh_interval_secs` — the knob controlled when the gateway *asked* the library whether a list was due, not when a list was downloaded, so it controlled nothing the operator can act on |
 | V14     | `rewrite_removed_bot_ids` | #151 | Rewrites the per-site bot lists for crawlers the knownbots registry no longer has: deletes `google-extended` and `cloudflare-alwaysonline` (no successor), and renames `applebot-extended` to `applebot` |
-| V15     | `add_api_config` | #185 | The `api_config` singleton — the runtime state of the KynoCDN Console-facing management API: the instance id, the bearer token's SHA-256 hash, the KynoCDN Console's address and the enabled switch |
-| V16     | `api_config_outbound_channel` | #262 | Rewrites `api_config` for the outbound KynoCDN Console channel: `token_hash` becomes the plaintext `token` (the node signs its requests with it), `dash_api` replaces the KynoCDN Console's learned address, and `enabled`, `dashboard_port` and `dashboard_ip` are dropped. **The old token cannot be recovered** — it was a one-way hash — so an upgraded node needs a new token before it dials the KynoCDN Console |
-| V17     | `config_revisions` | #273 | Adds the two version counters (`revision`, `synced_revision`) to the two global singletons (`system_config`, `badbots_config`). The seeded rows read `revision = 1` and `synced_revision = 0` — "never synchronised" — so the KynoCDN Console pushes its desired state once after the upgrade |
-| V18     | `tun_last_error` | #285 | Adds the four columns of a tunnel node's last refused connection to `tun`: `last_error`, `last_error_kind` (`token_mismatch` / `expired` / `disabled` / `protocol_version`), `last_error_at` (RFC-3339) and `last_error_transport` (`quic` / `tcp`). All four are nullable and read NULL on an upgraded database — "no error". The tunnel path owns them: `db::upsert_tun` does not write them, so an admin or KynoCDN Console write cannot blank a recorded error. See [tunnel design](design/tunnel.md) |
+| V15     | `add_api_config` | #185 | The `api_config` singleton — the runtime state of the KynoDash-facing management API: the instance id, the bearer token's SHA-256 hash, the KynoDash's address and the enabled switch |
+| V16     | `api_config_outbound_channel` | #262 | Rewrites `api_config` for the outbound KynoDash channel: `token_hash` becomes the plaintext `token` (the node signs its requests with it), `dash_api` replaces the KynoDash's learned address, and `enabled`, `dashboard_port` and `dashboard_ip` are dropped. **The old token cannot be recovered** — it was a one-way hash — so an upgraded node needs a new token before it dials the KynoDash |
+| V17     | `config_revisions` | #273 | Adds the two version counters (`revision`, `synced_revision`) to the two global singletons (`system_config`, `badbots_config`). The seeded rows read `revision = 1` and `synced_revision = 0` — "never synchronised" — so the KynoDash pushes its desired state once after the upgrade |
+| V18     | `tun_last_error` | #285 | Adds the four columns of a tunnel node's last refused connection to `tun`: `last_error`, `last_error_kind` (`token_mismatch` / `expired` / `disabled` / `protocol_version`), `last_error_at` (RFC-3339) and `last_error_transport` (`quic` / `tcp`). All four are nullable and read NULL on an upgraded database — "no error". The tunnel path owns them: `db::upsert_tun` does not write them, so an admin or KynoDash write cannot blank a recorded error. See [tunnel design](design/tunnel.md) |
 | V19     | `drop_api_config_instance_id` | #364 | Drops `api_config.instance_id`: the id this node is known by is the machine's hostname, read at runtime, so the column has nothing left to store. The row keeps its `token`, its `dash_api` and its `updated_at` — the channel's own state does not change with the id. **There is no downgrade path**: the previous release selects the column, so a rollback has to restore the database from a backup |
-| V20     | `api_config_node_key` | #366 | Drops `api_config.token` and adds `api_config.node_key` (the node's own key, empty by default) and `api_config.access_token` (the organisation's enrolment token, empty by default). The old shared token is **not** carried over: the KynoCDN Console does not know it any more, and a node presenting it would be refused with `invalid_token` — a node key the settings page cannot clear. An upgraded node enrols itself once the operator pastes the access token into the "KynoCDN Console" panel. **There is no downgrade path**: the previous release selects `token`, so a rollback has to restore the database from a backup |
-| V21     | `api_config_is_cluster` | #371 | Adds `api_config.is_cluster` — the node's runtime mode: `0` is standalone (the node issues its certificates itself and never dials the KynoCDN Console), `1` is a cluster node (it dials the KynoCDN Console, asks for a permit before every issuance and shares the result with the fleet). The existing rows are **derived** from the facts they already carried: a row with a node key or an access token was dialling the KynoCDN Console before the migration, so it becomes a cluster node; a row without any credential never dialled, so it stays standalone. The upgrade therefore changes no node's behaviour. The mode is not a configuration key — the operator changes it on the `/settings` page. **There is no downgrade path**: the previous release does not select the column, so a rollback loses the mode and the node falls back to the standalone behaviour |
+| V20     | `api_config_node_key` | #366 | Drops `api_config.token` and adds `api_config.node_key` (the node's own key, empty by default) and `api_config.access_token` (the organisation's enrolment token, empty by default). The old shared token is **not** carried over: the KynoDash does not know it any more, and a node presenting it would be refused with `invalid_token` — a node key the settings page cannot clear. An upgraded node enrols itself once the operator pastes the access token into the "KynoDash" panel. **There is no downgrade path**: the previous release selects `token`, so a rollback has to restore the database from a backup |
+| V21     | `api_config_is_cluster` | #371 | Adds `api_config.is_cluster` — the node's runtime mode: `0` is standalone (the node issues its certificates itself and never dials the KynoDash), `1` is a cluster node (it dials the KynoDash, asks for a permit before every issuance and shares the result with the fleet). The existing rows are **derived** from the facts they already carried: a row with a node key or an access token was dialling the KynoDash before the migration, so it becomes a cluster node; a row without any credential never dialled, so it stays standalone. The upgrade therefore changes no node's behaviour. The mode is not a configuration key — the operator changes it on the `/settings` page. **There is no downgrade path**: the previous release does not select the column, so a rollback loses the mode and the node falls back to the standalone behaviour |
 | V22     | `extend_provider_values` | #378 | Extends the `provider` CHECK constraint of `system_config` and `site_providers` from three values to the thirteen of the provider registry (`direct`, `cloudflare`, `fastly`, `cloudfront`, `bunny`, `akamai`, `azure_front_door`, `cdn77`, `aliyun`, `aliyun_esa`, `tencent_cdn`, `edgeone`, `custom_lb`). SQLite cannot alter a CHECK constraint in place, so both tables are **rebuilt** — new table, data copied, old table dropped, new table renamed. Neither table has an index or a trigger, and neither is the target of a foreign key, so the rebuild loses nothing. The column order, the defaults and the `updated_at` default are unchanged, and the existing rows keep their values — the upgrade changes no node's behaviour. **There is no downgrade path**: the previous release's CHECK constraint rejects the ten new values |
 | V23     | `add_log_retention_config` | #406 | Adds the four log-retention columns to `system_config`: `log_access_retention_days` (7), `log_bot_retention_days` (30), `log_referer_retention_days` (30) and `log_cleanup_interval_secs` (3600). The columns carry their defaults, so an upgraded row reads them without a backfill and a fresh database seeds the same values. The retention of `0` means "keep the files forever". The four columns are the content of the row, so a changed retention moves `revision` like any other change (issue #273) |
-| V24     | `rename_console_columns` | #423 | Renames `api_config.is_cluster` to `console_enabled` and `api_config.dash_api` to `console_api` — the central fleet manager is the **KynoCDN Console** now, and the columns carry its name. The rename is a **clean break**: the columns are renamed in place, so no alias and no legacy column survive. The migration also writes the built-in console address (`https://dash.kynocdn.com/api/v1/`) into every row that carries none, so the column never holds an empty value. The upgrade changes no node's behaviour. **There is no downgrade path**: the previous release selects the old columns, so a rollback has to restore the database from a backup |
+| V24     | `rename_console_columns` | #423 | Renames `api_config.is_cluster` to `console_enabled` and `api_config.dash_api` to `console_api` — the central fleet manager is the **KynoDash** now, and the columns carry its name. The rename is a **clean break**: the columns are renamed in place, so no alias and no legacy column survive. The migration also writes the built-in console address (`https://dash.kynocdn.com/api/v1/`) into every row that carries none, so the column never holds an empty value. The upgrade changes no node's behaviour. **There is no downgrade path**: the previous release selects the old columns, so a rollback has to restore the database from a backup |
 | V25     | `add_process_log_retention` | #424 | Adds the process log's retention column to `system_config`: `log_process_retention_days` (30). The gateway's own log file (`log.file`) used to grow without bound — nothing rolled it and nothing deleted it. It is rolled at UTC midnight into `<path>.<YYYY-MM-DD>`, and the same cleanup worker that sweeps the three JSONL streams deletes the rolled files. The column carries its default, so an upgraded row reads it without a backfill and a fresh database seeds the same value. The retention of `0` means "keep the rolled files forever". The column is the content of the row, so a changed retention moves `revision` like any other change (issue #273) |
-| V26     | `add_sync_state` | #453 | Adds `api_config.sync_epoch` and `api_config.sync_version`, both `TEXT NOT NULL DEFAULT ''`. The pair is the KynoCDN Console's staged-sync version state — opaque strings the console alone generates, parses and compares. A fresh or upgraded row reads empty, meaning "never committed", which the console treats as version 0 and answers with a full content push on the next trigger. `upsert_api_config` leaves the two columns out of its explicit update list, so a settings-form write preserves them; `set_sync_state` is the dedicated writer |
+| V26     | `add_sync_state` | #453 | Adds `api_config.sync_epoch` and `api_config.sync_version`, both `TEXT NOT NULL DEFAULT ''`. The pair is the KynoDash's staged-sync version state — opaque strings the console alone generates, parses and compares. A fresh or upgraded row reads empty, meaning "never committed", which the console treats as version 0 and answers with a full content push on the next trigger. `upsert_api_config` leaves the two columns out of its explicit update list, so a settings-form write preserves them; `set_sync_state` is the dedicated writer |
+| V27     | `rename_kyno_headers` | — | Renames `system_config.pgl_headers_enabled` to `system_config.kyno_headers_enabled`, matching the KynoFront gateway-header vocabulary (`Kyno-*`). The rename is in place: the stored value, the default and the `NOT NULL` constraint survive. **There is no downgrade path**: the previous release selects the old column, so a rollback has to restore the database from a backup |
 
 ## Troubleshooting
 
@@ -189,10 +190,10 @@ If the database has fewer rows than files, those migrations are pending and will
 
 The database exists but migrations never ran. Possible causes:
 
-- You created `pangolin.db` manually (e.g., via `sqlite3 pangolin.db "VACUUM;"`)
-- The `pangolin-ngx` binary panicked before `db::migrate()` completed
+- You created `kynofront.db` manually (e.g., via `sqlite3 kynofront.db "VACUUM;"`)
+- The `kyno-front` binary panicked before `db::migrate()` completed
 
-**Fix**: delete `pangolin.db` and let `pangolin-ngx` recreate it.
+**Fix**: delete `kynofront.db` and let `kyno-front` recreate it.
 
 ### "database is locked"
 
@@ -200,8 +201,8 @@ Another process (or a stale `-shm`/`-wal` file from a crash) holds the database 
 
 **Fix**:
 ```bash
-pkill -f pangolin-ngx
-rm pangolin.db-shm pangolin.db-wal
+pkill -f kyno-front
+rm kynofront.db-shm kynofront.db-wal
 # Then restart
 ```
 
@@ -228,8 +229,8 @@ its failover rules.
 
 ## Database location
 
-`pangolin-ngx` opens `pangolin.db` in the current working directory
-(see `crates/ngx/src/main.rs`, `let db_path = PathBuf::from("pangolin.db")`).
+`kyno-front` opens `kynofront.db` in the current working directory
+(see `crates/front/src/main.rs`, `let db_path = PathBuf::from("kynofront.db")`).
 There is currently **no environment variable or CLI flag to override
 the path** — run the binary from the directory that holds the database
 you want to use, or symlink/`cd` into it from your service unit.
@@ -244,4 +245,4 @@ snapshot will only run migrations newer than that snapshot's
 
 - [Refinery docs](https://github.com/rust-db/refinery)
 - [SQLite ALTER TABLE](https://www.sqlite.org/lang_altertable.html)
-- `crates/pangolin-core/src/db.rs` — the `migrate()` function and schema docs
+- `crates/kyno-core/src/db.rs` — the `migrate()` function and schema docs

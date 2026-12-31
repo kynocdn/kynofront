@@ -17,12 +17,12 @@ use chrono::Utc;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::cidr::CidrSet;
-use pangolin_core::db;
-use pangolin_core::provider::{
+use kyno_core::cidr::CidrSet;
+use kyno_core::db;
+use kyno_core::provider::{
     GlobalProviderConfig, ProviderIpList, ProviderKey, SiteProviderOverride,
 };
-use pangolin_core::{App, CertManager};
+use kyno_core::{App, CertManager};
 
 /// A fresh database in a temp dir, migrated to the latest schema.
 fn temp_conn() -> (TempDir, Connection) {
@@ -43,7 +43,7 @@ fn make_test_app(dir: &TempDir) -> Arc<App> {
     Arc::new(
         App::new(
             &db_path,
-            pangolin_core::config::Config::default(),
+            kyno_core::config::Config::default(),
             CertManager::default(),
         )
         .unwrap(),
@@ -174,7 +174,7 @@ fn the_migration_applies_to_a_fresh_database() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(count, 26, "V1..V26 must be applied");
+    assert_eq!(count, 27, "V1..V27 must be applied");
 
     // The renamed column and the new tables are there.
     let cols: Vec<String> = conn
@@ -279,7 +279,7 @@ fn the_migration_keeps_the_values_of_the_rows_it_carries_over() {
     // copy and not an ordinary round-trip: the database is built at
     // V21, the rows are inserted, and V22 is applied on top.
     let mut conn = Connection::open_in_memory().unwrap();
-    pangolin_core::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
+    kyno_core::embedded_migrations::run_migrations_up_to(&mut conn, 21).unwrap();
     conn.execute(
         "UPDATE system_config SET provider = 'cloudflare' WHERE id = 1",
         [],
@@ -296,7 +296,7 @@ fn the_migration_keeps_the_values_of_the_rows_it_carries_over() {
     // The read reads the whole row, so the database has to be on
     // the latest schema — the later migrations only add columns
     // (issue #406, issue #424).
-    pangolin_core::embedded_migrations::run_migrations_up_to(&mut conn, 25).unwrap();
+    kyno_core::embedded_migrations::run_migrations_up_to(&mut conn, 25).unwrap();
 
     let cfg = db::get_system_config(&conn).unwrap();
     assert_eq!(cfg.provider, ProviderKey::Cloudflare);
@@ -316,7 +316,7 @@ fn the_migration_applies_to_an_existing_database() {
     let db_path = dir.path().join("test.db");
     {
         let mut conn = Connection::open(&db_path).unwrap();
-        pangolin_core::embedded_migrations::run_migrations_up_to(&mut conn, 9).unwrap();
+        kyno_core::embedded_migrations::run_migrations_up_to(&mut conn, 9).unwrap();
 
         // The pre-change schema: the old column name, no provider
         // tables.
@@ -423,14 +423,14 @@ fn a_site_without_a_provider_row_inherits_the_global_provider() {
         provider: ProviderKey::Cloudflare,
         ..Default::default()
     };
-    let indexes = pangolin_core::index::Indexes::build_with_providers(
-        vec![pangolin_core::types::Site {
+    let indexes = kyno_core::index::Indexes::build_with_providers(
+        vec![kyno_core::types::Site {
             name: "site-a".into(),
             backend: "http://127.0.0.1:8080".into(),
             enabled: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            host_mode: pangolin_core::types::HostMode::Passthrough,
+            host_mode: kyno_core::types::HostMode::Passthrough,
             host_custom: None,
             domain_count: 0,
         }],
@@ -464,17 +464,17 @@ fn a_site_with_a_provider_row_overrides_the_global_provider() {
     )]);
     let ranges = HashMap::from([("site-a".to_string(), vec!["203.0.113.0/24".to_string()])]);
 
-    let site = pangolin_core::types::Site {
+    let site = kyno_core::types::Site {
         name: "site-a".into(),
         backend: "http://127.0.0.1:8080".into(),
         enabled: true,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_mode: kyno_core::types::HostMode::Passthrough,
         host_custom: None,
         domain_count: 0,
     };
-    let indexes = pangolin_core::index::Indexes::build_with_providers(
+    let indexes = kyno_core::index::Indexes::build_with_providers(
         vec![site],
         vec![],
         &HashMap::new(),
@@ -582,12 +582,12 @@ async fn a_fetch_stores_the_ranges_and_they_become_effective() {
     let url = stub.url("/ips-v4");
 
     let outcome =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
             .await
             .expect("the fetch must succeed");
     assert_eq!(
         outcome,
-        ngx::provider_ip::FetchOutcome::Updated { ranges: 2 }
+        front::provider_ip::FetchOutcome::Updated { ranges: 2 }
     );
 
     // The ranges are persisted…
@@ -621,7 +621,7 @@ async fn a_304_response_keeps_the_stored_ranges() {
     // A first, successful fetch.
     let stub = StubServer::start("HTTP/1.1 200 OK", "173.245.48.0/20\n").await;
     let url = stub.url("/ips-v4");
-    ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+    front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
         .await
         .expect("the first fetch must succeed");
 
@@ -630,10 +630,10 @@ async fn a_304_response_keeps_the_stored_ranges() {
     // refers to.
     stub.set_response("HTTP/1.1 304 Not Modified", "");
     let outcome =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
             .await
             .expect("the conditional fetch must succeed");
-    assert_eq!(outcome, ngx::provider_ip::FetchOutcome::NotModified);
+    assert_eq!(outcome, front::provider_ip::FetchOutcome::NotModified);
 
     // The stored ranges are still the ones of the first fetch.
     let in_force = app.provider_ranges.load_full();
@@ -652,14 +652,14 @@ async fn a_failed_fetch_keeps_the_stored_ranges_and_records_the_error() {
 
     let stub = StubServer::start("HTTP/1.1 200 OK", "173.245.48.0/20\n").await;
     let url = stub.url("/ips-v4");
-    ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+    front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
         .await
         .expect("the first fetch must succeed");
 
     // The second fetch fails with an HTTP error.
     stub.set_response("HTTP/1.1 500 Internal Server Error", "boom");
     let err =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
             .await
             .expect_err("the fetch must fail");
     assert!(err.contains("500"), "{err}");
@@ -691,13 +691,13 @@ async fn a_malformed_body_keeps_the_stored_ranges() {
 
     let stub = StubServer::start("HTTP/1.1 200 OK", "173.245.48.0/20\n").await;
     let url = stub.url("/ips-v4");
-    ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+    front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
         .await
         .expect("the first fetch must succeed");
 
     stub.set_response("HTTP/1.1 200 OK", "not-a-cidr\n");
     let err =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
             .await
             .expect_err("the fetch must fail");
     assert!(err.contains("not-a-cidr"), "{err}");
@@ -718,13 +718,13 @@ async fn an_empty_body_keeps_the_stored_ranges() {
 
     let stub = StubServer::start("HTTP/1.1 200 OK", "173.245.48.0/20\n").await;
     let url = stub.url("/ips-v4");
-    ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+    front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
         .await
         .expect("the first fetch must succeed");
 
     stub.set_response("HTTP/1.1 200 OK", "");
     let err =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
             .await
             .expect_err("an empty body must fail the fetch");
     assert!(err.contains("empty"), "{err}");
@@ -759,12 +759,12 @@ async fn a_json_range_list_is_fetched_and_becomes_effective() {
     let url = stub.url("/public-ip-list");
 
     let outcome =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Fastly, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Fastly, &url)
             .await
             .expect("the fetch must succeed");
     assert_eq!(
         outcome,
-        ngx::provider_ip::FetchOutcome::Updated { ranges: 3 }
+        front::provider_ip::FetchOutcome::Updated { ranges: 3 }
     );
 
     // The ranges are persisted…
@@ -798,7 +798,7 @@ async fn a_default_route_in_a_fetched_list_keeps_the_stored_ranges() {
 
     let stub = StubServer::start("HTTP/1.1 200 OK", "173.245.48.0/20\n").await;
     let url = stub.url("/ips-v4");
-    ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+    front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
         .await
         .expect("the first fetch must succeed");
 
@@ -808,7 +808,7 @@ async fn a_default_route_in_a_fetched_list_keeps_the_stored_ranges() {
     // the case that would otherwise be collected silently.)
     stub.set_response("HTTP/1.1 200 OK", "0.0.0.0/0\n::/0\n");
     let err =
-        ngx::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
+        front::provider_ip::fetch_range_list(&app, &stub_client(), ProviderKey::Cloudflare, &url)
             .await
             .expect_err("the default route must fail the fetch");
     assert!(err.contains("0.0.0.0/0"), "{err}");
@@ -833,13 +833,13 @@ async fn a_default_route_in_a_fetched_list_keeps_the_stored_ranges() {
 fn a_provider_without_published_ranges_is_guarded_by_the_manual_ranges() {
     // A provider that publishes no range list is usable: the site's
     // manual ranges are the whole allowlist.
-    let site = pangolin_core::types::Site {
+    let site = kyno_core::types::Site {
         name: "site-a".into(),
         backend: "http://127.0.0.1:8080".into(),
         enabled: true,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_mode: kyno_core::types::HostMode::Passthrough,
         host_custom: None,
         domain_count: 0,
     };
@@ -857,7 +857,7 @@ fn a_provider_without_published_ranges_is_guarded_by_the_manual_ranges() {
     )]);
     let ranges = HashMap::from([("site-a".to_string(), vec!["203.0.113.0/24".to_string()])]);
 
-    let indexes = pangolin_core::index::Indexes::build_with_providers(
+    let indexes = kyno_core::index::Indexes::build_with_providers(
         vec![site],
         vec![],
         &HashMap::new(),
@@ -892,9 +892,9 @@ fn a_provider_without_published_ranges_is_guarded_by_the_manual_ranges() {
 async fn the_refresh_interval_is_clamped_to_at_least_one_second() {
     // A zero interval would make the refresh loop spin at full
     // speed.
-    let service = ngx::provider_ip::ProviderIpService::new(Duration::from_secs(0)).unwrap();
+    let service = front::provider_ip::ProviderIpService::new(Duration::from_secs(0)).unwrap();
     assert_eq!(service.refresh_interval(), Duration::from_secs(1));
-    let service = ngx::provider_ip::ProviderIpService::new(Duration::from_secs(3600)).unwrap();
+    let service = front::provider_ip::ProviderIpService::new(Duration::from_secs(3600)).unwrap();
     assert_eq!(service.refresh_interval(), Duration::from_secs(3600));
 }
 
@@ -921,7 +921,7 @@ async fn the_persisted_ranges_are_loaded_into_memory_on_start() {
         .unwrap();
     }
 
-    let service = ngx::provider_ip::ProviderIpService::new(Duration::from_secs(3600)).unwrap();
+    let service = front::provider_ip::ProviderIpService::new(Duration::from_secs(3600)).unwrap();
     service.load_persisted(&app).await;
 
     let in_force = app.provider_ranges.load_full();
@@ -938,7 +938,7 @@ async fn the_persisted_ranges_are_loaded_into_memory_on_start() {
 fn the_allowlist_is_the_union_of_the_provider_ranges_and_the_manual_ones() {
     // The union is checked by membership, not by materialising it —
     // the guard runs on the request hot path.
-    use pangolin_core::provider::SiteProviderConfig;
+    use kyno_core::provider::SiteProviderConfig;
     let mut cfg = SiteProviderConfig {
         provider: ProviderKey::Cloudflare,
         origin_guard_enabled: true,
@@ -966,7 +966,7 @@ fn the_allowlist_is_the_union_of_the_provider_ranges_and_the_manual_ones() {
 #[test]
 fn the_effective_allowlist_is_the_provider_ranges_plus_the_manual_ones() {
     // R7: the union of both.
-    use pangolin_core::provider::SiteProviderConfig;
+    use kyno_core::provider::SiteProviderConfig;
     let mut cfg = SiteProviderConfig {
         provider: ProviderKey::Cloudflare,
         origin_guard_enabled: true,
@@ -987,8 +987,8 @@ fn the_effective_allowlist_is_the_provider_ranges_plus_the_manual_ones() {
 /// The global provider is stored by the settings form and read back.
 #[tokio::test]
 async fn the_settings_form_stores_the_global_provider() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1022,8 +1022,8 @@ async fn the_settings_form_stores_the_global_provider() {
 /// without one uses the global default.
 #[tokio::test]
 async fn the_site_form_stores_the_provider_configuration() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1061,7 +1061,7 @@ async fn the_site_form_stores_the_provider_configuration() {
 
     // The configuration is persisted…
     {
-        let conn = Connection::open(ngx.db_path()).unwrap();
+        let conn = Connection::open(front.db_path()).unwrap();
         let over = db::get_site_provider(&conn, "guarded").unwrap().unwrap();
         assert_eq!(over.provider, Some(ProviderKey::CustomLb));
         assert_eq!(over.client_ip_header.as_deref(), Some("X-Site-IP"));
@@ -1093,8 +1093,8 @@ async fn the_site_form_stores_the_provider_configuration() {
 /// origin guard has.
 #[tokio::test]
 async fn an_update_without_the_manual_ranges_keeps_the_saved_ones() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1150,7 +1150,7 @@ async fn an_update_without_the_manual_ranges_keeps_the_saved_ones() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = Connection::open(ngx.db_path()).unwrap();
+    let conn = Connection::open(front.db_path()).unwrap();
     let ranges = db::list_site_origin_allow(&conn).unwrap();
     assert_eq!(
         ranges["guarded"],
@@ -1163,8 +1163,8 @@ async fn an_update_without_the_manual_ranges_keeps_the_saved_ones() {
 /// exactly like the rate-limit fields.
 #[tokio::test]
 async fn a_rejected_submission_keeps_the_typed_provider_fields() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1227,8 +1227,8 @@ async fn a_rejected_submission_keeps_the_typed_provider_fields() {
 /// publishes no source-IP ranges: it would fail open.
 #[tokio::test]
 async fn the_global_guard_cannot_be_enabled_without_published_ranges() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1269,8 +1269,8 @@ async fn the_global_guard_cannot_be_enabled_without_published_ranges() {
 /// by omission.
 #[tokio::test]
 async fn a_settings_post_without_the_guard_switch_keeps_the_stored_value() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1312,8 +1312,8 @@ async fn a_settings_post_without_the_guard_switch_keeps_the_stored_value() {
 /// offending value, and nothing is stored.
 #[tokio::test]
 async fn a_malformed_manual_range_is_rejected_and_not_stored() {
-    let ngx = crate::harness::NgxProcess::start(crate::harness::init_pangolin_db).await;
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let front = crate::harness::FrontProcess::start(crate::harness::init_kynofront_db).await;
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1353,7 +1353,7 @@ async fn a_malformed_manual_range_is_rejected_and_not_stored() {
     );
 
     // Nothing was stored.
-    let conn = Connection::open(ngx.db_path()).unwrap();
+    let conn = Connection::open(front.db_path()).unwrap();
     assert!(db::get_site_provider(&conn, "bad-range").unwrap().is_none());
     assert!(db::list_site_origin_allow(&conn).unwrap().is_empty());
 }

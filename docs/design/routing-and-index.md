@@ -4,10 +4,10 @@ The gateway uses the request's `Host` header to select a backend from
 an in-memory routing index.
 
 > **Status:** implemented.
-> **Code:** `crates/pangolin-core/src/index.rs` (the indexes and the
-> resolution rule), `crates/pangolin-core/src/normalize.rs` (host
-> normalization), `crates/pangolin-core/src/app.rs` (the build and the
-> reload), `crates/ngx/src/tunnel.rs` (the tunnel handshake).
+> **Code:** `crates/kyno-core/src/index.rs` (the indexes and the
+> resolution rule), `crates/kyno-core/src/normalize.rs` (host
+> normalization), `crates/kyno-core/src/app.rs` (the build and the
+> reload), `crates/front/src/tunnel.rs` (the tunnel handshake).
 
 This document covers wildcard matching, the data each routing revision
 contains, and when the gateway rebuilds the index. The [README](../README.md)
@@ -46,7 +46,7 @@ index at startup and atomically replaces it when configuration changes.
 ### Only a single-level `*.` prefix is accepted
 
 A domain may be an exact hostname or a wildcard with **one** leading
-label. `is_valid_domain` in `crates/pangolin-core/src/parse.rs` accepts:
+label. `is_valid_domain` in `crates/kyno-core/src/parse.rs` accepts:
 
 | Form | Accepted |
 | --- | --- |
@@ -456,16 +456,16 @@ retries.
 
 ## Where this is used
 
-- `crates/pangolin-core/src/index.rs` — `Indexes`, `lookup_site`,
+- `crates/kyno-core/src/index.rs` — `Indexes`, `lookup_site`,
   `site_of_host`, `wildcard_candidates`, `rebuild_tun_index`,
   `build_tunnel_classification`, `host_matches_set`, `host_lookup_tun`
-- `crates/pangolin-core/src/normalize.rs` — `normalize_host`
-- `crates/pangolin-core/src/parse.rs` — `parse_backend`,
+- `crates/kyno-core/src/normalize.rs` — `normalize_host`
+- `crates/kyno-core/src/parse.rs` — `parse_backend`,
   `is_valid_domain`
-- `crates/pangolin-core/src/app.rs` — `App::new` (the first build),
+- `crates/kyno-core/src/app.rs` — `App::new` (the first build),
   `App::reload_indexes` (the rebuild), `App::register_tun`,
   `App::tunnel_classification`, `App::tun_kind`
-- `crates/ngx/src/tunnel.rs` — the handshake
-- `crates/ngx/src/proxy.rs` — the request path
-- `crates/ngx/src/tls.rs` — the ALPN callback
+- `crates/front/src/tunnel.rs` — the handshake
+- `crates/front/src/proxy.rs` — the request path
+- `crates/front/src/tls.rs` — the ALPN callback
 - [`docs/schema.md`](../schema.md) — the tables the indexes are built from

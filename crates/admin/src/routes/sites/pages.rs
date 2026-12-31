@@ -21,7 +21,7 @@ use crate::routes::provider::{
 };
 use crate::routes::ratelimit::known_bot_options;
 use crate::templates::{SitesEditTemplate, SitesListTemplate, SitesNewTemplate};
-use pangolin_core::ratelimit::RateLimitPolicy;
+use kyno_core::ratelimit::RateLimitPolicy;
 
 type Resp = Response<Full<Bytes>>;
 
@@ -69,7 +69,7 @@ fn bad_request(lang: Lang, message: &str) -> Resp {
 pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp> {
     // The read runs on the blocking pool (issue #254).
     let sites = app
-        .with_db_or(|db| pangolin_core::db::list_sites(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_sites(db).unwrap_or_default())
         .await;
     let html = SitesListTemplate {
         sites,
@@ -90,7 +90,7 @@ pub async fn render_create_page(
 ) -> http::Result<Resp> {
     // The read runs on the blocking pool (issue #254).
     let tunnels = app
-        .with_db_or(|db| pangolin_core::db::list_tuns(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_tuns(db).unwrap_or_default())
         .await;
     let html = SitesNewTemplate {
         site: None,
@@ -131,17 +131,17 @@ pub async fn render_edit_page(
     let key = name.clone();
     let (sites, tunnels, rate_limit, rate_limit_bots) = app
         .with_db_or(move |db| {
-            let sites = pangolin_core::db::list_sites(db).unwrap_or_default();
-            let tunnels = pangolin_core::db::list_tuns(db).unwrap_or_default();
+            let sites = kyno_core::db::list_sites(db).unwrap_or_default();
+            let tunnels = kyno_core::db::list_tuns(db).unwrap_or_default();
             // Issue #117: the per-site rate-limit policy.
-            let rate_limit = pangolin_core::db::get_site_rate_limit(db, &key)
+            let rate_limit = kyno_core::db::get_site_rate_limit(db, &key)
                 .ok()
                 .flatten()
                 .unwrap_or_default();
             // Issue #131: the site's bot-limited list — the boxes that are
             // pre-checked on the form.
             let rate_limit_bots =
-                pangolin_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default();
+                kyno_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default();
             (sites, tunnels, rate_limit, rate_limit_bots)
         })
         .await;
@@ -173,7 +173,7 @@ pub async fn render_edit_page(
 /// provider fields) that always travel together.
 pub(super) struct FormContext<'a> {
     /// The prefill site — the operator's submitted input.
-    pub site: Option<pangolin_core::types::Site>,
+    pub site: Option<kyno_core::types::Site>,
     /// The rate-limit policy to show.
     pub rate_limit: RateLimitPolicy,
     /// The site's bot-limited list — the boxes that are pre-checked
@@ -197,7 +197,7 @@ pub(super) async fn render_create_page_with_error(
 ) -> http::Result<Resp> {
     // The read runs on the blocking pool (issue #254).
     let tunnels = app
-        .with_db_or(|db| pangolin_core::db::list_tuns(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_tuns(db).unwrap_or_default())
         .await;
     // The operator's typed provider fields are kept, exactly like the
     // rate-limit fields: they only have to fix the one that was
@@ -239,7 +239,7 @@ pub(super) async fn render_edit_page_with_error(
 ) -> http::Result<Resp> {
     // The read runs on the blocking pool (issue #254).
     let tunnels = app
-        .with_db_or(|db| pangolin_core::db::list_tuns(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_tuns(db).unwrap_or_default())
         .await;
     let site_name = ctx
         .site

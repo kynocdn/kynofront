@@ -1,9 +1,9 @@
 # HTTP/3 on the public edge
 
 > Status: implemented (issue #377).
-> Code: `crates/ngx/src/http3/` (the module),
-> `crates/ngx/src/tls.rs` (the shared certificate parse),
-> `crates/pangolin-core/src/app.rs` (the provider lookup).
+> Code: `crates/front/src/http3/` (the module),
+> `crates/front/src/tls.rs` (the shared certificate parse),
+> `crates/kyno-core/src/app.rs` (the provider lookup).
 
 ## The problem
 
@@ -14,10 +14,10 @@ could not connect to the gateway over QUIC.
 
 pingora 0.9.1, the published release the tree depends on, has **no
 HTTP/3**: `pingora-proxy` ships `proxy_h1.rs` and `proxy_h2.rs`.
-Pangolin uses published releases and does not maintain a Pingora fork
+KynoFront uses published releases and does not maintain a Pingora fork
 (AGENTS.md rule 7).
 
-Pangolin uses Pingora's public custom-session interface to integrate a
+KynoFront uses Pingora's public custom-session interface to integrate a
 different downstream transport:
 
 | API | Where |
@@ -102,7 +102,7 @@ the connection open, so the QUIC idle timeout never fires.
 ## The provider gate
 
 When a CDN or load balancer terminates the client's HTTP/3 connection,
-it forwards the request to Pangolin over HTTP/1.1 or HTTP/2. Pangolin
+it forwards the request to KynoFront over HTTP/1.1 or HTTP/2. KynoFront
 advertises its own HTTP/3 endpoint only for sites it serves directly.
 
 So the QUIC handshake resolves the SNI to the site's **effective**
@@ -245,7 +245,7 @@ rewritten it — and advertising a wrong port would make clients
 try a dead endpoint before it falls back to TCP. The operator says
 which port it is.
 
-Pangolin writes `Alt-Svc` only for sites using the `direct` provider,
+KynoFront writes `Alt-Svc` only for sites using the `direct` provider,
 the same check as for the QUIC handshake. Behind a CDN, HTTP/3
 advertisement belongs to the CDN's client-facing connection.
 

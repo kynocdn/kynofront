@@ -1,6 +1,6 @@
 use super::*;
-use pangolin_core::CertManager;
-use pangolin_core::config::Config;
+use kyno_core::CertManager;
+use kyno_core::config::Config;
 use tempfile::TempDir;
 
 fn make_test_app() -> (TempDir, Arc<App>) {
@@ -58,7 +58,7 @@ async fn the_blocked_clients_table_names_the_source_of_every_block() {
     // block — the local limiter or a peer — and the wording comes
     // from the language catalog.
     let (_dir, app) = make_test_app();
-    let policy = pangolin_core::ratelimit::RateLimitPolicy {
+    let policy = kyno_core::ratelimit::RateLimitPolicy {
         enabled: true,
         req_limit: 1,
         req_window_secs: 60,
@@ -75,20 +75,20 @@ async fn the_blocked_clients_table_names_the_source_of_every_block() {
         // (issue #254) — a test must not take the database lock on an
         // async worker either.
         app.with_db_res(move |db| {
-            pangolin_core::db::upsert_site(
+            kyno_core::db::upsert_site(
                 db,
-                &pangolin_core::types::Site {
+                &kyno_core::types::Site {
                     name: "example".into(),
                     backend: "http://127.0.0.1:8080".into(),
                     enabled: true,
                     created_at: chrono::Utc::now(),
                     updated_at: chrono::Utc::now(),
-                    host_mode: pangolin_core::types::HostMode::Passthrough,
+                    host_mode: kyno_core::types::HostMode::Passthrough,
                     host_custom: None,
                     domain_count: 0,
                 },
             )?;
-            pangolin_core::db::upsert_site_rate_limit(db, "example", &policy)?;
+            kyno_core::db::upsert_site_rate_limit(db, "example", &policy)?;
             Ok(())
         })
         .await
@@ -112,7 +112,7 @@ async fn the_blocked_clients_table_names_the_source_of_every_block() {
             Some(local),
             None,
             Some("/"),
-            pangolin_core::ratelimit::ClientGeo::default(),
+            kyno_core::ratelimit::ClientGeo::default(),
         );
     }
 
@@ -131,7 +131,7 @@ async fn the_blocked_clients_table_names_the_source_of_every_block() {
         Some(peer),
         None,
         Some("/"),
-        pangolin_core::ratelimit::ClientGeo::default(),
+        kyno_core::ratelimit::ClientGeo::default(),
     );
 
     // The snapshot is published by the limiter's publisher thread,

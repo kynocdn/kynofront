@@ -1,6 +1,6 @@
-# KynoCDN Console channel: outbound subscription
+# KynoDash channel: outbound subscription
 
-> **Status:** implemented. This document covers the outbound KynoCDN Console
+> **Status:** implemented. This document covers the outbound KynoDash
 > channel lifecycle and its status in the admin UI.
 >
 > The **protocol** — the endpoints, the headers, the signature, the
@@ -8,7 +8,7 @@
 > document covers connection setup, recovery, and error reporting.
 
 When configured for central management, the gateway opens an outbound
-SSE subscription to the KynoCDN Console, runs the commands it receives, and
+SSE subscription to the KynoDash, runs the commands it receives, and
 reports each result in an HTTP POST. This works from a private network
 or behind NAT without exposing a management port.
 
@@ -19,11 +19,11 @@ request forwarding (invariant 6).
 
 | Word | Meaning |
 |---|---|
-| **channel** | The node's outbound subscription, driven by `ConsoleClient` in `crates/ngx/src/console_client.rs`. |
-| **effective settings** | The settings the channel dials with: `(node_key, access_token, console_api, console_enabled)`. `console_api` is the address the node dials — the built-in default (`pangolin_core::db::DEFAULT_CONSOLE_API`) until the operator changes it. A node the console does not manage (`console_enabled = 0`) does not dial at all — see [`cert-central.md`](cert-central.md). |
+| **channel** | The node's outbound subscription, driven by `ConsoleClient` in `crates/front/src/console_client.rs`. |
+| **effective settings** | The settings the channel dials with: `(node_key, access_token, console_api, console_enabled)`. `console_api` is the address the node dials — the built-in default (`kyno_core::db::DEFAULT_CONSOLE_API`) until the operator changes it. A node the console does not manage (`console_enabled = 0`) does not dial at all — see [`cert-central.md`](cert-central.md). |
 | **node key** | The node's own identity on the channel: the bearer credential of every request. 32 random bytes → base64url without padding (43 characters). |
-| **access token** | The organization's enrollment token, issued by the KynoCDN Console and sent only on the connect request. |
-| **handshake** | The KynoCDN Console's answer to the connect request: the signature over the canonical string, the echo of the node's nonce, and a timestamp. All three must pass. |
+| **access token** | The organization's enrollment token, issued by the KynoDash and sent only on the connect request. |
+| **handshake** | The KynoDash's answer to the connect request: the signature over the canonical string, the echo of the node's nonce, and a timestamp. All three must pass. |
 | **state** | Where the channel is: `Connecting`, `Online` or `Offline`. |
 
 ## The node key belongs to the gateway
@@ -47,10 +47,10 @@ channel's own fallback — and neither may decide the node's identity
 over the other.
 
 The operator may **replace** the key in the settings page, but the
-replacement has to be one the KynoCDN Console accepts: a key of their own is
-an identity the KynoCDN Console has never seen, and a node that loses its key
+replacement has to be one the KynoDash accepts: a key of their own is
+an identity the KynoDash has never seen, and a node that loses its key
 without an access token cannot enrol itself again. A rotation has the
-same constraint — **it needs a usable access token**, or the KynoCDN Console
+same constraint — **it needs a usable access token**, or the KynoDash
 would refuse the new key and the node would be locked out of its own
 channel with no way back. "Usable" means the
 token can travel in a request header: the channel refuses to dial
@@ -73,7 +73,7 @@ in [docs/admin/ui-ux.md](../admin/ui-ux.md). It carries:
   "read-only" badge.
 - the **node key** — the gateway's own, in cleartext, as text. There
   is no field for it: a "rotate" button takes the field's place.
-- the **access token** and the **KynoCDN Console API address** — settings
+- the **access token** and the **KynoDash API address** — settings
   supplied by the operator.
 - the **state** of the channel — see below.
 
@@ -86,9 +86,9 @@ Three things the polled block has to get right:
 
 | rule | why |
 |---|---|
-| it is rendered **only on the KynoCDN Console tab** | the three panels share one page, and a live element on a hidden panel would poll for nothing |
+| it is rendered **only on the KynoDash tab** | the three panels share one page, and a live element on a hidden panel would poll for nothing |
 | the **reconnect button is not inside it** | the block is destroyed and recreated every three seconds, and a button that vanishes under the pointer swallows the click |
-| the fragment **marks its own answer** (`X-Pangolin-Fragment`) | an expired session makes the admin redirect to `/login`; the XHR follows it, and htmx would swap the login page into the status card — taking the element that carries the poll with it. The page's `htmx:beforeSwap` guard skips the swap when the marker is missing. |
+| the fragment **marks its own answer** (`Kyno-Fragment`) | an expired session makes the admin redirect to `/login`; the XHR follows it, and htmx would swap the login page into the status card — taking the element that carries the poll with it. The page's `htmx:beforeSwap` guard skips the swap when the marker is missing. |
 
 A rendering failure returns **5xx**, not an empty `200`. Swapping in an
 empty body would remove the status block and stop polling.
@@ -140,7 +140,7 @@ under the new settings starts from one second again.
 
 A connection that fails is retried with an exponential backoff: one
 second, doubling, up to a minute. Every delay carries a jitter — a
-fleet that lost the KynoCDN Console at the same moment must not come back at
+fleet that lost the KynoDash at the same moment must not come back at
 the same moment.
 
 The backoff applies to **"the settings did not change and the channel
@@ -157,9 +157,9 @@ goes on, so a stale signal cannot turn the backoff into a hot loop.
 | stage | bound | why |
 |---|---|---|
 | the TCP connect | 10 s | `build_stream_client()`'s `connect_timeout` — the address is not there. |
-| the response **headers** of the connect request | 15 s | a KynoCDN Console that accepts the connection and then says nothing must not park the channel for ever. |
+| the response **headers** of the connect request | 15 s | a KynoDash that accepts the connection and then says nothing must not park the channel for ever. |
 | the body of a refused request | 5 s | the error envelope is small: it is either there or never coming. |
-| the poll while **online** | 15 s | detects changes to the access token, node key, or KynoCDN Console API address |
+| the poll while **online** | 15 s | detects changes to the access token, node key, or KynoDash API address |
 | the poll while **offline** | 5 s | the bound the operator can rely on when the admin UI is in another process. |
 | the idle poll (nothing to dial with) | 5 s | the node has no credential: it does not dial at all, and it looks again now and then. |
 
@@ -186,13 +186,13 @@ own.
 `Offline` and `Connecting` both preserve the last error. Operators
 can identify the failure while the gateway waits or retries.
 
-## KynoCDN Console connection failures
+## KynoDash connection failures
 
-| KynoCDN Console behavior | Gateway behavior | Admin UI status |
+| KynoDash behavior | Gateway behavior | Admin UI status |
 |---|---|---|
 | unreachable | the connection fails and the backoff grows | `Offline` + the error |
 | refuses the connect (`401`) | the error code is read out of the envelope; the message names the credential to fix | `Offline` + the error |
-| accepts the connection but sends no headers | the attempt times out after 15 s and retries after backoff | `Offline` + "the KynoCDN Console accepted the connection but did not answer" |
+| accepts the connection but sends no headers | the attempt times out after 15 s and retries after backoff | `Offline` + "the KynoDash accepted the connection but did not answer" |
 | returns an invalid handshake | the gateway rejects the handshake | `Offline` + the error |
 | closes the subscription | the node reconnects after a backoff | `Connecting`, then `Online` |
 
@@ -203,9 +203,9 @@ service, and the gateway keeps serving while it fails.
 
 | piece | where |
 |---|---|
-| the channel | `crates/ngx/src/console_client.rs` |
-| the node key's generation | `crates/pangolin-core/src/credential.rs` |
-| the state | `crates/pangolin-core/src/console.rs` |
-| the signal and the reconnect request | `crates/pangolin-core/src/app.rs` |
+| the channel | `crates/front/src/console_client.rs` |
+| the node key's generation | `crates/kyno-core/src/credential.rs` |
+| the state | `crates/kyno-core/src/console.rs` |
+| the signal and the reconnect request | `crates/kyno-core/src/app.rs` |
 | the panel | `crates/admin/src/routes/settings.rs` |
 | the protocol | [`../apis/dash.md`](../apis/dash.md) |

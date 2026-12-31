@@ -4,15 +4,15 @@
 //!
 //! Each test:
 //!   1. Builds in-memory indexes with a known site/domain configuration
-//!   2. Calls pangolin_core::index::lookup_site() directly
+//!   2. Calls kyno_core::index::lookup_site() directly
 //!   3. Asserts the returned Site matches expectations
 //!
 //! This is the fastest approach: no server process needed, pure unit-style
 //! integration test of the routing logic.
 
 use chrono::Utc;
-use pangolin_core::index::{Indexes, lookup_site};
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::index::{Indexes, lookup_site};
+use kyno_core::types::{Domain, HostMode, Site};
 
 // ---------------------------------------------------------------------------
 // Helper: build indexes with a single site + domain

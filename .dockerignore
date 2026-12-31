@@ -86,7 +86,7 @@ tasks/
 # ── Host-only operational files ────────────────────────────────────────────
 # Ansible playbooks — used by `make play` on the host, never by the build.
 deploy/
-# A second, unreferenced copy of crates/ngx/tests/pebble-root.pem.
+# A second, unreferenced copy of crates/front/tests/pebble-root.pem.
 test-support/
 
 # ── Deliberately KEPT (see the allow-list above) ───────────────────────────
@@ -94,13 +94,13 @@ test-support/
 # keeps the container's view of the repo identical to a developer's
 # checkout.
 #
-# `ngx.yml` / `tun.yml` are the gateway's runtime config and `rustfmt.toml`
+# `front.yml` / `tun.yml` are the gateway's runtime config and `rustfmt.toml`
 # governs `cargo fmt` — all tiny, all low churn, all "normal code", so they
 # stay.  (`.env.example` is a dotfile, so `**/.*` above does drop it; it is
 # only ever read by `make env-show` on the host.)
 #
 # `packaging/` is the deb/rpm packaging tree.  The image does not build the
 # packages — `packaging/config/*.yml` is read by `include_str!` from the
-# *test* modules of `crates/pangolin-core` and `crates/tun`, and the rest
+# *test* modules of `crates/kyno-core` and `crates/tun`, and the rest
 # is read by the release workflow.  It is a few KB, it churns little, and
 # excluding it would break `cargo test` in the image for no gain.

@@ -2,7 +2,7 @@
 
 A gateway rejects clients with its per-site rate limiter, and the record
 of those rejections lives only in that process's memory. In a fleet —
-several gateways managed by one KynoCDN Console — an attacker who trips
+several gateways managed by one KynoDash — an attacker who trips
 the limit of site `example` on node `gw-01` is free to send the same
 traffic to `gw-02`, which knows nothing about it. The nodes of one
 organization and workspace defend each site independently, so one flood
@@ -27,7 +27,7 @@ per-site limits themselves are described in
 
 ## Non-goals
 
-- The KynoCDN Console's own implementation: the organization and
+- The KynoDash's own implementation: the organization and
   workspace topology, the fan-out policy, the lease TTL and the renewal
   cadence. This document specifies the contract the console implements.
 - A durable (SQLite) peer-block store. The store is in memory; a
@@ -40,13 +40,13 @@ per-site limits themselves are described in
 
 | Term | Meaning |
 | --- | --- |
-| **peer block** | a block the KynoCDN Console handed down — "this client address is blocked on this site until this moment". A fleet decision, not a local policy. |
+| **peer block** | a block the KynoDash handed down — "this client address is blocked on this site until this moment". A fleet decision, not a local policy. |
 | **block report** | what a node sends the console — "I blocked this client on this site, here is the evidence". |
 | **lease** | the lifetime of a peer block. The console sets `expires_at`; the node drops the block when it expires. |
 | **blocked client** | a client address the local rate limiter rejected and remembered. The record is per site, in memory, capped at 1024 addresses per site, and ages out after 600 s without a rejection. |
 | **episode** | one continuous spell during which a client stays in a site's blocked-clients table. The entry is refreshed on every rejection; the episode ends when the entry ages out. |
-| **node** | a running Pangolin gateway that the KynoCDN Console manages. |
-| **console** | the KynoCDN Console, the central fleet manager. The node dials it outbound; it never connects inbound. |
+| **node** | a running KynoFront gateway that the KynoDash manages. |
+| **console** | the KynoDash, the central fleet manager. The node dials it outbound; it never connects inbound. |
 | **command frame** | a JSON object the console pushes down the node's SSE subscription, shaped `{"id": …, "method": …, "path": …, "body": …}`, executed by the node's own `/api/v1/` router. |
 
 ## The flow
@@ -72,7 +72,7 @@ it implements.
 
 ## The report: node → console
 
-The reporter lives in `crates/ngx/src/console_block.rs` and runs as a
+The reporter lives in `crates/front/src/console_block.rs` and runs as a
 service next to the console channel. Every 5 s it:
 
 1. reads the per-site blocked records the limiter holds, and picks the
@@ -141,7 +141,7 @@ read-back lets the console reconcile after a reconnect.
 
 ## The node's peer-block store
 
-`crates/pangolin-core/src/peer_blocks.rs`:
+`crates/kyno-core/src/peer_blocks.rs`:
 
 ```
 pub struct PeerBlock {
@@ -218,7 +218,7 @@ store has to become durable.
 
 ## The request path
 
-`SiteRuntime::check` in `crates/pangolin-core/src/ratelimit.rs` has
+`SiteRuntime::check` in `crates/kyno-core/src/ratelimit.rs` has
 one step more, between the operator's rules and the known-bot exemption:
 
 ```
@@ -247,7 +247,7 @@ The place of the step is deliberate:
 proxy answers it with `429`, the `Retry-After` header and the site's
 own `429` page — its custom page when the site has one
 (`cfg.pages.custom_429`), the built-in default otherwise
-(`pangolin_core::ratelimit::default_429_page_bytes`).
+(`kyno_core::ratelimit::default_429_page_bytes`).
 
 The peer-block rejection does **not** consult the reputation library:
 that library exists for local decisions, and the fleet's decision is
@@ -301,5 +301,5 @@ already blocked.
   the blocked-clients table.
 - [The management API](../apis/dash.md#the-peer-blocks) — the wire
   contract of both directions.
-- [The KynoCDN Console connection](dashboard-channel.md) — the outbound
+- [The KynoDash connection](dashboard-channel.md) — the outbound
   channel the report travels on.

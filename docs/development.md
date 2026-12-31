@@ -1,6 +1,6 @@
 # Development
 
-This guide covers building, running, and testing Pangolin locally. See
+This guide covers building, running, and testing KynoFront locally. See
 [`AGENTS.md`](../AGENTS.md) for contribution requirements.
 
 ---
@@ -12,14 +12,14 @@ commands. Run `make help` for the full list.
 
 | Target | What it does |
 | --- | --- |
-| `make build` | Release build of `ngx` + `tun` into `./bin/`, in one cargo invocation |
-| `make build-ngx` | Release build of the gateway only |
+| `make build` | Release build of `front` + `tun` into `./bin/`, in one cargo invocation |
+| `make build-front` | Release build of the gateway only |
 | `make build-tun` | Release build of the tunnel client only |
 | `make build-css` | Minified `assets/app.css` (Tailwind CLI) |
 | `make build-ui` | Unminified `assets/app.css` for development |
 | `make dev-ui` | Build development CSS in watch mode |
 | `make build-dist` | Docker build, exported to `build/output/` |
-| `make container-build` | The two runtime images (`pangolin-ngx:local`, `pangolin-tun:local`), assembled from the release binaries |
+| `make container-build` | The two runtime images (`kyno-front:local`, `kyno-tun:local`), assembled from the release binaries |
 | `make lint` | Run the CI checks: `fmt-check`, `clippy`, `test`, and `test-js` |
 | `make test` | Unit tests (`cargo test --workspace --lib --bins`) |
 | `make test-js` | The client-side tests for `assets/app.js` (node) |
@@ -27,8 +27,8 @@ commands. Run `make help` for the full list.
 | `make bench` | Reproducible data-plane load-test baseline (needs `oha` or `wrk`; see [Load testing](#load-testing)) |
 | `make cargo-mirror` | Install the crates.io mirror block into the host cargo config |
 | `make cargo-mirror-off` | Remove the mirror block from the host Cargo configuration |
-| `make start-ngx` / `make start-tun` | Build and run the binary in the foreground |
-| `make install-ngx` / `make install-tun` | Install and (re)start the systemd unit (needs sudo) |
+| `make start-front` / `make start-tun` | Build and run the binary in the foreground |
+| `make install-front` / `make install-tun` | Install and (re)start the systemd unit (needs sudo) |
 | `make purge-ui-cache` | Wipe the host cache of the tailwindcss / esbuild CLIs |
 
 ### The dependency chain
@@ -38,18 +38,18 @@ The admin UI assets are embedded into the binary by `rust-embed` at
 why the build targets chain through `build-css`:
 
 ```
-build-css ──┬─> build-ngx ──┬─> start-ngx
-            │               └─> install-ngx
+build-css ──┬─> build-front ──┬─> start-front
+            │               └─> install-front
             ├─> build
-            └─> start-ngx
+            └─> start-front
 ```
 
 - `make build` depends on `build-css`, so the local binary embeds the
   same minified `assets/app.css` the Docker `builder` stage produces.
-- `make start-ngx` depends on `build-css` **and** `build-ngx` — it also
+- `make start-front` depends on `build-css` **and** `build-front` — it also
   seeds the dev bot-log fixture and stops a previous foreground
   gateway before it execs the new one.
-- `make install-ngx` reaches `build-ngx`, and therefore `build-css`.
+- `make install-front` reaches `build-front`, and therefore `build-css`.
 - `make build-dist` does **not** depend on `build-css`: the Docker
   `builder` stage runs the same Tailwind command inside the image, so
   the host does not need the CLI to produce a Docker artefact. See
@@ -63,12 +63,12 @@ mtime. So `build-css` restores the mtime of `assets/app.css` when
 Tailwind produced byte-identical CSS.
 
 Rewriting the file with unchanged content would mark the admin crate
-dirty, and every `make start-ngx` would recompile `admin` and relink
-`ngx` for nothing — minutes of CPU on a four-core host. The content
+dirty, and every `make start-front` would recompile `admin` and relink
+`front` for nothing — minutes of CPU on a four-core host. The content
 is never stale this way; only the timestamp would be.
 
 A stylesheet that really changed is written as usual, with a new
-mtime, and `build-ngx` touches `crates/admin/src/assets.rs` so that
+mtime, and `build-front` touches `crates/admin/src/assets.rs` so that
 cargo re-embeds it. The touch is still needed for the one case cargo
 cannot see: an `app.css` that did not exist when the admin crate was
 compiled last is not in its dep-info.
@@ -77,15 +77,15 @@ compiled last is not in its dep-info.
 
 `build-css` depends on `download-ui-tools`, which fetches the
 tailwindcss and esbuild CLIs into a host cache
-(`~/.cache/pangolin-ui-tools/`, or `$PANGOLIN_UI_CACHE`). On a host
+(`~/.cache/kynofront-ui-tools/`, or `$KYNO_FRONT_UI_CACHE`). On a host
 without network access that download fails, so **`sudo make
-install-ngx` cannot complete there**. Build the binary on a networked
-host and copy `bin/pangolin-ngx` over instead.
+install-front` cannot complete there**. Build the binary on a networked
+host and copy `bin/kyno-front` over instead.
 
 ### The UI tool cache
 
 `make download-ui-tools` puts the two CLIs into the tier-1 cache
-(`$PANGOLIN_UI_CACHE`, `~/.cache/pangolin-ui-tools` by default) and
+(`$KYNO_FRONT_UI_CACHE`, `~/.cache/kynofront-ui-tools` by default) and
 links them into `./bin/tailwindcss` and `./bin/esbuild`: one
 canonical copy per host and version, one symlink per checkout.
 
@@ -117,12 +117,12 @@ a continued block.
 
 ### The deploy targets
 
-`make play`, `make play-ngx` and `make play-tun` run Ansible against
-the inventory in `deploy/playbooks/hosts`. `make play` is `play-ngx`
-plus `play-tun`; `make play-ngx-qa` is the single-host variant of
-`play-ngx` (`--limit sh-ali`).
+`make play`, `make play-front` and `make play-tun` run Ansible against
+the inventory in `deploy/playbooks/hosts`. `make play` is `play-front`
+plus `play-tun`; `make play-front-qa` is the single-host variant of
+`play-front` (`--limit sh-ali`).
 
-The tun role re-renders `/usr/local/pangolin/tun.yml` on every tun
+The tun role re-renders `/usr/local/kynofront/tun.yml` on every tun
 host from the values in `.env` — one `server` / `token` / `name` for
 all of them. An operator who keeps a per-host `tun.yml` on the box
 needs a deploy that leaves that file alone:
@@ -143,13 +143,13 @@ from the shell (`PLAY_TUN_CONFIG=skip make play-tun`) or from `.env`;
 a shell variable wins over `.env`.
 
 With `skip`, the role first checks that
-`/usr/local/pangolin/tun.yml` exists on the host and fails the play
+`/usr/local/kynofront/tun.yml` exists on the host and fails the play
 if it does not: the unit has no `EnvironmentFile`, so a missing file
-would leave `pangolin-tun` crash-looping. Run the deploy once in the
+would leave `kyno-tun` crash-looping. Run the deploy once in the
 default mode to create the file.
 
-The ngx role has no such switch — `make play-ngx` always re-renders
-`/usr/local/pangolin/ngx.yml`.
+The front role has no such switch — `make play-front` always re-renders
+`/usr/local/kynofront/front.yml`.
 
 ---
 
@@ -176,7 +176,7 @@ snapshotted into the binary by `rust-embed`
 - `make build-ui` (and `make dev-ui`) is the **dev convenience**
   target: unminified Tailwind output so the local binary serves
   readable CSS for hand-tuning. It is **not** a substitute for
-  `build-css` in `build-ngx` — `build-ngx` always runs the minified
+  `build-css` in `build-front` — `build-front` always runs the minified
   form.
 - Without the `build-css` dependency the binary serves an empty
   stylesheet and the admin UI renders unstyled, even though the code
@@ -195,7 +195,7 @@ snapshotted into the binary by `rust-embed`
 ## The global allocator
 
 The gateway binary installs **mimalloc** as its global allocator
-(`crates/ngx/src/main.rs`), not the system one: the gateway is a
+(`crates/front/src/main.rs`), not the system one: the gateway is a
 multi-threaded process — the pingora runtime, the host runtime and the
 services that run on it — and the system allocator gives every thread
 an arena of its own: the arenas contend for their free lists, and each
@@ -212,7 +212,7 @@ The dependency carries **no feature**. `secure` compiles the vendored
 mimalloc with `MI_SECURE=4`, which protects the *allocator's own
 metadata* — the guard pages around the page metadata and the encoded
 free-list pointers — and costs about 10 % on every `free`; the
-gateway's secrets (the KynoCDN Console token, the ACME account key, the TLS
+gateway's secrets (the KynoDash token, the ACME account key, the TLS
 private keys) are allocations that live for the whole life of the
 process, so they are never freed and are not covered by it either.
 `override` interposes `malloc` process-wide, which the binary's own
@@ -257,8 +257,8 @@ break every cargo command on the machine. For the same reason the
 installer refuses to touch a host config that already defines a
 `[source.*]` table it does not manage.
 
-The managed block is delimited by `# >>> pangolin cargo mirror >>>`
-and `# <<< pangolin cargo mirror <<<` marker lines and is **appended
+The managed block is delimited by `# >>> kynofront cargo mirror >>>`
+and `# <<< kynofront cargo mirror <<<` marker lines and is **appended
 at the end** of the host config. The end, not the beginning: TOML binds
 a table-less key to the most recent table header, so a block in front
 of the host's own tables would swallow the host's root-level keys
@@ -306,12 +306,12 @@ The build needs exactly this much:
 | `build/cargo-mirror.toml` | the shared crates.io mirror block — concatenated into `/usr/local/cargo/config.toml` and injected into the host cargo config by `build/cargo-mirror.sh` |
 | `build/docker/cargo-config.toml` | Docker-only cargo settings (mold linker, network tuning) |
 
-The `Makefile`, `ngx.yml`, `tun.yml` and `rustfmt.toml` ride along too,
+The `Makefile`, `front.yml`, `tun.yml` and `rustfmt.toml` ride along too,
 although nothing in the image reads them — they are tiny, low-churn,
 "normal code", and keeping them means the container's view of the repo
 matches a developer's checkout. Everything *else* outside the table is
 host-side tooling, runtime state, or a local secret — `.env` alone holds
-`NGX_ADMIN__PASSWORD` and `TUN_TOKEN`. `.codegraph/` alone was ~15 MB
+`FRONT_ADMIN__PASSWORD` and `TUN_TOKEN`. `.codegraph/` alone was ~15 MB
 of sqlite, ~85 % of the context.
 
 Two Docker-specific traps, both of which have bitten this repo:
@@ -352,13 +352,13 @@ end-to-end check.
 ## The runtime images
 
 Every release publishes two container images to GitHub Container
-Registry: `ghcr.io/kynocdn/pangolin-ngx` (the gateway) and
-`ghcr.io/kynocdn/pangolin-tun` (the tunnel client). Their definition
+Registry: `ghcr.io/kynocdn/kyno-front` (the gateway) and
+`ghcr.io/kynocdn/kyno-tun` (the tunnel client). Their definition
 is `packaging/container/runtime.dockerfile`, and the release workflow
 builds and pushes them.
 
 ```bash
-docker pull ghcr.io/kynocdn/pangolin-ngx:v0.3.0
+docker pull ghcr.io/kynocdn/kyno-front:v0.3.0
 ```
 
 Two things are worth knowing before you touch either:
@@ -391,8 +391,8 @@ make container-build
 ```
 
 The target assembles the staging context out of `build/output/` (the
-binaries `make build-dist` exports) and builds `pangolin-ngx:local`
-and `pangolin-tun:local`. Point it at another set of binaries to skip
+binaries `make build-dist` exports) and builds `kyno-front:local`
+and `kyno-tun:local`. Point it at another set of binaries to skip
 the long Docker build:
 
 ```bash
@@ -411,7 +411,7 @@ Three cache locations carry the build's expensive state between runs:
 | Cache location | Holds |
 | --- | --- |
 | `/usr/local/cargo/registry` | the downloaded crate sources and the registry index |
-| `/pangolin/target` | the cargo target dir — the bulk of the compilation reuse |
+| `/kynofront/target` | the cargo target dir — the bulk of the compilation reuse |
 | `/root/.cache/sccache` | the sccache compiler cache |
 
 The Dockerfile mounts the cargo registry and its index **separately**
@@ -472,10 +472,10 @@ lint-build ─┬─ packaging    needs: [lint-build]
 
 | Job | Check name | Runs | Test tier |
 | --- | --- | --- | --- |
-| `lint-build` | Lint + tests + build (gate + release compile) | `make lint`, then `cargo test -p pangolin-core --test allocations` and `cargo test -p ngx --test allocations --test cert_link`, then `make build` | unit tier, hermetic tier, client-side tier, integration-target tier |
+| `lint-build` | Lint + tests + build (gate + release compile) | `make lint`, then `cargo test -p kyno-core --test allocations` and `cargo test -p front --test allocations --test cert_link`, then `make build` | unit tier, hermetic tier, client-side tier, integration-target tier |
 | `packaging` | Packaging (apt + rpm) | the gate's artifact | — |
 | `smoke-cross` | Compile smoke (`<slug>`) | `cargo build` on all four entries, `cargo test -p tun` on the `windows-amd64` one | the tun's unit tests on Windows |
-| `e2e` | E2E tests (Pebble) | the gate's artifact, then `cargo test -p pangolin-integration-tests --features integration --lib` and `cargo test -p ngx --features integration --test acme` | e2e tier, hermetic tier, ACME tier |
+| `e2e` | E2E tests (Pebble) | the gate's artifact, then `cargo test -p kyno-integration-tests --features integration --lib` and `cargo test -p front --features integration --test acme` | e2e tier, hermetic tier, ACME tier |
 
 The `lint-build` gate carries the three phases in the order the pull
 request needs them: the lint phase (`make lint`), the integration-test
@@ -517,9 +517,9 @@ the behavior:
 
 | Tier | Where it lives | What it needs | Where it runs in CI |
 | --- | --- | --- | --- |
-| Unit test | `#[cfg(test)] mod tests;` in the module under test, with the tests in a sibling `tests.rs` (see [Where a unit test lives](#where-a-unit-test-lives)) | nothing — pure-logic functions, parsers, helpers, the shared `pangolin_core::is_streaming_request`-style heuristics | the `lint-build` gate; the tun's unit tests also run in the `smoke-cross` matrix, on Windows |
-| Integration test | `tests/src/<topic>.rs` | in-process only — the `harness.rs` helpers (`init_pangolin_db`, `seed_site`, …) without spawning the binary | the `lint-build` gate for the modules that need no feature, the `e2e` job for the ones behind `integration` |
-| E2E test | `real_e2e_*` in `tests/src/` | the real `pangolin-ngx` / `pangolin-tun` binaries, real TCP, real ACME, real filesystem, real signal | the `e2e` job |
+| Unit test | `#[cfg(test)] mod tests;` in the module under test, with the tests in a sibling `tests.rs` (see [Where a unit test lives](#where-a-unit-test-lives)) | nothing — pure-logic functions, parsers, helpers, the shared `kyno_core::is_streaming_request`-style heuristics | the `lint-build` gate; the tun's unit tests also run in the `smoke-cross` matrix, on Windows |
+| Integration test | `tests/src/<topic>.rs` | in-process only — the `harness.rs` helpers (`init_kynofront_db`, `seed_site`, …) without spawning the binary | the `lint-build` gate for the modules that need no feature, the `e2e` job for the ones behind `integration` |
+| E2E test | `real_e2e_*` in `tests/src/` | the real `kyno-front` / `kyno-tun` binaries, real TCP, real ACME, real filesystem, real signal | the `e2e` job |
 | Client-side test | `tests/js/*.test.js` | node — the admin UI has no browser automation, so the test drives `assets/app.js` itself in a `vm` context with a DOM stub | the `lint-build` gate |
 
 - The e2e tier is gated behind `--features integration`, so
@@ -578,7 +578,7 @@ its own. It is then compiled only in the test build. An inherent `impl`
 written in `foo::tests` is private to `foo::tests` and its descendants,
 so another module's tests reach it only when the method is `pub(crate)`
 (or `pub(super)`) — the same treatment the test-only helper *modules*
-get, e.g. `pub(crate) mod tests;` in `crates/ngx/src/runtime.rs`.
+get, e.g. `pub(crate) mod tests;` in `crates/front/src/runtime.rs`.
 
 Name tests for the behavior they protect, such as
 `real_e2e_direct_sse_streams_through`. Include a bug fix and its regression
@@ -604,16 +604,16 @@ exercise it:
 
 ```bash
 # Unit tests in the crate you changed — fastest feedback (<1s):
-cargo test -p ngx --lib
+cargo test -p front --lib
 
-# A single test file under crates/ngx/tests/:
-cargo test --features integration -p ngx acme::tests::acme_issue_ecdsa_single_domain
+# A single test file under crates/front/tests/:
+cargo test --features integration -p front acme::tests::acme_issue_ecdsa_single_domain
 
 # A single e2e test under tests/src/real_e2e.rs:
-cargo test --features integration -p pangolin-integration-tests real_e2e_acme_http01
+cargo test --features integration -p kyno-integration-tests real_e2e_acme_http01
 
 # Run by substring (matches the test fn name):
-cargo test --features integration -p pangolin-integration-tests real_e2e_tunnel
+cargo test --features integration -p kyno-integration-tests real_e2e_tunnel
 ```
 
 `--features integration` is required for everything that talks to a
@@ -623,7 +623,7 @@ binary or to Pebble. Without it, those tests are filtered out
 When you change only one crate, scope clippy to that crate:
 
 ```bash
-cargo clippy -p ngx --all-targets -- -D warnings
+cargo clippy -p front --all-targets -- -D warnings
 ```
 
 This is ~10× faster than `clippy --workspace --all-targets` and catches
@@ -659,7 +659,7 @@ make bench
 
 `make bench` depends on `make build`. Running the script directly
 (`sh scripts/bench.sh`) builds the release binaries with `make build`
-when `bin/pangolin-ngx` or `bin/pangolin-tun` is missing, so a clean
+when `bin/kyno-front` or `bin/kyno-tun` is missing, so a clean
 clone works through either entry point.
 
 The defaults are 50 concurrent connections and a 10-second duration per
@@ -710,14 +710,14 @@ Every run creates a temporary directory with `mktemp -d`. The backend
 configuration/port, gateway and tun configuration, SQLite database,
 certificates, edge cache, state files and logs live there; the gateway
 runs with that directory as its working directory, so the repository's
-`ngx.yml` and `pangolin.db` are never touched. All listeners bind
+`front.yml` and `kynofront.db` are never touched. All listeners bind
 `127.0.0.1` on dynamically allocated ports, and the TLS test uses a
 self-signed certificate with `DNS:localhost` and the URL `https://localhost`
 for the correct SNI — no root, `sudo` or `/etc/hosts` edit is needed.
-Inherited `NGX_*` / `TUN_*` environment overrides (including values
+Inherited `FRONT_*` / `TUN_*` environment overrides (including values
 `make bench` exports from `.env`) are cleared first, so the temporary
 configurations stay authoritative. On normal exit, failure, Ctrl-C or
-`SIGTERM`, a trap stops the backend, `pangolin-tun`, the gateway
+`SIGTERM`, a trap stops the backend, `kyno-tun`, the gateway
 supervisor and its generation child, then deletes the temporary
 directory.
 
@@ -736,7 +736,7 @@ taskset -c 2-7 make bench
 ```
 
 For a stricter split, pin a manually started gateway to one set and the
-load generator to another (`taskset -c 0-3 ./bin/pangolin-ngx ...` and
+load generator to another (`taskset -c 0-3 ./bin/kyno-front ...` and
 `taskset -c 4-7 oha ...`). Run the baseline several times and compare
 the median rather than a single noisy run.
 
@@ -777,7 +777,7 @@ podman run --rm -d --name pebble \
   -e PEBBLE_WFE_OVERRIDE_DNS=127.0.0.1 \
   -e PEBBLE_WFE_NONCEREJECT=0 \
   ghcr.io/letsencrypt/pebble:latest
-cargo test --features integration -p pangolin-integration-tests \
+cargo test --features integration -p kyno-integration-tests \
     real_e2e_acme_http01_full_pebble_flow -- --ignored --nocapture
 ```
 
@@ -801,7 +801,7 @@ the ACME tests (`acme_issue_multi_san_blob_copy`,
 
 Set `PEBBLE_WFE_NONCEREJECT=0` on the Pebble container — the CI
 service does this in `.github/workflows/ci.yml`, and any local Pebble
-you start for `crates/ngx/tests/acme.rs` must do the same. With the
+you start for `crates/front/tests/acme.rs` must do the same. With the
 injector off, the ACME tests are deterministic; with it on, expect a
 handful of failures per hundred runs and do **not** chase them as
 regressions in the ACME code.

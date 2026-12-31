@@ -25,7 +25,7 @@ fn ok_html(body: String) -> http::Result<Resp> {
 pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp> {
     // The read runs on the blocking pool (issue #254).
     let tuns = app
-        .with_db_or(|db| pangolin_core::db::list_tuns(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_tuns(db).unwrap_or_default())
         .await;
     let html = TunnelsListTemplate {
         tuns,
@@ -73,7 +73,7 @@ pub async fn render_edit_page(
     // The read runs on the blocking pool (issue #254).
     let key = name.clone();
     let tun = app
-        .with_db_or(move |db| pangolin_core::db::get_tun(db, &key).unwrap_or_default())
+        .with_db_or(move |db| kyno_core::db::get_tun(db, &key).unwrap_or_default())
         .await;
 
     if tun.is_none() {
@@ -93,7 +93,7 @@ pub async fn render_edit_page(
 }
 
 pub(super) fn render_create_page_with_error(
-    tun: Option<pangolin_core::types::Tun>,
+    tun: Option<kyno_core::types::Tun>,
     error: &str,
     csrf: &str,
     lang: Lang,
@@ -116,7 +116,7 @@ pub(super) fn render_edit_page_with_error(
     csrf: &str,
     lang: Lang,
 ) -> http::Result<Resp> {
-    let stub = pangolin_core::types::Tun {
+    let stub = kyno_core::types::Tun {
         name: name.to_string(),
         token: None,
         token_hash: None,

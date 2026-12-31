@@ -11,8 +11,8 @@
 use askama::Template;
 
 use crate::i18n::Lang;
-use pangolin_core::CacheStats;
-use pangolin_core::cache::CacheEntryPage;
+use kyno_core::CacheStats;
+use kyno_core::cache::CacheEntryPage;
 
 /// The cache card — the counters and the "clear the cache" button.
 ///

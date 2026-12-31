@@ -47,14 +47,14 @@ use askama::Template;
 
 use crate::i18n::Lang;
 use chrono::NaiveDate;
-use pangolin_core::access_log::AccessStatusCounts;
-use pangolin_core::bot::BotVerificationHealth;
-use pangolin_core::bot_log::BotLogEntry;
-use pangolin_core::bot_stats::{BotStatsRow, BotStatsSummary};
-use pangolin_core::events::AccessLogEntry;
-use pangolin_core::referer_log::RefererLogEntry;
-use pangolin_core::referer_stats::{RefererStatsRow, RefererStatsSummary};
-use pangolin_core::supervisor::WriterHealth;
+use kyno_core::access_log::AccessStatusCounts;
+use kyno_core::bot::BotVerificationHealth;
+use kyno_core::bot_log::BotLogEntry;
+use kyno_core::bot_stats::{BotStatsRow, BotStatsSummary};
+use kyno_core::events::AccessLogEntry;
+use kyno_core::referer_log::RefererLogEntry;
+use kyno_core::referer_stats::{RefererStatsRow, RefererStatsSummary};
+use kyno_core::supervisor::WriterHealth;
 
 /// Sub-nav slot for the bot-log pages. The shared sub-nav
 /// partial lights up the matching tab.
@@ -194,7 +194,7 @@ pub struct BotLogsTemplate<'a> {
     /// fragment can guard itself.
     pub writer: WriterHealth,
     /// The hard cap on the in-memory `(bot, host)` pair table
-    /// (`pangolin_core::bot_stats::MAX_UNIQUE_PAIRS`).
+    /// (`kyno_core::bot_stats::MAX_UNIQUE_PAIRS`).
     ///
     /// The saturation banner quotes it, so the number in the text is
     /// the number the code enforces — a bump of the constant shows up
@@ -733,7 +733,7 @@ pub struct RefererLogsTemplate<'a> {
     /// `true` — the page always shows the writer's status.
     pub writer: WriterHealth,
     /// The hard cap on the in-memory `(referer_host, host)` pair
-    /// table (`pangolin_core::referer_stats::MAX_UNIQUE_PAIRS`).
+    /// table (`kyno_core::referer_stats::MAX_UNIQUE_PAIRS`).
     ///
     /// The saturation banner quotes it, so the number in the text is
     /// the number the code enforces — a bump of the constant shows up

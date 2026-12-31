@@ -1,8 +1,8 @@
 use super::*;
-use pangolin_core::CertManager;
-use pangolin_core::config::Config;
-use pangolin_core::ratelimit::{ClientGeo, LimitDecision};
-use pangolin_core::types::{HostMode, Site};
+use kyno_core::CertManager;
+use kyno_core::config::Config;
+use kyno_core::ratelimit::{ClientGeo, LimitDecision};
+use kyno_core::types::{HostMode, Site};
 use tempfile::TempDir;
 
 fn form(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -55,8 +55,8 @@ async fn seed_limited_site(app: &Arc<App>) {
         // The writes run on the blocking pool, under one connection
         // (issue #254).
         app.with_db_res(move |db| {
-            pangolin_core::db::upsert_site(db, &site)?;
-            pangolin_core::db::upsert_site_rate_limit(db, "a", &policy)?;
+            kyno_core::db::upsert_site(db, &site)?;
+            kyno_core::db::upsert_site_rate_limit(db, "a", &policy)?;
             Ok(())
         })
         .await
@@ -92,7 +92,7 @@ async fn seed_bot_limited_site(app: &Arc<App>) {
     {
         // The write runs on the blocking pool (issue #254).
         let bots = BTreeSet::from(["googlebot".to_string()]);
-        app.with_db_res(move |db| pangolin_core::db::set_site_rate_limit_bots(db, "a", &bots))
+        app.with_db_res(move |db| kyno_core::db::set_site_rate_limit_bots(db, "a", &bots))
             .await
             .expect("the write ran");
     }
@@ -406,7 +406,7 @@ async fn the_over_limit_table_shows_the_reputation_verdict() {
         None,
         client,
         None,
-        Some(pangolin_core::BadbotVerdict::BadAddress),
+        Some(kyno_core::BadbotVerdict::BadAddress),
     );
     wait_for_published(&app, &client.to_string(), 1).await;
 
@@ -632,7 +632,7 @@ async fn the_dashboard_blocked_row_renders_the_macro_cells() {
         None,
         client,
         None,
-        Some(pangolin_core::BadbotVerdict::BadAddress),
+        Some(kyno_core::BadbotVerdict::BadAddress),
     );
     wait_for_published(&app, &client.to_string(), 1).await;
 
@@ -734,7 +734,7 @@ async fn the_status_and_the_rejections_count_both_kinds_of_rejection() {
     {
         // The write runs on the blocking pool (issue #254).
         let rule_for_db = rule.clone();
-        app.with_db_res(move |db| pangolin_core::db::upsert_ip_rule(db, &rule_for_db))
+        app.with_db_res(move |db| kyno_core::db::upsert_ip_rule(db, &rule_for_db))
             .await
             .expect("the write ran");
     }
@@ -756,7 +756,7 @@ async fn the_status_and_the_rejections_count_both_kinds_of_rejection() {
     {
         // The write runs on the blocking pool (issue #254).
         let id = rule.id.clone();
-        app.with_db_res(move |db| pangolin_core::db::delete_ip_rule(db, &id))
+        app.with_db_res(move |db| kyno_core::db::delete_ip_rule(db, &id))
             .await
             .expect("the write ran");
     }
@@ -824,7 +824,7 @@ async fn adding_a_rule_persists_it_and_a_delete_removes_it() {
 
     {
         let rules = app
-            .with_db(pangolin_core::db::list_ip_rules)
+            .with_db(kyno_core::db::list_ip_rules)
             .await
             .expect("the query ran")
             .expect("the rows were read");
@@ -849,7 +849,7 @@ async fn adding_a_rule_persists_it_and_a_delete_removes_it() {
     .expect("delete rule");
     assert_eq!(resp.status(), 200);
     let rules = app
-        .with_db(pangolin_core::db::list_ip_rules)
+        .with_db(kyno_core::db::list_ip_rules)
         .await
         .expect("the query ran")
         .expect("the rows were read");
@@ -865,7 +865,7 @@ async fn a_malformed_cidr_is_not_stored() {
         .expect("add rule");
     assert_eq!(resp.status(), 302);
     let rules = app
-        .with_db(pangolin_core::db::list_ip_rules)
+        .with_db(kyno_core::db::list_ip_rules)
         .await
         .expect("the query ran")
         .expect("the rows were read");
@@ -883,7 +883,7 @@ async fn a_rule_for_an_unknown_scope_is_not_stored() {
         .expect("add rule");
     assert_eq!(resp.status(), 302);
     let rules = app
-        .with_db(pangolin_core::db::list_ip_rules)
+        .with_db(kyno_core::db::list_ip_rules)
         .await
         .expect("the query ran")
         .expect("the rows were read");

@@ -1,7 +1,7 @@
 # Reverse-Proxy Design (v8)
 
-> **Status:** design baseline for the `ngx` ↔ `tun` refactor.
-> Issue [#61](https://github.com/kynocdn/pangolin/issues/61) describes
+> **Status:** design baseline for the `front` ↔ `tun` refactor.
+> Issue [#61](https://github.com/kynocdn/kynofront/issues/61) describes
 > the original bug that prompted the refactor.
 >
 > **Since issue #153, the tunnel relays bytes.** The gateway uses the
@@ -24,14 +24,14 @@ The gateway proxies HTTP requests. The tunnel client relays bytes.
 
 | Binary | Traffic source | Acts as |
 |---|---|---|
-| `ngx` | Public clients (browsers, APIs) | Edge reverse proxy |
-| `tun` | `ngx` (over the tunnel) | Byte relay — it never speaks HTTP |
+| `front` | Public clients (browsers, APIs) | Edge reverse proxy |
+| `tun` | `front` (over the tunnel) | Byte relay — it never speaks HTTP |
 
 Requests to `dev.yaitoo.cn/<path>` map one-to-one to the backend
-whether `ngx` connects directly or through a tunnel.
+whether `front` connects directly or through a tunnel.
 
 ```
-[client] --HTTP--> [ngx]                          edge
+[client] --HTTP--> [front]                          edge
                      │
         ┌────────────┼────────────┐
         │            │            │
@@ -42,7 +42,7 @@ whether `ngx` connects directly or through a tunnel.
                 └─ a byte relay: dial the target, copy the bytes
 ```
 
-**There is exactly one forwarding path.** `ngx` resolves the site,
+**There is exactly one forwarding path.** `front` resolves the site,
 applies the proxy policy once, and hands the request to pingora's own
 HTTP client — which writes the request bytes either into a TCP/TLS
 connection to the backend or into a tunnel byte stream. The tunnel
@@ -79,14 +79,14 @@ matrix; only the transport and the schema-specific bits vary.
 
 | Layer | Shared? | Lives in | Used by |
 |---|---|---|---|
-| Path-prefix join (`url` + request path + query) | n/a (caller's job) | — | `ngx` tunnel |
-| `Host` header rewrite (`host_mode` policy) | **yes** | `pangolin_core::proxy::apply_proxy_policy` | `ngx` direct, `ngx` tunnel |
-| Hop-by-hop header stripping | **yes** | `pangolin_core::proxy::strip_hop_by_hop_headers` | the gateway's `file://` branch; the upstream paths let pingora strip them |
-| `X-Forwarded-Host` / `X-Forwarded-Proto` | **yes** | same | `ngx` direct, `ngx` tunnel |
-| Static-file serving (`file://` backend) | **yes** | `pangolin_core::proxy::serve_file_target` (async; the body of a big file is streamed — §8) | `ngx` direct |
-| Backend URL parsing | **yes** | `pangolin_core::parse::parse_backend` (existing) | `ngx` direct, `ngx` tunnel |
-| **HTTP/1.1 client to backend** | **yes** | `pingora-core` `Connector` + `HttpPeer` | `ngx` direct, `ngx` tunnel (via `tun`) |
-| **WebSocket upgrade to backend** | **yes** | pingora's built-in upgrade path | `ngx` direct, `ngx` tunnel (via `tun`) |
+| Path-prefix join (`url` + request path + query) | n/a (caller's job) | — | `front` tunnel |
+| `Host` header rewrite (`host_mode` policy) | **yes** | `kyno_core::proxy::apply_proxy_policy` | `front` direct, `front` tunnel |
+| Hop-by-hop header stripping | **yes** | `kyno_core::proxy::strip_hop_by_hop_headers` | the gateway's `file://` branch; the upstream paths let pingora strip them |
+| `X-Forwarded-Host` / `X-Forwarded-Proto` | **yes** | same | `front` direct, `front` tunnel |
+| Static-file serving (`file://` backend) | **yes** | `kyno_core::proxy::serve_file_target` (async; the body of a big file is streamed — §8) | `front` direct |
+| Backend URL parsing | **yes** | `kyno_core::parse::parse_backend` (existing) | `front` direct, `front` tunnel |
+| **HTTP/1.1 client to backend** | **yes** | `pingora-core` `Connector` + `HttpPeer` | `front` direct, `front` tunnel (via `tun`) |
+| **WebSocket upgrade to backend** | **yes** | pingora's built-in upgrade path | `front` direct, `front` tunnel (via `tun`) |
 
 **Shared layer** = one policy function, one HTTP client, one
 file-serve function — and all three of them sit on the **gateway**
@@ -106,7 +106,7 @@ both are visible in the code rather than in the design:
 
 Since issue #153 the tunnel is a **splice**: the tun is a byte relay
 and no longer runs an HTTP client of its own, so the `tun` column
-disappeared from the table above. `ngx` serves every backend —
+disappeared from the table above. `front` serves every backend —
 direct or tunnelled — through pingora's own upstream path.
 
 ---
@@ -116,7 +116,7 @@ direct or tunnelled — through pingora's own upstream path.
 ### 4.1 `BackendTarget` — disambiguated backend
 
 ```rust
-// crates/pangolin-core/src/proxy.rs
+// crates/kyno-core/src/proxy.rs
 pub enum BackendTarget {
     Http  { host: String, port: u16, base_path: String },
     Https { host: String, port: u16, base_path: String },
@@ -170,7 +170,7 @@ instruction (see §4.5).
 ### 4.2 `ProxyCtx` — per-request policy context
 
 ```rust
-// crates/pangolin-core/src/proxy.rs
+// crates/kyno-core/src/proxy.rs
 pub enum Scheme { Http, Https }
 
 pub struct ProxyCtx<'a> {
@@ -198,13 +198,13 @@ built.
 `peer_ip` is the address of the host we accepted the connection
 from — the **hop path**, not the visitor. It is the only value
 `apply_proxy_policy` appends to `X-Forwarded-For`. The visitor's own
-address travels in the `P-Client-Ip` gateway header (see
+address travels in the `Kyno-Client-Ip` gateway header (see
 [gateway-headers.md](gateway-headers.md)).
 
 ### 4.3 `apply_proxy_policy` — the shared policy application layer
 
 ```rust
-// crates/pangolin-core/src/proxy.rs
+// crates/kyno-core/src/proxy.rs
 /// INVARIANT: this function never mutates `request.target`,
 /// `request.method`, or `request.body`. It only mutates `headers`.
 pub fn apply_proxy_policy(request: &mut HttpRequest, ctx: &ProxyCtx);
@@ -223,7 +223,7 @@ The `X-Forwarded-*` set is added on **every** `host_mode`, and
 the client sent (see [gateway-headers.md](gateway-headers.md)).
 
 Plus RFC 7230 §6.1 hop-by-hop stripping (delegates to
-`strip_hop_by_hop_headers` in `crates/pangolin-core/src/proxy.rs`).
+`strip_hop_by_hop_headers` in `crates/kyno-core/src/proxy.rs`).
 
 **Policy vs. Execution separation**: `apply_proxy_policy` handles
 the *policy layer* (X-Forwarded-* headers, hop-by-hop stripping,
@@ -234,12 +234,12 @@ two-phase design keeps `ProxyCtx` lightweight and allows
 `apply_proxy_policy` to remain target-agnostic.
 
 The **rules** live in one place, `HeaderPolicy`
-(`crates/pangolin-core/src/proxy.rs`): `HeaderPolicy::for_request`
+(`crates/kyno-core/src/proxy.rs`): `HeaderPolicy::for_request`
 answers "what should the `Host` header and the `X-Forwarded-*` family
 say?" and the caller applies the answer to its own header map. The
 two callers are:
 
-- `upstream_request_filter` in `crates/ngx/src/proxy.rs` applies the
+- `upstream_request_filter` in `crates/front/src/proxy.rs` applies the
   policy **in place** to pingora's own header map, for **every**
   backend — direct or tunnelled. It leaves the hop-by-hop headers
   alone because pingora strips them itself on the way upstream. Only
@@ -275,7 +275,7 @@ differ only in **who opens the connection**:
 `upstream_peer` is the only place that chooses between the first two,
 and it chooses on one thing: whether `parse_backend_to_target`
 returned a non-empty `tun_name`. The `TunnelConnector`
-(`crates/ngx/src/tunnel/connector.rs`) implements pingora's `L4Connect`
+(`crates/front/src/tunnel/connector.rs`) implements pingora's `L4Connect`
 seam: it opens a tunnel stream, writes the `CONNECT <host>:<port>`
 instruction on it, and hands pingora the stream — bridged onto a
 socket pair, so pingora identifies the connection by its file
@@ -291,7 +291,7 @@ is a per-request hook, so handing it a name meant one DNS query per
 request, on a worker thread, and a crash instead of a 502 when the
 name did not resolve.
 
-The `BackendResolver` (`crates/ngx/src/backend_resolver.rs`) resolves
+The `BackendResolver` (`crates/front/src/backend_resolver.rs`) resolves
 the name instead:
 
 - the resolver is `hickory-resolver` 0.26, configured from the
@@ -341,7 +341,7 @@ the same time (issue #325).
 
 **The timeouts.** Every peer — the direct HTTP one, the direct HTTPS
 one and the tunnel one — is built by the same constructor
-(`upstream_peer` in `crates/ngx/src/proxy.rs`) and carries the same
+(`upstream_peer` in `crates/front/src/proxy.rs`) and carries the same
 three:
 
 | Timeout | Value | Bounds |
@@ -402,11 +402,11 @@ configuration can carry a number that was never meant to be a thread
 count. The count is per **service**, and the gateway has exactly one
 pingora service, so it is the gateway's forwarding total. The host
 runtime adds its own two threads (the ACME service, the admin UI, the
-outbound KynoCDN Console channel) on top of them, and the **tunnel runtime**
+outbound KynoDash channel) on top of them, and the **tunnel runtime**
 adds the worker count's threads again — the tunnel's accept loop and
 the QUIC endpoint run on a runtime of their own (issue #347, see
 [`tunnel.md`](tunnel.md#the-tunnels-runtime)); see
-`crates/ngx/src/runtime.rs`. The startup log prints the effective
+`crates/front/src/runtime.rs`. The startup log prints the effective
 numbers:
 
 ```text
@@ -433,20 +433,20 @@ The streaming heuristic is **not** part of the tunnel protocol — it
 lives with the rest of the proxy policy:
 
 ```rust
-// pangolin-core (crates/pangolin-core/src/proxy.rs)
+// kyno-core (crates/kyno-core/src/proxy.rs)
 /// Heuristic: returns true if the request expects a streaming
 /// response (matches `text/event-stream` in Accept or Content-Type).
 /// This is the framework-neutral whole-request entry point; the
 /// gateway's request path applies the per-header rule below.
 pub fn is_streaming_request(request: &HttpRequest) -> bool;
 
-/// The per-header rule that heuristic is made of (pangolin-core):
+/// The per-header rule that heuristic is made of (kyno-core):
 /// true if **one** header marks the request as a streaming one. The
 /// gateway applies it to the headers it already holds, so the request
 /// path copies nothing.
 pub fn is_streaming_header(name: &str, value: &str) -> bool;
 
-/// The header names the rule looks in (pangolin-core). The gateway
+/// The header names the rule looks in (kyno-core). The gateway
 /// asks the request's header map for exactly these, so a header that
 /// cannot carry the marker is never converted to a string.
 pub const STREAMING_HEADER_NAMES: [&str; 2];
@@ -465,7 +465,7 @@ tun → gateway:  OK\r\n          (or)   ERR <reason>\r\n
 <raw bytes in both directions>
 ```
 
-The request is **not** re-serialised: `ngx`'s pingora writes the
+The request is **not** re-serialised: `front`'s pingora writes the
 client's request bytes into the tunnel stream and reads the
 backend's bytes out of it. The proxy policy (the `Host` rewrite,
 the `X-Forwarded-*` family) is applied once, on the gateway, in
@@ -475,16 +475,16 @@ headers a direct one does.
 `tun` is **stateless**: it never caches `host_mode`, `host_custom`,
 `backend_url`, or anything else. Every stream carries its own
 routing context — the `CONNECT` instruction. There is no reload
-protocol, no config sync, no list of "domains I serve." If `ngx`
+protocol, no config sync, no list of "domains I serve." If `front`
 mutates a site, the next request from that client picks up the
 change without any tun-side state to invalidate.
 
 ---
 
-## 5. `ngx`-side flow
+## 5. `front`-side flow
 
 ```
-                     ngx::request_filter
+                     front::request_filter
                               │
                               ▼
                     ┌─────────┴──────────┐
@@ -561,7 +561,7 @@ streaming path, because there is no separate streaming path any more
 
 The detection runs on **every** request, so it copies nothing: the
 gateway reads the headers it already holds and asks for exactly the
-header names the rule names (`pangolin_core::STREAMING_HEADER_NAMES`),
+header names the rule names (`kyno_core::STREAMING_HEADER_NAMES`),
 so a header that cannot carry the marker is never even converted to a
 string (issue #217).
 
@@ -667,8 +667,8 @@ context of a stream is the `CONNECT` instruction it reads off it.
 
 ### 8.1 Where it lives
 
-Before the v8 refactor, `ngx` carried a `serve_static_file` helper
-inline in `crates/ngx/src/proxy.rs` (path traversal guard, hidden
+Before the v8 refactor, `front` carried a `serve_static_file` helper
+inline in `crates/front/src/proxy.rs` (path traversal guard, hidden
 file rejection, `index.html`/`index.htm` probing, ETag,
 `If-None-Match` / `If-Modified-Since`, Range, MIME via
 `mime_guess`), and the tun side had a *different*, **buggy** file
@@ -681,12 +681,12 @@ issue #153 deleted it with the rest of the tun's HTTP stack.
 
 After the refactor:
 
-1. `pangolin_core::proxy::serve_file_target(request, doc_root) -> HttpResponse`
-   (`crates/pangolin-core/src/proxy.rs`) contains the *single*
-   implementation, lifted 1:1 from the ngx-side `serve_static_file`
+1. `kyno_core::proxy::serve_file_target(request, doc_root) -> HttpResponse`
+   (`crates/kyno-core/src/proxy.rs`) contains the *single*
+   implementation, lifted 1:1 from the front-side `serve_static_file`
    and parameterised over `HttpRequest` / `HttpResponse` — the shared
-   types in `pangolin_core::proxy` as well.
-2. `ngx`'s file:// direct branch calls it and writes the
+   types in `kyno_core::proxy` as well.
+2. `front`'s file:// direct branch calls it and writes the
    returned `HttpResponse` to the session.
 
 **The direct path has one implementation**, covered by
@@ -730,7 +730,7 @@ next maintainer does not read the chunked path as a design choice.
 ### 8.3 The HTTP semantics
 
 The table below is the **contract** of the backend: every row has a
-regression test in `crates/pangolin-core/src/proxy/tests.rs`, and
+regression test in `crates/kyno-core/src/proxy/tests.rs`, and
 the e2e suite pins the ones a client can see. The left column is
 the rule, the middle one the norm it comes from, the right one what
 the gateway does.
@@ -788,7 +788,7 @@ The errors the backend synthesises are:
 
 ## 9. WebSocket relay — same logic, pingora-native
 
-Pre-refactor, the WS upgrade path was a special case: `ngx` wrote
+Pre-refactor, the WS upgrade path was a special case: `front` wrote
 a *bare path* into the yamux stream (`format!("/{}", path)`),
 `tun` re-parsed it, and manually drove a TCP+WS handshake to the
 backend. `host_mode` was not applied.
@@ -796,7 +796,7 @@ backend. `host_mode` was not applied.
 Post-refactor (and again after issue #153, which turned the tunnel
 into a byte splice):
 
-1. `ngx` sends the request through its **normal** upstream path —
+1. `front` sends the request through its **normal** upstream path —
    the same `upstream_peer` / `upstream_request_filter` pair every
    other backend uses. For a tun backend the peer carries a
    `custom_l4` connector, so pingora writes the request bytes
@@ -817,7 +817,7 @@ copies the bytes without knowing what they are.
 ## 10. Invariants
 
 These are the testable contracts. Each row gets a unit test in
-`pangolin-core` and (where applicable) an e2e test in the `tests/`
+`kyno-core` and (where applicable) an e2e test in the `tests/`
 suite (`tests/src/`). The `pangolin-tun` rows are pinned by the
 published crate's own unit tests.
 
@@ -847,8 +847,8 @@ published crate's own unit tests.
 | I-22 | Tunnel WS upgrade: `host_mode` rewrites Host | `real_e2e_tunnel_ws_upgrade_host_mode` |
 | I-23 | Tunnel + https backend: TLS runs end-to-end over the splice (the gateway's pingora client terminates it; the tun relays the bytes) | not covered by an e2e test yet — see §13 |
 | I-24 | Direct + `host_mode`: same behaviour as tunnel + `host_mode` | not covered by an e2e test yet — see §13 |
-| I-25 | Every forwarded request carries exactly one of each `P-*` gateway header | `real_e2e_proxy_injects_x_forwarded_headers_all_paths`, `real_e2e_gateway_headers_reach_the_backend_through_the_tunnel` |
-| I-26 | A client-supplied `P-*` header is replaced by pangolin's value | `real_e2e_gateway_headers_replace_client_supplied_values` |
+| I-25 | Every forwarded request carries exactly one of each `Kyno-*` gateway header | `real_e2e_proxy_injects_x_forwarded_headers_all_paths`, `real_e2e_gateway_headers_reach_the_backend_through_the_tunnel` |
+| I-26 | A client-supplied `Kyno-*` header is replaced by kynofront's value | `real_e2e_gateway_headers_replace_client_supplied_values` |
 | I-27 | `X-Real-IP` is never emitted | `apply_proxy_policy_appends_peer_ip_to_xff_chain`, `real_e2e_proxy_injects_x_forwarded_headers_all_paths` |
 | I-28 | An upgrade outranks the streaming marker: a request carrying both `Upgrade: websocket` and `Accept: text/event-stream` is still an upgrade (101), and it is accounted as `Websocket`, not `Stream` | `traffic_kind_for_ranks_the_upgrade_over_the_streaming_marker`, `real_e2e_tunnel_ws_upgrade_survives_event_stream_accept`, `real_e2e_direct_ws_upgrade_survives_event_stream_accept` |
 | I-29 | The streaming marker is detected from the request's own headers, and the per-header rule is the only home of the heuristic: the gateway and the core agree on every request | `is_streaming_header_matches_the_marker_on_accept_or_content_type_only`, `is_streaming_headers_detects_the_marker_in_the_request_headers`, `is_streaming_headers_agree_with_the_core_rule` |
@@ -865,7 +865,7 @@ published crate's own unit tests.
 | I-40 | The path of a `file://` request is percent-decoded **before** the guards run on it: an illegal escape, an encoded slash and an encoded NUL are a 400, the decoded path has to be valid UTF-8, and `..` and hidden files are still refused | `serve_file_decodes_percent_escapes`, `serve_file_rejects_encoded_traversal`, `serve_file_rejects_encoded_slash`, `serve_file_rejects_invalid_percent_escape`, `serve_file_rejects_nul_byte`, `serve_file_rejects_a_non_utf8_path`, `serve_file_hidden_file_after_decoding_is_forbidden`, `real_e2e_static_file_percent_encoded_path` |
 | I-41 | A `file://` error carries no `Connection` header, and the 304 carries the same `Cache-Control` as the 200 | `serve_file_errors_carry_no_connection_header`, `serve_file_304_carries_cache_control` |
 | I-42 | The access log carries the status the **client** received: a file the gateway cannot open is a 500 the log knows about, not a 500 only the client sees | `a_file_body_that_cannot_be_opened_becomes_a_500`, `access_log_file_backend_reports_the_status_the_client_got` |
-| I-43 | The transport does not change the answer: an HTTP/3 request comes out of the gateway with the same status code, the same body and the same `P-*` gateway headers as the HTTP/1.1 request for the same site | `real_e2e_http3_matches_the_h1_response` |
+| I-43 | The transport does not change the answer: an HTTP/3 request comes out of the gateway with the same status code, the same body and the same `Kyno-*` gateway headers as the HTTP/1.1 request for the same site | `real_e2e_http3_matches_the_h1_response` |
 
 ---
 
@@ -873,7 +873,7 @@ published crate's own unit tests.
 
 ```
                       ┌─────────────────────────────────────────┐
-                      │pangolin-core (shared)                   │
+                      │kyno-core (shared)                   │
                       │                                         │
                       │proxy.rs                                 │
                       │ - HttpRequest, HttpResponse             │
@@ -892,7 +892,7 @@ published crate's own unit tests.
                       ┌────────────────────┴────────────────────┐
                       │                                         │
   ┌───────────────────▼──────────────────┐    ┌─────────────────▼─────────────────┐
-  │pangolin-ngx (the gateway)            │    │pangolin-tun (the published crate) │
+  │kyno-front (the gateway)            │    │pangolin-tun (the published crate) │
   │                                      │    │                                   │
   │proxy.rs                              │    │tunnel.rs                          │
   │ - request_filter (routing, ACME,     │    │ - TunnelTransport                 │
@@ -932,7 +932,7 @@ To keep the scope tight:
   crates.io release of pingora, not on a fork — see
   [pingora-dependency.md](pingora-dependency.md) (issue #189). The
   fork this repository used to maintain (issue
-  [#7](https://github.com/kynocdn/pangolin/issues/7), for
+  [#7](https://github.com/kynocdn/kynofront/issues/7), for
   `as_http1_mut`) became dead code with the splice rewrite (issues
   #153 / #154) and is not consumed any more. `pingora-core` 0.9's
   `Connector` / `HttpSession` API is sufficient.
@@ -950,7 +950,7 @@ To keep the scope tight:
   [tunnel.md](tunnel.md).
 - **No changes to admin UI, ACME, cert management, DNS
   providers.** Out of scope.
-- **No stripping of Cloudflare's own headers.** The `P-*` gateway
+- **No stripping of Cloudflare's own headers.** The `Kyno-*` gateway
   headers are added and the client-supplied copies of *those* names
   are removed, but `CF-Connecting-IP` & friends are forwarded
   untouched — backends that read them today keep working. The
@@ -991,20 +991,20 @@ To keep the scope tight:
 
 | File | Status | Summary |
 |---|---|---|
-| `crates/pangolin-core/src/proxy.rs` | **new** | `ProxyCtx`, `BackendTarget`, `apply_proxy_policy`, `parse_backend_to_target`, `is_streaming_request`, `serve_file_target` |
-| `crates/pangolin-core/src/lib.rs` | edit | add `pub mod proxy;` + re-exports |
-| `crates/ngx/src/proxy.rs` | **rewrite** | `request_filter` routes; `upstream_peer` returns either a direct peer or a **tunnel peer** (a `custom_l4` connector); `upstream_request_filter` applies the policy for every backend; `serve_static_file` removed (replaced by `serve_file_target`) |
-| `crates/ngx/src/tunnel.rs` | **changed** | the WebSocket/TCP fallback transport; the handshake/auth logic stays |
-| `crates/ngx/src/tunnel/connector.rs` | **new** | `TunnelConnector` — the pingora `L4Connect` that opens a tunnel byte stream and writes the CONNECT instruction; `tunnel_group_key` |
-| `crates/ngx/src/tunnel/quic.rs` | **new** | the QUIC transport listener |
-| `crates/ngx/Cargo.toml` | unchanged | `pangolin-core` is already a dependency |
+| `crates/kyno-core/src/proxy.rs` | **new** | `ProxyCtx`, `BackendTarget`, `apply_proxy_policy`, `parse_backend_to_target`, `is_streaming_request`, `serve_file_target` |
+| `crates/kyno-core/src/lib.rs` | edit | add `pub mod proxy;` + re-exports |
+| `crates/front/src/proxy.rs` | **rewrite** | `request_filter` routes; `upstream_peer` returns either a direct peer or a **tunnel peer** (a `custom_l4` connector); `upstream_request_filter` applies the policy for every backend; `serve_static_file` removed (replaced by `serve_file_target`) |
+| `crates/front/src/tunnel.rs` | **changed** | the WebSocket/TCP fallback transport; the handshake/auth logic stays |
+| `crates/front/src/tunnel/connector.rs` | **new** | `TunnelConnector` — the pingora `L4Connect` that opens a tunnel byte stream and writes the CONNECT instruction; `tunnel_group_key` |
+| `crates/front/src/tunnel/quic.rs` | **new** | the QUIC transport listener |
+| `crates/front/Cargo.toml` | unchanged | `kyno-core` is already a dependency |
 | `pangolin-tun` crate (the wire protocol and the client) | **rewrite** | The tun is a **byte relay** (issue #153): it reads the `CONNECT <host>:<port>` instruction, dials the target, answers `OK` / `ERR` and copies the bytes. The `pingora-core` / `pingora-http` dependencies are gone — the tun no longer speaks HTTP. |
 | `crates/tun/src/client.rs` | **removed** | the tun-side client moved into the published `pangolin-tun` crate (issue #159); `crates/tun/` is now the binary and its configuration |
 | `crates/tun/Cargo.toml` | edit | drop `pingora-core` / `pingora-http` (issue #153: the tun no longer speaks HTTP) |
 | `tests/src/real_e2e.rs` | **extend** | new cases per invariant table (§10) |
 | `tests/src/ws_relay_e2e.rs` | **extend** | new WS-upgrade-through-tunnel cases |
-| `crates/pangolin-core/src/parse.rs` | unchanged | `parse_backend` stays; we wrap it |
-| `crates/pangolin-core/src/types.rs` | unchanged | `HostMode` already there |
+| `crates/kyno-core/src/parse.rs` | unchanged | `parse_backend` stays; we wrap it |
+| `crates/kyno-core/src/types.rs` | unchanged | `HostMode` already there |
 | DB schema | unchanged | `sites.host_mode` already there |
 | admin UI | unchanged | no schema or form changes |
 
@@ -1016,10 +1016,10 @@ files:
 
 | File | Change |
 |---|---|
-| `crates/pangolin-core/src/proxy.rs` | `serve_file_target` is `async`; the resolution and the read run on the blocking pool; the body is a `ResponseBody` (`Bytes` or a range of a file on disk); `FileChunkReader` reads a range in bounded chunks; the response contract of §8.3 |
-| `crates/pangolin-core/src/proxy/tests.rs` | the unit tests of the contract: the conditional requests, the `Range` table, the methods, the path decoding, the streaming |
-| `crates/ngx/src/proxy.rs` | the file branch awaits `serve_file_target` and writes the answer; the body of a file answer is opened **before** the answer is logged, so the access log carries the status the client received; a body on disk is streamed in chunks; the WebSocket upgrade on a `file://` backend is refused before the file branch |
-| `crates/ngx/src/proxy/tests.rs` | the unit test of the open: a file that cannot be opened is a 500 |
+| `crates/kyno-core/src/proxy.rs` | `serve_file_target` is `async`; the resolution and the read run on the blocking pool; the body is a `ResponseBody` (`Bytes` or a range of a file on disk); `FileChunkReader` reads a range in bounded chunks; the response contract of §8.3 |
+| `crates/kyno-core/src/proxy/tests.rs` | the unit tests of the contract: the conditional requests, the `Range` table, the methods, the path decoding, the streaming |
+| `crates/front/src/proxy.rs` | the file branch awaits `serve_file_target` and writes the answer; the body of a file answer is opened **before** the answer is logged, so the access log carries the status the client received; a body on disk is streamed in chunks; the WebSocket upgrade on a `file://` backend is refused before the file branch |
+| `crates/front/src/proxy/tests.rs` | the unit test of the open: a file that cannot be opened is a 500 |
 | `tests/src/harness.rs` | `raw_request_raw` — a raw request that answers with the whole response, so a test can assert on a header |
 | `tests/src/real_e2e.rs` | the e2e cases of the contract: the big file, the HEAD, the 416, the 405, the percent-encoded path, the conditional GET |
 | `tests/src/access_log_e2e.rs` | the e2e case of the log: a file the gateway cannot read is a 500 the access log carries |

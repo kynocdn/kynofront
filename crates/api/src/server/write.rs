@@ -1,6 +1,6 @@
 //! The write handlers.
 //!
-//! Content writes follow the KynoCDN Console's staged sync write
+//! Content writes follow the KynoDash's staged sync write
 //! contract (issue #453): every write overwrites by its natural key,
 //! unknown fields are ignored, an absent or unusable field keeps the
 //! stored value (with a warning naming the field), and a content write
@@ -11,9 +11,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use pangolin_core::provider::{ProviderKey, SiteProviderOverride};
-use pangolin_core::ratelimit::{RateLimitPolicy, RuleKind};
-use pangolin_core::types::{ChallengeKind, DnsProviderKind, Domain, HostMode, Site};
+use kyno_core::provider::{ProviderKey, SiteProviderOverride};
+use kyno_core::ratelimit::{RateLimitPolicy, RuleKind};
+use kyno_core::types::{ChallengeKind, DnsProviderKind, Domain, HostMode, Site};
 
 use super::read;
 use super::{ApiResponse, Ctx};
@@ -334,12 +334,12 @@ fn normalize_origin_allow(lines: &[String]) -> Result<Vec<String>, String> {
         if line.is_empty() {
             continue;
         }
-        if pangolin_core::cidr::is_default_route(line) {
+        if kyno_core::cidr::is_default_route(line) {
             return Err(format!(
                 "the source range '{line}' is a default route, which matches every address"
             ));
         }
-        match pangolin_core::cidr::normalize_cidr(line) {
+        match kyno_core::cidr::normalize_cidr(line) {
             Ok(cidr) => out.push(cidr),
             Err(e) => return Err(format!("invalid source range '{line}': {e}")),
         }
@@ -480,7 +480,7 @@ fn resolve_site_backend(body: &ContentBody, existing: Option<&Site>) -> Result<S
     if let Some(raw) = body.string("backend")
         && !raw.is_empty()
     {
-        if let Err(e) = pangolin_core::parse::parse_backend(&raw) {
+        if let Err(e) = kyno_core::parse::parse_backend(&raw) {
             if let Some(site) = existing {
                 warn_ignored("sites", "backend", e);
                 return Ok(site.backend.clone());
@@ -509,7 +509,7 @@ fn resolve_site_backend(body: &ContentBody, existing: Option<&Site>) -> Result<S
     if !params.is_empty() {
         let assembled = admin::routes::sites::helpers::site_backend_from_form(&params);
         if !assembled.is_empty() {
-            match pangolin_core::parse::parse_backend(&assembled) {
+            match kyno_core::parse::parse_backend(&assembled) {
                 Ok(_) => return Ok(assembled),
                 Err(e) => {
                     if let Some(site) = existing {
@@ -580,15 +580,15 @@ async fn write_site(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let global_provider = match pangolin_core::db::get_system_config(db) {
+            let global_provider = match kyno_core::db::get_system_config(db) {
                 Ok(cfg) => cfg.provider,
                 Err(rusqlite::Error::QueryReturnedNoRows) => stored_global_provider,
                 Err(e) => return Err(e),
             };
-            let existing = pangolin_core::db::get_site(db, &key)?;
-            let stored_policy = pangolin_core::db::get_site_rate_limit(db, &key)?;
-            let stored_provider = pangolin_core::db::get_site_provider(db, &key)?;
-            let stored_origin_allow = pangolin_core::db::get_site_origin_allow(db, &key)?;
+            let existing = kyno_core::db::get_site(db, &key)?;
+            let stored_policy = kyno_core::db::get_site_rate_limit(db, &key)?;
+            let stored_provider = kyno_core::db::get_site_provider(db, &key)?;
+            let stored_origin_allow = kyno_core::db::get_site_origin_allow(db, &key)?;
             let created = existing.is_none();
 
             let backend = match resolve_site_backend(&body, existing.as_ref()) {
@@ -673,7 +673,7 @@ async fn write_site(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
                 let mut set = BTreeSet::new();
                 let mut invalid = None;
                 for id in ids {
-                    if !pangolin_core::bot::is_safe_bot_id(&id) {
+                    if !kyno_core::bot::is_safe_bot_id(&id) {
                         invalid = Some(id);
                         break;
                     }
@@ -701,23 +701,23 @@ async fn write_site(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
                 domain_count: existing.as_ref().map(|site| site.domain_count).unwrap_or(0),
             };
 
-            pangolin_core::db::upsert_site(db, &site)?;
+            kyno_core::db::upsert_site(db, &site)?;
             if write_policy {
-                pangolin_core::db::upsert_site_rate_limit(db, &site.name, &policy)?;
+                kyno_core::db::upsert_site_rate_limit(db, &site.name, &policy)?;
             }
             if write_provider {
                 match &provider {
-                    Some(over) => pangolin_core::db::upsert_site_provider(db, &site.name, over)?,
+                    Some(over) => kyno_core::db::upsert_site_provider(db, &site.name, over)?,
                     None => {
-                        pangolin_core::db::delete_site_provider(db, &site.name)?;
+                        kyno_core::db::delete_site_provider(db, &site.name)?;
                     }
                 }
             }
             if let Some(cidrs) = &origin_allow {
-                pangolin_core::db::replace_site_origin_allow(db, &site.name, cidrs)?;
+                kyno_core::db::replace_site_origin_allow(db, &site.name, cidrs)?;
             }
             if let Some(bots) = &bots_to_write {
-                pangolin_core::db::set_site_rate_limit_bots(db, &site.name, bots)?;
+                kyno_core::db::set_site_rate_limit_bots(db, &site.name, bots)?;
             }
             Ok(Ok((created, site)))
         })
@@ -739,7 +739,7 @@ pub async fn delete_site(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
         let _ = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_site(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_site(db, &key))
             .await;
     }
     ctx.state.app.reload_indexes().await;
@@ -800,10 +800,10 @@ async fn write_domain(ctx: &Ctx<'_>, path_domain: Option<&str>) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let existing = pangolin_core::db::get_domain(db, &domain_name)?;
+            let existing = kyno_core::db::get_domain(db, &domain_name)?;
             let created = existing.is_none();
 
-            if created && !pangolin_core::is_valid_domain(&domain_name) {
+            if created && !kyno_core::is_valid_domain(&domain_name) {
                 return Ok(Err(ApiError::internal(format!(
                     "'{domain_name}' is not a valid domain name"
                 ))));
@@ -900,7 +900,7 @@ async fn write_domain(ctx: &Ctx<'_>, path_domain: Option<&str>) -> ApiResponse {
                     .unwrap_or_else(chrono::Utc::now),
             };
 
-            pangolin_core::db::upsert_domain(db, &domain)?;
+            kyno_core::db::upsert_domain(db, &domain)?;
             Ok(Ok((created, domain)))
         })
         .await;
@@ -921,7 +921,7 @@ pub async fn delete_domain(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
         let _ = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_domain(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_domain(db, &key))
             .await;
     }
     ctx.state.app.reload_indexes().await;
@@ -977,7 +977,7 @@ async fn write_dns_provider(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiRespon
         .state
         .app
         .with_db_res(move |db| {
-            let existing = pangolin_core::db::get_dns_provider(db, &provider_name)?;
+            let existing = kyno_core::db::get_dns_provider(db, &provider_name)?;
             let created = existing.is_none();
 
             let kind = match body.string("kind") {
@@ -1048,7 +1048,7 @@ async fn write_dns_provider(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiRespon
                 }
             };
             let now = chrono::Utc::now();
-            let provider = pangolin_core::types::DnsProvider {
+            let provider = kyno_core::types::DnsProvider {
                 name: provider_name.clone(),
                 kind: parsed.kind,
                 enabled,
@@ -1056,7 +1056,7 @@ async fn write_dns_provider(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiRespon
                 created_at: existing.as_ref().map(|p| p.created_at).unwrap_or(now),
                 updated_at: now,
             };
-            pangolin_core::db::upsert_dns_provider(db, &provider)?;
+            kyno_core::db::upsert_dns_provider(db, &provider)?;
             Ok(Ok((created, provider)))
         })
         .await;
@@ -1083,7 +1083,7 @@ pub async fn delete_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
         let written = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_dns_provider_txn(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_dns_provider_txn(db, &key))
             .await;
         if let Err(e) = written {
             return ApiResponse::error(&read::database_error(e));
@@ -1158,7 +1158,7 @@ async fn write_tun(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let existing = pangolin_core::db::get_tun(db, &tun_name)?;
+            let existing = kyno_core::db::get_tun(db, &tun_name)?;
             let created = existing.is_none();
 
             if created && let Err(e) = admin::routes::tun::helpers::validate_tun_name(&tun_name) {
@@ -1167,7 +1167,7 @@ async fn write_tun(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
 
             let mut tun = match existing {
                 Some(tun) => tun,
-                None => pangolin_core::types::Tun {
+                None => kyno_core::types::Tun {
                     name: tun_name.clone(),
                     token: None,
                     token_hash: None,
@@ -1218,7 +1218,7 @@ async fn write_tun(ctx: &Ctx<'_>, path_name: Option<&str>) -> ApiResponse {
                 }
             }
 
-            pangolin_core::db::upsert_tun(db, &tun)?;
+            kyno_core::db::upsert_tun(db, &tun)?;
             Ok(Ok((created, tun, returned_token)))
         })
         .await;
@@ -1244,7 +1244,7 @@ pub async fn delete_tun(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
         let _ = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_tun(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_tun(db, &key))
             .await;
     }
     ApiResponse::json_of(200, &serde_json::json!({ "name": name, "deleted": true }))
@@ -1262,7 +1262,7 @@ pub async fn create_ip_rule(ctx: &Ctx<'_>) -> ApiResponse {
 
     let scope = body
         .string("scope")
-        .unwrap_or_else(|| pangolin_core::ratelimit::GLOBAL_SCOPE.to_string());
+        .unwrap_or_else(|| kyno_core::ratelimit::GLOBAL_SCOPE.to_string());
     let Some(kind) = body.string("kind").and_then(|raw| RuleKind::parse(&raw)) else {
         log::warn!("api: ip_rules write has a missing or invalid kind");
         return ApiResponse::error(&ApiError::internal(
@@ -1276,7 +1276,7 @@ pub async fn create_ip_rule(ctx: &Ctx<'_>) -> ApiResponse {
             return ApiResponse::error(&ApiError::internal("the IP rule cidr is required"));
         }
     };
-    let cidr = match pangolin_core::cidr::normalize_cidr(&raw_cidr) {
+    let cidr = match kyno_core::cidr::normalize_cidr(&raw_cidr) {
         Ok(cidr) => cidr,
         Err(e) => {
             log::warn!("api: ip_rules write has an invalid cidr: {e}");
@@ -1290,7 +1290,7 @@ pub async fn create_ip_rule(ctx: &Ctx<'_>) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let existing = pangolin_core::db::get_ip_rule(db, &id)?;
+            let existing = kyno_core::db::get_ip_rule(db, &id)?;
             let existed = existing.is_some();
             let note = match body.nullable_string("note") {
                 None => existing.as_ref().and_then(|rule| rule.note.clone()),
@@ -1298,7 +1298,7 @@ pub async fn create_ip_rule(ctx: &Ctx<'_>) -> ApiResponse {
                 Some(Some(raw)) if raw.is_empty() => None,
                 Some(Some(raw)) => Some(raw),
             };
-            let rule = pangolin_core::ratelimit::IpRule {
+            let rule = kyno_core::ratelimit::IpRule {
                 id: id.clone(),
                 scope,
                 kind,
@@ -1309,7 +1309,7 @@ pub async fn create_ip_rule(ctx: &Ctx<'_>) -> ApiResponse {
                     .map(|rule| rule.created_at)
                     .unwrap_or_else(chrono::Utc::now),
             };
-            pangolin_core::db::upsert_ip_rule(db, &rule)?;
+            kyno_core::db::upsert_ip_rule(db, &rule)?;
             Ok((existed, rule))
         })
         .await;
@@ -1329,7 +1329,7 @@ pub async fn delete_ip_rule(ctx: &Ctx<'_>, id: &str) -> ApiResponse {
         let _ = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_ip_rule(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_ip_rule(db, &key))
             .await;
     }
     ctx.state.app.reload_indexes().await;
@@ -1349,10 +1349,10 @@ pub async fn put_site_rate_limit(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let stored = pangolin_core::db::get_site_rate_limit(db, &key)?;
+            let stored = kyno_core::db::get_site_rate_limit(db, &key)?;
             let mut policy = stored.unwrap_or_default();
             apply_rate_limit_fields(&body, &mut policy);
-            pangolin_core::db::upsert_site_rate_limit(db, &key, &policy)?;
+            kyno_core::db::upsert_site_rate_limit(db, &key, &policy)?;
             Ok(policy)
         })
         .await;
@@ -1378,7 +1378,7 @@ pub async fn delete_site_rate_limit(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         let _ = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_site_rate_limit(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_site_rate_limit(db, &key))
             .await;
     }
     ctx.state.app.reload_indexes().await;
@@ -1400,13 +1400,13 @@ pub async fn put_site_rate_limit_bots(ctx: &Ctx<'_>, site: &str) -> ApiResponse 
         .state
         .app
         .with_db_res(move |db| {
-            let mut effective = pangolin_core::db::get_site_rate_limit_bots(db, &key)?;
+            let mut effective = kyno_core::db::get_site_rate_limit_bots(db, &key)?;
             let mut wrote = false;
             if let Some(ids) = body.string_array("bots") {
                 let mut set = BTreeSet::new();
                 let mut invalid = None;
                 for id in ids {
-                    if !pangolin_core::bot::is_safe_bot_id(&id) {
+                    if !kyno_core::bot::is_safe_bot_id(&id) {
                         invalid = Some(id);
                         break;
                     }
@@ -1419,7 +1419,7 @@ pub async fn put_site_rate_limit_bots(ctx: &Ctx<'_>, site: &str) -> ApiResponse 
                         format!("'{id}' is not a valid bot id"),
                     ),
                     None => {
-                        pangolin_core::db::set_site_rate_limit_bots(db, &key, &set)?;
+                        kyno_core::db::set_site_rate_limit_bots(db, &key, &set)?;
                         effective = set;
                         wrote = true;
                     }
@@ -1459,14 +1459,14 @@ pub async fn put_site_provider(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let global_provider = match pangolin_core::db::get_system_config(db) {
+            let global_provider = match kyno_core::db::get_system_config(db) {
                 Ok(cfg) => cfg.provider,
                 Err(rusqlite::Error::QueryReturnedNoRows) => stored_global_provider,
                 Err(e) => return Err(e),
             };
-            let mut over = pangolin_core::db::get_site_provider(db, &key)?;
+            let mut over = kyno_core::db::get_site_provider(db, &key)?;
             let stored = over.clone();
-            let stored_origin_allow = pangolin_core::db::get_site_origin_allow(db, &key)?;
+            let stored_origin_allow = kyno_core::db::get_site_origin_allow(db, &key)?;
             let mut origin_allow: Option<Vec<String>> = None;
             apply_provider_fields(&body, &mut over, &mut origin_allow);
             let ranges = origin_allow
@@ -1480,13 +1480,13 @@ pub async fn put_site_provider(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
                 ranges,
             );
             match &over {
-                Some(over) => pangolin_core::db::upsert_site_provider(db, &key, over)?,
+                Some(over) => kyno_core::db::upsert_site_provider(db, &key, over)?,
                 None => {
-                    pangolin_core::db::delete_site_provider(db, &key)?;
+                    kyno_core::db::delete_site_provider(db, &key)?;
                 }
             }
             if let Some(cidrs) = &origin_allow {
-                pangolin_core::db::replace_site_origin_allow(db, &key, cidrs)?;
+                kyno_core::db::replace_site_origin_allow(db, &key, cidrs)?;
             }
             Ok(over)
         })
@@ -1515,7 +1515,7 @@ pub async fn delete_site_provider(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         let _ = ctx
             .state
             .app
-            .with_db_res(move |db| pangolin_core::db::delete_site_provider(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_site_provider(db, &key))
             .await;
     }
     ctx.state.app.reload_indexes().await;
@@ -1539,12 +1539,12 @@ pub async fn put_site_origin_allow(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let mut effective = pangolin_core::db::get_site_origin_allow(db, &key)?;
+            let mut effective = kyno_core::db::get_site_origin_allow(db, &key)?;
             let mut wrote = false;
             if let Some(list) = body.string_array("cidrs") {
                 match normalize_origin_allow(&list) {
                     Ok(cidrs) => {
-                        pangolin_core::db::replace_site_origin_allow(db, &key, &cidrs)?;
+                        kyno_core::db::replace_site_origin_allow(db, &key, &cidrs)?;
                         effective = cidrs;
                         wrote = true;
                     }
@@ -1603,7 +1603,7 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
     };
     body.ignore_unknown(&[
         "provider",
-        "pgl_headers_enabled",
+        "kyno_headers_enabled",
         "client_ip_header",
         "client_country_header",
         "client_region_header",
@@ -1619,7 +1619,7 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let current = match pangolin_core::db::get_system_config(db) {
+            let current = match kyno_core::db::get_system_config(db) {
                 Ok(cfg) => cfg,
                 Err(rusqlite::Error::QueryReturnedNoRows) => (*fallback).clone(),
                 Err(e) => return Err(e),
@@ -1632,9 +1632,9 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
                     Err(e) => warn_ignored("system_config", "provider", e),
                 }
             }
-            let pgl_headers_enabled = body
-                .bool("pgl_headers_enabled")
-                .unwrap_or(current.pgl_headers_enabled);
+            let kyno_headers_enabled = body
+                .bool("kyno_headers_enabled")
+                .unwrap_or(current.kyno_headers_enabled);
             let client_ip_header =
                 resolve_header_field(&body, "client_ip_header", current.client_ip_header.clone());
             let client_country_header = resolve_header_field(
@@ -1712,7 +1712,7 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
             // The global origin guard cannot run without published or manual
             // ranges. A field that would create the conflict keeps its stored
             // value instead of rejecting the whole write.
-            if origin_guard_enabled && pangolin_core::provider::spec(provider).ranges.is_none() {
+            if origin_guard_enabled && kyno_core::provider::spec(provider).ranges.is_none() {
                 if origin_guard_enabled != current.origin_guard_enabled {
                     warn_ignored(
                         "system_config",
@@ -1730,9 +1730,9 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
                 }
             }
 
-            let cfg = pangolin_core::SystemConfig {
+            let cfg = kyno_core::SystemConfig {
                 provider,
-                pgl_headers_enabled,
+                kyno_headers_enabled,
                 client_ip_header,
                 client_country_header,
                 client_region_header,
@@ -1746,11 +1746,7 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
                 synced_revision: 0,
                 updated_at: chrono::Utc::now(),
             };
-            pangolin_core::db::update_system_config(
-                db,
-                &cfg,
-                pangolin_core::ConfigWriteSource::Dashboard,
-            )
+            kyno_core::db::update_system_config(db, &cfg, kyno_core::ConfigWriteSource::Dashboard)
         })
         .await;
     let written = match outcome {
@@ -1778,12 +1774,12 @@ pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
         .state
         .app
         .with_db_res(move |db| {
-            let current = pangolin_core::db::get_badbots_config(db)?;
+            let current = kyno_core::db::get_badbots_config(db)?;
 
             let enabled = body.bool("enabled").unwrap_or(current.enabled);
             let evidence_policy = match body.string("evidence_policy") {
                 None => current.evidence_policy,
-                Some(raw) => match pangolin_core::BadbotsEvidencePolicy::parse(&raw) {
+                Some(raw) => match kyno_core::BadbotsEvidencePolicy::parse(&raw) {
                     Some(policy) => policy,
                     None => {
                         warn_ignored(
@@ -1822,7 +1818,7 @@ pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
             let crowdsec_api_key =
                 resolve_credential(&body, "crowdsec_api_key", current.crowdsec_api_key.clone());
 
-            let cfg = pangolin_core::BadbotsSettings {
+            let cfg = kyno_core::BadbotsSettings {
                 enabled,
                 evidence_policy,
                 abuseipdb_api_key,
@@ -1831,11 +1827,7 @@ pub async fn put_badbots_config(ctx: &Ctx<'_>) -> ApiResponse {
                 synced_revision: 0,
                 updated_at: chrono::Utc::now(),
             };
-            pangolin_core::db::update_badbots_config(
-                db,
-                &cfg,
-                pangolin_core::ConfigWriteSource::Dashboard,
-            )
+            kyno_core::db::update_badbots_config(db, &cfg, kyno_core::ConfigWriteSource::Dashboard)
         })
         .await;
     let written = match outcome {
@@ -1867,9 +1859,7 @@ pub async fn put_sync_state(ctx: &Ctx<'_>) -> ApiResponse {
     let written = ctx
         .state
         .app
-        .with_db_res(move |db| {
-            pangolin_core::db::set_sync_state(db, &epoch_for_db, &version_for_db)
-        })
+        .with_db_res(move |db| kyno_core::db::set_sync_state(db, &epoch_for_db, &version_for_db))
         .await;
     match written {
         Ok(()) => ApiResponse::json_of(
@@ -1889,7 +1879,7 @@ pub async fn put_sync_state(ctx: &Ctx<'_>) -> ApiResponse {
 ///
 /// The body carries the **blob** and nothing else: the SAN list, the
 /// expiry and the issuance time are parsed from the leaf certificate
-/// by the node, so a KynoCDN Console cannot talk the node into believing
+/// by the node, so a KynoDash cannot talk the node into believing
 /// something the material does not say.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1898,7 +1888,7 @@ struct CertInstallDto {
     blob: String,
 }
 
-/// Whether the KynoCDN Console manages this node.
+/// Whether the KynoDash manages this node.
 ///
 /// The switch decides whether a certificate may be handed down at all:
 /// a node the console does not manage issues its certificates itself
@@ -1906,7 +1896,7 @@ struct CertInstallDto {
 async fn console_enabled(ctx: &Ctx<'_>) -> bool {
     ctx.state
         .app
-        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await
         .is_some_and(|row| row.console_enabled)
 }
@@ -1926,7 +1916,7 @@ pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     if !console_enabled(ctx).await {
         return ApiResponse::error(&ApiError::conflict(
             "cert_mode_local",
-            "the KynoCDN Console does not manage this node, so it does not accept \
+            "the KynoDash does not manage this node, so it does not accept \
              certificates pushed from the console",
         ));
     }
@@ -1942,19 +1932,19 @@ pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
         ));
     };
 
-    let request = pangolin_core::CertInstall {
+    let request = kyno_core::CertInstall {
         domain: domain.to_string(),
         blob: dto.blob,
     };
     match provider.install_cert(&request).await {
         Ok(view) => ApiResponse::json_of(200, &view),
-        Err(pangolin_core::CertError::Invalid(message)) => {
+        Err(kyno_core::CertError::Invalid(message)) => {
             ApiResponse::error(&ApiError::unprocessable("cert_invalid", message, None))
         }
-        Err(pangolin_core::CertError::WrongMode(message)) => {
+        Err(kyno_core::CertError::WrongMode(message)) => {
             ApiResponse::error(&ApiError::conflict("cert_mode_local", message))
         }
-        Err(pangolin_core::CertError::Storage(message)) => ApiResponse::error(&ApiError::internal(
+        Err(kyno_core::CertError::Storage(message)) => ApiResponse::error(&ApiError::internal(
             format!("the certificate could not be stored: {message}"),
         )),
     }
@@ -1963,7 +1953,7 @@ pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
 /// `DELETE /api/v1/certs/{domain}` — withdraw a certificate.
 ///
 /// Idempotent: withdrawing a certificate the node does not hold is not
-/// an error — the KynoCDN Console must not have to know whether the node got
+/// an error — the KynoDash must not have to know whether the node got
 /// the first message.
 pub async fn delete_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     let Some(provider) = ctx.state.app.cert_provider().await else {
@@ -2094,7 +2084,7 @@ pub async fn upsert_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
     // The lease is clamped by the store: a console must not be able
     // to pin a client address on a node for ever.
     let blocks = parsed.into_iter().map(|request| {
-        pangolin_core::peer_blocks::PeerBlock::new(
+        kyno_core::peer_blocks::PeerBlock::new(
             request.ip,
             request.site,
             request.expires_at,

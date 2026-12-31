@@ -1,4 +1,4 @@
-//! Pangolin tunnel node (tun) library.
+//! KynoFront tunnel node (tun) library.
 //!
 //! Re-exports the public API: `TunConfig`, the `config` module
 //! (loaded from `tun.yml`), the `instance_lock` module (the

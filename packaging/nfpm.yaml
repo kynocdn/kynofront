@@ -9,7 +9,7 @@
 #
 # The placeholders the renderer substitutes:
 #
-#   @@PACKAGE@@      the package name (pangolin-ngx / pangolin-tun)
+#   @@PACKAGE@@      the package name (kyno-front / kyno-tun)
 #   @@DESCRIPTION@@  the package's one-line description
 #   @@VERSION@@      the release version, e.g. 0.3.0
 #   @@REVISION@@     the package revision — always 1
@@ -37,11 +37,11 @@ version: @@VERSION@@
 release: @@REVISION@@
 section: net
 priority: optional
-maintainer: Pangolin maintainers <noreply@github.com>
+maintainer: KynoFront maintainers <noreply@github.com>
 description: |
   @@DESCRIPTION@@
-vendor: Pangolin
-homepage: https://github.com/kynocdn/pangolin
+vendor: KynoFront
+homepage: https://github.com/kynocdn/kynofront
 license: Apache-2.0
 
 # The rpm's package group.  nfpm has no deb counterpart for it —

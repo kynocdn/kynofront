@@ -163,7 +163,7 @@ measure_glibc() {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
-for package in pangolin-ngx pangolin-tun; do
+for package in kyno-front kyno-tun; do
     binary="$bin_dir/$package"
     if [ ! -f "$binary" ]; then
         echo "build-packages.sh: $binary is missing" >&2
@@ -184,8 +184,8 @@ for package in pangolin-ngx pangolin-tun; do
         --out "$config" >/dev/null
 
     # nfpm names the packages itself, from the version and the
-    # architecture in the configuration: `pangolin-ngx_0.3.0-1_amd64.deb`
-    # and `pangolin-ngx-0.3.0-1.x86_64.rpm`.  Letting it do that is
+    # architecture in the configuration: `kyno-front_0.3.0-1_amd64.deb`
+    # and `kyno-front-0.3.0-1.x86_64.rpm`.  Letting it do that is
     # what keeps the file name and the architecture inside the
     # package from drifting apart.
     #

@@ -11,11 +11,11 @@
 //!   §7.6.1 requires to be removed before forwarding.
 //!
 //! The second half is new for this repository. Its own
-//! `strip_hop_by_hop_headers` (`crates/pangolin-core/src/proxy.rs`)
+//! `strip_hop_by_hop_headers` (`crates/kyno-core/src/proxy.rs`)
 //! never covered the nominated headers, and the direct proxy path
 //! deliberately does **not** strip anything itself — it relies on
 //! pingora for hop-by-hop handling (see `rewrite_upstream_headers`
-//! in `crates/ngx/src/proxy.rs`).
+//! in `crates/front/src/proxy.rs`).
 //!
 //! Before pingora 0.9 the nomination was not honoured at all: the
 //! backend received both `Connection: X-Probe` and `X-Probe: 1`.
@@ -25,16 +25,18 @@
 //! that strips everything would pass a naive "the header is gone"
 //! assertion.
 //!
-//! The test drives the real `pangolin-ngx` binary (through
-//! `harness::NgxProcess`), because the behaviour under test lives in
+//! The test drives the real `kyno-front` binary (through
+//! `harness::FrontProcess`), because the behaviour under test lives in
 //! pingora's proxy layer, not in this repository's code.
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site};
 use rusqlite::Connection;
 
-use crate::harness::{InspectingBackend, NgxProcess, init_pangolin_db, raw_request_with_headers};
+use crate::harness::{
+    FrontProcess, InspectingBackend, init_kynofront_db, raw_request_with_headers,
+};
 
 // ---------------------------------------------------------------------------
 // DB seed helpers
@@ -106,8 +108,8 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 async fn connection_nominated_headers_are_not_forwarded() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).unwrap();
         seed_site(
             &conn,
@@ -120,7 +122,7 @@ async fn connection_nominated_headers_are_not_forwarded() {
     .await;
 
     let (status, _body) = raw_request_with_headers(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "hop.test",
         "GET",
         "/probe",

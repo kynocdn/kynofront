@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use pangolin_core::DnsProviderKind;
+use kyno_core::DnsProviderKind;
 
 use crate::i18n::Lang;
 
@@ -143,7 +143,7 @@ fn a_replacement_keeps_the_stored_secret_under_the_mask() {
 fn refusal(
     params: &HashMap<String, String>,
     name: &str,
-    existing: Option<&pangolin_core::types::DnsProvider>,
+    existing: Option<&kyno_core::types::DnsProvider>,
 ) -> String {
     match mutate::parse_dns_provider_form(params, name, existing, Lang::En) {
         Ok(_) => panic!("the form is refused"),
@@ -160,7 +160,7 @@ fn refusal(
 #[test]
 fn a_write_that_changes_the_kind_needs_the_new_kinds_credentials() {
     let now = chrono::Utc::now();
-    let existing = pangolin_core::types::DnsProvider {
+    let existing = kyno_core::types::DnsProvider {
         name: "cf".into(),
         kind: DnsProviderKind::Cloudflare,
         enabled: true,

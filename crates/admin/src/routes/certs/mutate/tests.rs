@@ -8,8 +8,8 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
     let app = Arc::new(
         App::new(
             db_path.to_str().expect("utf8"),
-            pangolin_core::Config::default(),
-            pangolin_core::CertManager::default(),
+            kyno_core::Config::default(),
+            kyno_core::CertManager::default(),
         )
         .expect("App::new"),
     );
@@ -19,8 +19,8 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
 /// Put the node under the console's management (issue #371).
 async fn set_console_managed(app: &Arc<App>, console_enabled: bool) {
     app.with_db_res(move |db| {
-        pangolin_core::db::ensure_api_config(db)?;
-        pangolin_core::db::update_api_settings(db, None, None, None, Some(console_enabled))?;
+        kyno_core::db::ensure_api_config(db)?;
+        kyno_core::db::update_api_settings(db, None, None, None, Some(console_enabled))?;
         Ok(())
     })
     .await
@@ -59,7 +59,7 @@ async fn a_managed_node_refuses_a_manually_uploaded_cert() {
         .to_bytes();
     let body = String::from_utf8_lossy(&body);
     assert!(
-        body.contains("KynoCDN Console"),
+        body.contains("KynoDash"),
         "the reason must be on the page: {body}"
     );
 }

@@ -6,7 +6,7 @@ use crate::i18n::Lang;
 
 /// One row in the dashboard "Recent ACME activity" panel.
 ///
-/// Pre-computed in `routes/dashboard.rs` from the [`pangolin_core::EventBuffer`]
+/// Pre-computed in `routes/dashboard.rs` from the [`kyno_core::EventBuffer`]
 /// so the template doesn't have to do EventType pattern matching (Askama
 /// can't follow Rust enum variants inline). `kind` collapses every
 /// EventType variant down to a short label the template renders next to
@@ -110,7 +110,7 @@ pub struct DashboardTemplate<'a> {
     ///
     /// The card is rendered from these numbers, and the same numbers
     /// are served by the polled `GET /api/cache/card` fragment.
-    pub cache_stats: pangolin_core::CacheStats,
+    pub cache_stats: kyno_core::CacheStats,
     pub active_nav: &'a str,
     /// The interface language this page is rendered in.
     pub lang: Lang,

@@ -13,8 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 
-use pangolin_core::index::{Indexes, lookup_site};
-use pangolin_core::types::{Domain, Site};
+use kyno_core::index::{Indexes, lookup_site};
+use kyno_core::types::{Domain, Site};
 
 // Raw TCP HTTP request helper. Delegates to the shared
 // `harness::raw_request` so the connect/read timeouts and Host-header
@@ -131,7 +131,7 @@ async fn handle_proxy_connection(mut client: TcpStream, indexes: Arc<Indexes>) {
     }
 
     // Normalize for lookup: strip port + lowercase
-    let lookup_host = pangolin_core::normalize::normalize_host(&raw_host);
+    let lookup_host = kyno_core::normalize::normalize_host(&raw_host);
 
     let site = match lookup_site(&indexes, &lookup_host) {
         Some(s) => s.clone(),
@@ -226,7 +226,7 @@ async fn upstream_host_header() {
         enabled: true,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
-        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_mode: kyno_core::types::HostMode::Passthrough,
         host_custom: None,
         domain_count: 0,
     };
@@ -298,7 +298,7 @@ async fn upstream_host_header_with_port() {
         enabled: true,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
-        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_mode: kyno_core::types::HostMode::Passthrough,
         host_custom: None,
         domain_count: 0,
     };

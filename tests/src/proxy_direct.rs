@@ -2,18 +2,18 @@
 //!
 //! Covers: tests/CHECKLIST.md → Direct Path (4 tests)
 //!
-//! Tests ngx proxy routing for direct (non-tunnel) backends.
+//! Tests front proxy routing for direct (non-tunnel) backends.
 //! These tests verify the domain routing layer and backend parsing,
 //! which is the foundation for HTTP/HTTPS/file proxy routing.
 //!
 //! Full HTTP proxy flow (actual request forwarding) requires a running
-//! ngx server process and is covered in the integration test suite
+//! front server process and is covered in the integration test suite
 //! with the actual test infrastructure.
 
 use chrono::Utc;
-use pangolin_core::index::{Indexes, lookup_site};
-use pangolin_core::parse::parse_backend;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::index::{Indexes, lookup_site};
+use kyno_core::parse::parse_backend;
+use kyno_core::types::{Domain, HostMode, Site};
 
 // ---------------------------------------------------------------------------
 // Index helper
@@ -123,11 +123,11 @@ fn direct_static_file() {
     assert_eq!(url, "file:///home/user/docs");
 }
 
-/// direct_path_prefix — backend with path prefix → ngx strips prefix when forwarding
+/// direct_path_prefix — backend with path prefix → front strips prefix when forwarding
 #[test]
 fn direct_path_prefix() {
     // Backend: http://127.0.0.1:8080/api
-    // GET /users → ngx forwards to http://127.0.0.1:8080/api/users
+    // GET /users → front forwards to http://127.0.0.1:8080/api/users
     // We verify the site has the path prefix in its backend URL.
 
     let site = make_site("prefix-site", "http://127.0.0.1:8080/api");
@@ -144,7 +144,7 @@ fn direct_path_prefix() {
         "backend URL should contain /api prefix"
     );
 
-    // The path prefix in the URL is what ngx uses for forwarding
+    // The path prefix in the URL is what front uses for forwarding
     let site = result.unwrap();
     assert_eq!(site.backend, "http://127.0.0.1:8080/api");
 }
@@ -269,7 +269,7 @@ fn host_mode_helper_methods() {
 /// extract_host_from_backend_ip — extracts IP from http:// backend
 #[test]
 fn extract_host_from_backend_ip() {
-    use pangolin_core::normalize::normalize_host;
+    use kyno_core::normalize::normalize_host;
 
     // IP address backend — host_mode=backend should use this IP as Host
     let site = make_site_with_host_mode(
@@ -320,7 +320,7 @@ fn extract_host_from_backend_with_tunnel_prefix() {
 
     let result = lookup_site(&indexes, "tunnel.example.com").unwrap();
     assert_eq!(result.host_mode, HostMode::Backend);
-    // Backend includes tunnel prefix; ngx strips it when extracting host
+    // Backend includes tunnel prefix; front strips it when extracting host
     assert_eq!(result.backend, "office:http://192.168.1.1:3000");
 }
 

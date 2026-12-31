@@ -137,12 +137,12 @@ async fn the_log_panel_names_the_process_log_path_read_only() {
 /// (issue #424, R5).
 #[tokio::test]
 async fn the_log_panel_names_the_configured_process_log_path_read_only() {
-    let (app, _dir) = start_with_process_log("/var/log/pangolin.log").await;
+    let (app, _dir) = start_with_process_log("/var/log/kynofront.log").await;
 
     let body = page(&app).await;
 
     assert!(
-        body.contains("/var/log/pangolin.log"),
+        body.contains("/var/log/kynofront.log"),
         "the panel must name the process log file"
     );
     // The path is shown as text, not as an editable input.
@@ -195,7 +195,7 @@ async fn saving_the_log_settings_leaves_the_other_settings_alone() {
     let resp = handle_update_settings(
         &app,
         "csrf",
-        b"provider=cloudflare&pgl_headers_enabled=false\
+        b"provider=cloudflare&kyno_headers_enabled=false\
           &client_ip_header=X-Client-IP&client_country_header=X-Client-Country\
           &client_region_header=X-Client-Region&origin_guard_enabled=false",
         Lang::En,
@@ -221,7 +221,7 @@ async fn saving_the_log_settings_leaves_the_other_settings_alone() {
         "cloudflare",
         "the provider is unchanged"
     );
-    assert!(!cfg.pgl_headers_enabled, "the header switch is unchanged");
+    assert!(!cfg.kyno_headers_enabled, "the header switch is unchanged");
     assert_eq!(
         cfg.client_ip_header.as_deref(),
         Some("X-Client-IP"),
@@ -356,8 +356,8 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
     let app = Arc::new(
         App::new(
             db_path.to_str().expect("utf8"),
-            pangolin_core::Config::default(),
-            pangolin_core::CertManager::default(),
+            kyno_core::Config::default(),
+            kyno_core::CertManager::default(),
         )
         .expect("App::new"),
     );
@@ -368,13 +368,13 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
 async fn start_with_process_log(path: &str) -> (Arc<App>, tempfile::TempDir) {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let db_path = dir.path().join("test.db");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.file = path.to_string();
     let app = Arc::new(
         App::new(
             db_path.to_str().expect("utf8"),
             config,
-            pangolin_core::CertManager::default(),
+            kyno_core::CertManager::default(),
         )
         .expect("App::new"),
     );
@@ -496,7 +496,7 @@ fn element_text(body: &str, testid: &str) -> String {
 /// The stored node key.
 async fn stored_node_key(app: &Arc<App>) -> String {
     app.with_db_or(|db| {
-        pangolin_core::db::get_api_config(db)
+        kyno_core::db::get_api_config(db)
             .ok()
             .flatten()
             .map(|row| row.node_key)
@@ -508,7 +508,7 @@ async fn stored_node_key(app: &Arc<App>) -> String {
 /// The stored access token.
 async fn stored_access_token(app: &Arc<App>) -> String {
     app.with_db_or(|db| {
-        pangolin_core::db::get_api_config(db)
+        kyno_core::db::get_api_config(db)
             .ok()
             .flatten()
             .map(|row| row.access_token)
@@ -520,7 +520,7 @@ async fn stored_access_token(app: &Arc<App>) -> String {
 /// The stored console state (issue #423).
 async fn stored_console_enabled(app: &Arc<App>) -> bool {
     app.with_db_or(|db| {
-        pangolin_core::db::get_api_config(db)
+        kyno_core::db::get_api_config(db)
             .ok()
             .flatten()
             .map(|row| row.console_enabled)
@@ -529,9 +529,9 @@ async fn stored_console_enabled(app: &Arc<App>) -> bool {
     .await
 }
 
-/// Seed the `api_config` singleton — the KynoCDN Console form needs a row.
+/// Seed the `api_config` singleton — the KynoDash form needs a row.
 async fn seed_api_config(app: &Arc<App>) {
-    app.with_db_res(pangolin_core::db::ensure_api_config)
+    app.with_db_res(kyno_core::db::ensure_api_config)
         .await
         .expect("the row is seeded");
 }
@@ -684,10 +684,10 @@ async fn the_settings_page_is_not_cached() {
     );
 }
 
-// ── The KynoCDN Console panel (issue #364, reworked by issue #366) ───────────────
+// ── The KynoDash panel (issue #364, reworked by issue #366) ───────────────
 
 /// The panel shows the node id — the hostname — and no longer the
-/// fingerprint of the KynoCDN Console key.
+/// fingerprint of the KynoDash key.
 #[tokio::test]
 async fn the_dashboard_panel_shows_the_node_id_and_no_fingerprint() {
     let (app, _dir) = start().await;
@@ -708,7 +708,7 @@ async fn the_dashboard_panel_shows_the_node_id_and_no_fingerprint() {
 
 /// The two credentials are on the page: the operator has to be able
 /// to read the node key the gateway generated and the access token
-/// the KynoCDN Console handed them.
+/// the KynoDash handed them.
 ///
 /// The credentials are **masked** (issue #371): the field carries the
 /// true value and submits the true value, but the browser does not
@@ -718,7 +718,7 @@ async fn the_dashboard_panel_shows_the_credentials() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -751,7 +751,7 @@ async fn the_dashboard_panel_shows_the_credentials() {
 /// The node key is a **masked** field (issue #371).
 ///
 /// The operator has to be able to read the node's identity — and to
-/// replace it when the KynoCDN Console does not know it any more. The field
+/// replace it when the KynoDash does not know it any more. The field
 /// is masked like every other credential and carries a button that
 /// reveals it.
 #[tokio::test]
@@ -830,7 +830,7 @@ async fn the_console_credentials_are_not_rendered_on_the_other_tabs() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -865,7 +865,7 @@ async fn the_dashboard_panel_masks_both_credentials() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1023,7 +1023,7 @@ async fn the_credentials_are_not_rendered_on_the_other_tabs() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1053,7 +1053,7 @@ async fn an_empty_access_token_field_clears_the_stored_access_token() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1094,7 +1094,7 @@ async fn a_form_without_a_credential_field_keeps_the_stored_credentials() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1177,7 +1177,7 @@ async fn an_access_token_that_does_not_decode_is_refused() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1215,7 +1215,7 @@ async fn a_form_that_mentions_a_node_key_replaces_it() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1252,7 +1252,7 @@ async fn an_empty_node_key_field_clears_the_stored_key() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-operator-node-key"),
             Some("the-operator-access-token"),
@@ -1274,7 +1274,7 @@ async fn an_empty_node_key_field_clears_the_stored_key() {
     );
 }
 
-/// A plain-HTTP KynoCDN Console address is accepted (issue #366).
+/// A plain-HTTP KynoDash address is accepted (issue #366).
 ///
 /// The address is the operator's to fill in: a self-hosted deployment
 /// or a test environment has no certificate. The cost of a clear-text
@@ -1333,7 +1333,7 @@ async fn the_dashboard_card_warns_about_a_plaintext_remote_address() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             None,
             None,
@@ -1358,7 +1358,7 @@ async fn the_dashboard_card_does_not_warn_about_a_loopback_address() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             None,
             None,
@@ -1386,7 +1386,7 @@ async fn a_save_without_a_node_key_field_keeps_a_generated_node_key() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     // The channel generated a key and stored it.
-    app.with_db_res(|db| pangolin_core::db::store_node_key_if_absent(db, "the-generated-node-key"))
+    app.with_db_res(|db| kyno_core::db::store_node_key_if_absent(db, "the-generated-node-key"))
         .await
         .expect("the key is stored");
 
@@ -1437,14 +1437,14 @@ async fn saving_the_dashboard_settings_generates_a_node_key_when_there_is_none()
 /// A save leaves a stored node key alone.
 ///
 /// The node key is the node's **identity** on the channel. Silently
-/// replacing it would make the KynoCDN Console see a stranger — and a node
+/// replacing it would make the KynoDash see a stranger — and a node
 /// without an access token would lock itself out (issue #368).
 #[tokio::test]
 async fn saving_the_dashboard_settings_leaves_a_stored_node_key_alone() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, Some("the-stored-node-key"), None, None, None)
+        kyno_core::db::update_api_settings(db, Some("the-stored-node-key"), None, None, None)
     })
     .await
     .expect("the row is written");
@@ -1470,7 +1470,7 @@ async fn rotating_the_node_key_replaces_the_stored_one() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-stored-node-key"),
             Some("the-access-token"),
@@ -1507,7 +1507,7 @@ async fn rotating_the_node_key_replaces_the_stored_one() {
 
 /// A rotation without an access token is refused.
 ///
-/// The KynoCDN Console would not know the new key, and the old one is gone
+/// The KynoDash would not know the new key, and the old one is gone
 /// from the database for good: the node would be locked out of its
 /// own channel with no way back (issue #368).
 #[tokio::test]
@@ -1515,7 +1515,7 @@ async fn rotating_the_node_key_without_an_access_token_is_refused() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, Some("the-stored-node-key"), None, None, None)
+        kyno_core::db::update_api_settings(db, Some("the-stored-node-key"), None, None, None)
     })
     .await
     .expect("the row is written");
@@ -1563,7 +1563,7 @@ async fn rotating_the_node_key_wakes_the_channel() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, None)
+        kyno_core::db::update_api_settings(db, None, Some("the-access-token"), None, None)
     })
     .await
     .expect("the row is written");
@@ -1598,14 +1598,14 @@ async fn the_status_fragment_marks_its_own_answer() {
         .expect("the fragment renders");
     assert_eq!(
         resp.headers()
-            .get("X-Pangolin-Fragment")
+            .get("Kyno-Fragment")
             .and_then(|v| v.to_str().ok()),
         Some("dashboard-status"),
         "the fragment must mark its own answer"
     );
 }
 
-/// The status block polls only on the KynoCDN Console tab.
+/// The status block polls only on the KynoDash tab.
 ///
 /// The panels share one page, and a live element on a hidden panel
 /// would poll for nothing (issue #368).
@@ -1672,7 +1672,7 @@ async fn the_panel_explains_why_the_rotation_is_not_available() {
 /// A rotation is refused when the access token cannot travel in a
 /// request header.
 ///
-/// The channel refuses to dial with such a token, so the KynoCDN Console
+/// The channel refuses to dial with such a token, so the KynoDash
 /// would never enrol the new key — and the old key is gone for good
 /// (issue #368). A row edited by hand can hold one.
 #[tokio::test]
@@ -1680,7 +1680,7 @@ async fn rotating_the_node_key_is_refused_when_the_access_token_is_unusable() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(
+        kyno_core::db::update_api_settings(
             db,
             Some("the-stored-node-key"),
             Some("a token with a space"),
@@ -1765,8 +1765,8 @@ async fn the_settings_page_shows_the_two_versions() {
     );
 }
 
-/// A node that never synchronised with the KynoCDN Console says so: the
-/// two counters differ, and the KynoCDN Console's next sync will
+/// A node that never synchronised with the KynoDash says so: the
+/// two counters differ, and the KynoDash's next sync will
 /// overwrite the local configuration (issue #273, R15).
 #[tokio::test]
 async fn a_drifted_configuration_says_that_the_dashboard_overwrites_it() {
@@ -1785,7 +1785,7 @@ async fn a_drifted_configuration_says_that_the_dashboard_overwrites_it() {
 
 /// The reputation card names the exception (issue #273, R3).
 ///
-/// The KynoCDN Console cannot read a credential back, so a key the
+/// The KynoDash cannot read a credential back, so a key the
 /// operator rotated locally survives every sync — promising that
 /// the change will be overwritten would be a lie on that card.
 #[tokio::test]
@@ -1808,7 +1808,7 @@ async fn the_reputation_card_names_the_credential_exception() {
     );
 }
 
-/// A configuration the KynoCDN Console pushed is clean: the two counters
+/// A configuration the KynoDash pushed is clean: the two counters
 /// are equal and the page says nothing about an overwrite.
 #[tokio::test]
 async fn a_synchronised_configuration_shows_no_overwrite_notice() {
@@ -1816,20 +1816,12 @@ async fn a_synchronised_configuration_shows_no_overwrite_notice() {
     // The write runs on the blocking pool (issue #254) — a route
     // never takes the database lock on an async worker.
     app.with_db_res(|db| {
-        let mut cfg = pangolin_core::db::get_system_config(db)?;
-        cfg.provider = pangolin_core::ProviderKey::Cloudflare;
-        pangolin_core::db::update_system_config(
-            db,
-            &cfg,
-            pangolin_core::ConfigWriteSource::Dashboard,
-        )?;
-        let mut badbots = pangolin_core::db::get_badbots_config(db)?;
-        badbots.evidence_policy = pangolin_core::BadbotsEvidencePolicy::Strict;
-        pangolin_core::db::update_badbots_config(
-            db,
-            &badbots,
-            pangolin_core::ConfigWriteSource::Dashboard,
-        )
+        let mut cfg = kyno_core::db::get_system_config(db)?;
+        cfg.provider = kyno_core::ProviderKey::Cloudflare;
+        kyno_core::db::update_system_config(db, &cfg, kyno_core::ConfigWriteSource::Dashboard)?;
+        let mut badbots = kyno_core::db::get_badbots_config(db)?;
+        badbots.evidence_policy = kyno_core::BadbotsEvidencePolicy::Strict;
+        kyno_core::db::update_badbots_config(db, &badbots, kyno_core::ConfigWriteSource::Dashboard)
     })
     .await
     .expect("the dashboard writes land");
@@ -1855,7 +1847,7 @@ async fn a_synchronised_configuration_shows_no_overwrite_notice() {
 /// The settings page offers the console switch.
 ///
 /// The switch is a property of the node, not a configuration key: it
-/// belongs to the settings page, not to `ngx.yml`.
+/// belongs to the settings page, not to `front.yml`.
 #[tokio::test]
 async fn the_dashboard_panel_offers_the_console_switch() {
     let (app, _dir) = start().await;
@@ -1883,7 +1875,7 @@ async fn the_console_switch_is_saved() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, None)
+        kyno_core::db::update_api_settings(db, None, Some("the-access-token"), None, None)
     })
     .await
     .expect("the row is written");
@@ -1912,7 +1904,7 @@ async fn an_unchecked_switch_means_the_console_is_disabled() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
+        kyno_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
     })
     .await
     .expect("the row is written");
@@ -1938,7 +1930,7 @@ async fn a_form_without_the_switch_keeps_the_stored_state() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
+        kyno_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
     })
     .await
     .expect("the row is written");
@@ -1995,7 +1987,7 @@ async fn a_managed_node_with_a_stored_token_saves_the_switch() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, None)
+        kyno_core::db::update_api_settings(db, None, Some("the-access-token"), None, None)
     })
     .await
     .expect("the row is written");
@@ -2026,7 +2018,7 @@ async fn the_console_api_field_is_never_empty() {
     let body = page_of(&app, Some(TAB_DASHBOARD)).await;
     assert_eq!(
         input_value(&body, "dashboard_console_api").as_deref(),
-        Some(pangolin_core::db::DEFAULT_CONSOLE_API),
+        Some(kyno_core::db::DEFAULT_CONSOLE_API),
         "the field must carry the built-in default: {body}"
     );
 
@@ -2041,7 +2033,7 @@ async fn the_console_api_field_is_never_empty() {
     let body = page_of(&app, Some(TAB_DASHBOARD)).await;
     assert_eq!(
         input_value(&body, "dashboard_console_api").as_deref(),
-        Some(pangolin_core::db::DEFAULT_CONSOLE_API),
+        Some(kyno_core::db::DEFAULT_CONSOLE_API),
         "an empty stored address must show the default: {body}"
     );
 }
@@ -2058,12 +2050,12 @@ async fn clearing_the_console_api_writes_the_default_back() {
     assert_eq!(resp.status().as_u16(), 302, "the save is accepted");
 
     let stored = app
-        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await;
     let stored = stored.expect("the row survived");
     assert_eq!(
         stored.console_api,
-        pangolin_core::db::DEFAULT_CONSOLE_API,
+        kyno_core::db::DEFAULT_CONSOLE_API,
         "the column must never hold an empty address"
     );
 }
@@ -2096,7 +2088,7 @@ async fn the_node_identity_operates_while_the_console_is_on() {
     let (app, _dir) = start().await;
     seed_api_config(&app).await;
     app.with_db_res(|db| {
-        pangolin_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
+        kyno_core::db::update_api_settings(db, None, Some("the-access-token"), None, Some(true))
     })
     .await
     .expect("the row is written");
@@ -2141,9 +2133,9 @@ async fn start_with_reputation_keys(
     crowdsec: Option<&str>,
 ) -> (Arc<App>, tempfile::TempDir) {
     let (app, dir) = start().await;
-    let cfg = pangolin_core::BadbotsSettings {
+    let cfg = kyno_core::BadbotsSettings {
         enabled: true,
-        evidence_policy: pangolin_core::BadbotsEvidencePolicy::Lenient,
+        evidence_policy: kyno_core::BadbotsEvidencePolicy::Lenient,
         abuseipdb_api_key: abuseipdb.map(str::to_string),
         crowdsec_api_key: crowdsec.map(str::to_string),
         revision: 0,
@@ -2151,7 +2143,7 @@ async fn start_with_reputation_keys(
         updated_at: chrono::Utc::now(),
     };
     app.with_db_res(move |db| {
-        pangolin_core::db::update_badbots_config(db, &cfg, pangolin_core::ConfigWriteSource::Admin)
+        kyno_core::db::update_badbots_config(db, &cfg, kyno_core::ConfigWriteSource::Admin)
     })
     .await
     .expect("the row is written");
@@ -2275,18 +2267,14 @@ async fn saving_the_reputation_panel_keeps_the_stored_key() {
 async fn a_stale_reputation_page_does_not_revert_a_rotated_key() {
     let (app, _dir) = start_with_reputation_keys(Some("the-abuseipdb-key"), None).await;
 
-    // The KynoCDN Console rotates the key while the page is open.
+    // The KynoDash rotates the key while the page is open.
     app.with_db_res(|db| {
-        let row = pangolin_core::db::get_badbots_config(db).expect("the row is readable");
-        let rotated = pangolin_core::BadbotsSettings {
+        let row = kyno_core::db::get_badbots_config(db).expect("the row is readable");
+        let rotated = kyno_core::BadbotsSettings {
             abuseipdb_api_key: Some("the-rotated-key".into()),
             ..row
         };
-        pangolin_core::db::update_badbots_config(
-            db,
-            &rotated,
-            pangolin_core::ConfigWriteSource::Dashboard,
-        )
+        kyno_core::db::update_badbots_config(db, &rotated, kyno_core::ConfigWriteSource::Dashboard)
     })
     .await
     .expect("the row is written");

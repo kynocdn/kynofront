@@ -1,6 +1,6 @@
 //! The per-node single-instance lock (issue #290).
 //!
-//! Two `pangolin-tun` processes that connect to the same gateway
+//! Two `kyno-tun` processes that connect to the same gateway
 //! under the same `name` on one machine fight over the same tunnel,
 //! and the only symptom is on the gateway side — "the same name
 //! connected twice". The tun therefore takes an **operating-system
@@ -37,7 +37,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// The prefix of a lock file's name.
-const LOCK_FILE_PREFIX: &str = "pangolin-tun-";
+const LOCK_FILE_PREFIX: &str = "kyno-tun-";
 
 /// The suffix of a lock file's name.
 const LOCK_FILE_SUFFIX: &str = ".lock";
@@ -200,7 +200,7 @@ impl fmt::Display for LockError {
             } => {
                 write!(
                     f,
-                    "another pangolin-tun process already holds the instance lock for the tun node '{key}' (lock file {})",
+                    "another kyno-tun process already holds the instance lock for the tun node '{key}' (lock file {})",
                     path.display()
                 )?;
                 match holder_pid {

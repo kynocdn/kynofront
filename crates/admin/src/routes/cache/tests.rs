@@ -1,6 +1,6 @@
 use super::*;
-use pangolin_core::CertManager;
-use pangolin_core::config::Config;
+use kyno_core::CertManager;
+use kyno_core::config::Config;
 use tempfile::TempDir;
 
 fn make_test_app() -> (TempDir, Arc<App>) {

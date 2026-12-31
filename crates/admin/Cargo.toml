@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Pangolin admin UI — SSR + htmx"
+description = "KynoFront admin UI — SSR + htmx"
 
 [lib]
 name = "admin"
@@ -13,7 +13,7 @@ path = "src/lib.rs"
 
 
 [dependencies]
-pangolin-core = { path = "../pangolin-core" }
+kyno-core = { path = "../kyno-core" }
 askama = "0.16"
 serde = { workspace = true }
 tokio.workspace = true

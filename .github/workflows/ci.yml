@@ -95,10 +95,10 @@ jobs:
       # `tests/src/ci_jobs.rs` pins that — a target nobody names
       # would never run.
       - name: Run the core allocation tests
-        run: cargo test -p pangolin-core --test allocations
+        run: cargo test -p kyno-core --test allocations
 
-      - name: Run the ngx allocation and cert-link tests
-        run: cargo test -p ngx --test allocations --test cert_link
+      - name: Run the front allocation and cert-link tests
+        run: cargo test -p front --test allocations --test cert_link
 
       - name: make build
         run: make build
@@ -108,10 +108,10 @@ jobs:
         # artifact is the only thing that crosses between the jobs.
         uses: actions/upload-artifact@v6
         with:
-          name: pangolin-linux-amd64
+          name: kynofront-linux-amd64
           path: |
-            bin/pangolin-ngx
-            bin/pangolin-tun
+            bin/kyno-front
+            bin/kyno-tun
           if-no-files-found: error
 
   # ----------------------------------------------------------------
@@ -161,7 +161,7 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: pangolin-linux-amd64
+          name: kynofront-linux-amd64
           path: dist
 
       - name: Build the packages
@@ -189,7 +189,7 @@ jobs:
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
           gpg --batch --passphrase '' --quick-generate-key \
-            "Pangolin CI <ci@pangolin.invalid>" rsa2048 sign never
+            "KynoFront CI <ci@kynofront.invalid>" rsa2048 sign never
           # The site carries the key the client trusts.  This
           # repository is signed with the throwaway key — a pull
           # request cannot reach the archive key — so the site has to
@@ -211,17 +211,17 @@ jobs:
             apt-get update
             apt-get install -y --no-install-recommends ca-certificates
             install -d -m 0755 /etc/apt/keyrings
-            cp /srv/pangolin-archive-keyring.gpg /etc/apt/keyrings/pangolin-archive-keyring.gpg
-            echo "deb [signed-by=/etc/apt/keyrings/pangolin-archive-keyring.gpg] file:/srv stable main" > /etc/apt/sources.list.d/pangolin.list
+            cp /srv/kynofront-archive-keyring.gpg /etc/apt/keyrings/kynofront-archive-keyring.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/kynofront-archive-keyring.gpg] file:/srv stable main" > /etc/apt/sources.list.d/kynofront.list
             apt-get update
-            apt-get install -y pangolin-ngx
-            dpkg -L pangolin-ngx
-            test -f /etc/pangolin/ngx.yml
-            test -f /usr/bin/pangolin-ngx
-            grep -q "^/etc/pangolin/ngx.yml$" /var/lib/dpkg/info/pangolin-ngx.conffiles
-            test -L /etc/systemd/system/multi-user.target.wants/pangolin-ngx.service
-            test ! -e /etc/systemd/system/multi-user.target.wants/pangolin-tun.service
-            /usr/bin/pangolin-ngx --version | grep -q "$EXPECTED_VERSION"
+            apt-get install -y kyno-front
+            dpkg -L kyno-front
+            test -f /etc/kynofront/front.yml
+            test -f /usr/bin/kyno-front
+            grep -q "^/etc/kynofront/front.yml$" /var/lib/dpkg/info/kyno-front.conffiles
+            test -L /etc/systemd/system/multi-user.target.wants/kyno-front.service
+            test ! -e /etc/systemd/system/multi-user.target.wants/kyno-tun.service
+            /usr/bin/kyno-front --version | grep -q "$EXPECTED_VERSION"
           '
 
       - name: Install from the rpm repository (rockylinux:9)
@@ -229,22 +229,22 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$PWD/site:/srv:ro" -e EXPECTED_VERSION="v$VERSION" rockylinux:9 bash -c '
             set -eux
-            rpm --import /srv/pangolin-archive-keyring.asc
-            printf "[pangolin]\nname=Pangolin\nbaseurl=file:///srv/rpm\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///srv/pangolin-archive-keyring.asc\n" > /etc/yum.repos.d/pangolin.repo
-            dnf install -y pangolin-ngx
-            rpm -q pangolin-ngx
+            rpm --import /srv/kynofront-archive-keyring.asc
+            printf "[kynofront]\nname=KynoFront\nbaseurl=file:///srv/rpm\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///srv/kynofront-archive-keyring.asc\n" > /etc/yum.repos.d/kynofront.repo
+            dnf install -y kyno-front
+            rpm -q kyno-front
             # `rpm -K` checks the signature of a *package file*, not of
             # an installed package name — handed the name, it looks
-            # for a file called "pangolin-ngx" and reports "open
+            # for a file called "kyno-front" and reports "open
             # failed".  The file is the one in the repository the
             # package was installed from.
-            rpm -Kv /srv/rpm/pangolin-ngx-*.rpm
-            test -f /etc/pangolin/ngx.yml
-            /usr/bin/pangolin-ngx --version | grep -q "$EXPECTED_VERSION"
+            rpm -Kv /srv/rpm/kyno-front-*.rpm
+            test -f /etc/kynofront/front.yml
+            /usr/bin/kyno-front --version | grep -q "$EXPECTED_VERSION"
           '
 
   # ----------------------------------------------------------------
-  # Cross-platform compile smoke: macOS (ngx + tun) and Windows
+  # Cross-platform compile smoke: macOS (front + tun) and Windows
   # (tun) debug builds. A PR that introduces a platform-incompatible
   # dependency — e.g. a Unix-only crate — fails here, not on release
   # day when .github/workflows/release.yml compiles the same targets.
@@ -255,10 +255,10 @@ jobs:
   # slip through to the release workflow.
   #
   # Linux needs no smoke entry — the `lint-build` gate above
-  # already compiles ngx + tun on ubuntu-22.04. Windows compiles only
-  # `tun`: `ngx` is Unix-only (pingora needs Unix sockets,
-  # daemonize, sendfile; `crates/ngx` carries `#[cfg(unix)]` code of
-  # its own), which is also why the release ships no Windows ngx
+  # already compiles front + tun on ubuntu-22.04. Windows compiles only
+  # `tun`: `front` is Unix-only (pingora needs Unix sockets,
+  # daemonize, sendfile; `crates/front` carries `#[cfg(unix)]` code of
+  # its own), which is also why the release ships no Windows front
   # archive. macOS passes `--features openssl/vendored` explicitly:
   # vendored is already on via pingora-openssl on every platform,
   # but the flag keeps the guarantee — and with it the x64 cross
@@ -282,13 +282,13 @@ jobs:
         include:
           - slug: macos-arm64
             runs-on: macos-15
-            packages: -p ngx -p tun
+            packages: -p front -p tun
             features: --features openssl/vendored
             cargo-target: ''
             run-unit-tests: false
           - slug: macos-x64
             runs-on: macos-15
-            packages: -p ngx -p tun
+            packages: -p front -p tun
             features: --features openssl/vendored
             cargo-target: x86_64-apple-darwin
             run-unit-tests: false
@@ -498,7 +498,7 @@ jobs:
         # compile of their own.
         uses: actions/download-artifact@v7
         with:
-          name: pangolin-linux-amd64
+          name: kynofront-linux-amd64
           path: bin
 
       - name: Make the binaries executable
@@ -506,7 +506,7 @@ jobs:
         # `actions/download-artifact` extracts every file with 644.
         # The harness spawns the binaries directly, so without this
         # step every `real_e2e_*` test dies with "Permission denied".
-        run: chmod +x bin/pangolin-ngx bin/pangolin-tun
+        run: chmod +x bin/kyno-front bin/kyno-tun
 
       - name: Build the admin CSS
         # `assets/app.css` is generated and gitignored, and the admin
@@ -532,9 +532,9 @@ jobs:
         # branch therefore restores nothing and compiles the test
         # targets from scratch. The warm case is ~6m30s.
         timeout-minutes: 30
-        run: cargo test -p pangolin-integration-tests --features integration --lib
+        run: cargo test -p kyno-integration-tests --features integration --lib
 
       - name: Run the ACME tests
         # The ACME tier needs the Pebble service above.
         timeout-minutes: 30
-        run: cargo test -p ngx --features integration --test acme
+        run: cargo test -p front --features integration --test acme

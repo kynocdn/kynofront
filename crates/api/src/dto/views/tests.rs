@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn a_dns_provider_view_never_carries_the_secret() {
-    let provider = pangolin_core::types::DnsProvider {
+    let provider = kyno_core::types::DnsProvider {
         name: "cf".into(),
         kind: DnsProviderKind::Cloudflare,
         enabled: true,
@@ -18,7 +18,7 @@ fn a_dns_provider_view_never_carries_the_secret() {
 
 #[test]
 fn a_dns_provider_without_a_secret_reports_none() {
-    let provider = pangolin_core::types::DnsProvider {
+    let provider = kyno_core::types::DnsProvider {
         name: "cf".into(),
         kind: DnsProviderKind::Cloudflare,
         enabled: false,
@@ -31,7 +31,7 @@ fn a_dns_provider_without_a_secret_reports_none() {
 
 #[test]
 fn a_tun_view_never_carries_the_token() {
-    let tun = pangolin_core::types::Tun {
+    let tun = kyno_core::types::Tun {
         name: "office".into(),
         token: Some("the-token".into()),
         token_hash: Some("hash".into()),
@@ -57,7 +57,7 @@ fn a_tun_view_never_carries_the_token() {
 #[test]
 fn tun_view_carries_the_last_error_and_never_the_token() {
     let at = Utc::now();
-    let tun = pangolin_core::types::Tun {
+    let tun = kyno_core::types::Tun {
         name: "office".into(),
         token: Some("the-token".into()),
         token_hash: Some("hash".into()),
@@ -91,7 +91,7 @@ fn tun_view_carries_the_last_error_and_never_the_token() {
 /// are always there (issue #285, R14).
 #[test]
 fn a_tun_view_without_an_error_answers_null() {
-    let tun = pangolin_core::types::Tun {
+    let tun = kyno_core::types::Tun {
         name: "office".into(),
         token: None,
         token_hash: None,

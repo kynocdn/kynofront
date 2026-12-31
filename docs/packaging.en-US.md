@@ -2,13 +2,13 @@
 
 [中文](./packaging.md)
 
-On Linux, install the gateway from Pangolin's signed `apt` or `dnf`
+On Linux, install the gateway from KynoFront's signed `apt` or `dnf`
 repository. Add the repository for your distribution first, then use your
-package manager to install and upgrade Pangolin.
+package manager to install and upgrade KynoFront.
 
 ```bash
-sudo apt install pangolin-ngx     # Debian / Ubuntu
-sudo dnf install pangolin-ngx     # RHEL / Rocky / Alma
+sudo apt install kyno-front     # Debian / Ubuntu
+sudo dnf install kyno-front     # RHEL / Rocky / Alma
 ```
 
 On Linux and macOS, you can also use the [one-line installer](./getting-started.en-US.md#one-line-installation)
@@ -16,9 +16,9 @@ On Linux and macOS, you can also use the [one-line installer](./getting-started.
 With either option, you manage upgrades yourself.
 
 The [container images](./getting-started.en-US.md#install-with-a-container-image)
-use the packaged binaries and configuration: `ghcr.io/kynocdn/pangolin-ngx`
-for the gateway and `ghcr.io/kynocdn/pangolin-tun` for the tunnel client. For
-example, `docker pull ghcr.io/kynocdn/pangolin-ngx:v0.3.0`.
+use the packaged binaries and configuration: `ghcr.io/kynocdn/kyno-front`
+for the gateway and `ghcr.io/kynocdn/kyno-tun` for the tunnel client. For
+example, `docker pull ghcr.io/kynocdn/kyno-front:v0.3.0`.
 
 ## Before you install
 
@@ -52,57 +52,57 @@ Compare it with the [published fingerprint](#the-public-keys-fingerprint).
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://kynocdn.github.io/pangolin/pangolin-archive-keyring.gpg \
-  | sudo tee /etc/apt/keyrings/pangolin-archive-keyring.gpg > /dev/null
+curl -fsSL https://kynocdn.github.io/kynofront/kynofront-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/kynofront-archive-keyring.gpg > /dev/null
 ```
 
 ### 2. Add the source
 
 ```bash
-echo "deb [signed-by=/etc/apt/keyrings/pangolin-archive-keyring.gpg] https://kynocdn.github.io/pangolin stable main" \
-  | sudo tee /etc/apt/sources.list.d/pangolin.list
+echo "deb [signed-by=/etc/apt/keyrings/kynofront-archive-keyring.gpg] https://kynocdn.github.io/kynofront stable main" \
+  | sudo tee /etc/apt/sources.list.d/kynofront.list
 ```
 
 ### 3. Install
 
 ```bash
 sudo apt update
-sudo apt install pangolin-ngx
+sudo apt install kyno-front
 ```
 
 The package enables the gateway to start at boot but does not start it
-immediately. Edit `/etc/pangolin/ngx.yml` before starting it: set a new admin
+immediately. Edit `/etc/kynofront/front.yml` before starting it: set a new admin
 password, restrict the admin listener, and set a contact address for ACME.
 See the [production checklist](./getting-started.en-US.md#before-you-go-to-production).
 
 ```bash
-sudo systemctl start pangolin-ngx
+sudo systemctl start kyno-front
 ```
 
 Install the tunnel client separately on the host that can reach the private
 backend:
 
 ```bash
-sudo apt install pangolin-tun
+sudo apt install kyno-tun
 ```
 
-The package leaves `pangolin-tun` disabled. Register a tunnel node in the
+The package leaves `kyno-tun` disabled. Register a tunnel node in the
 gateway's admin UI and put the matching `(name, token)` credentials in
-`/etc/pangolin/tun.yml` before starting the service.
+`/etc/kynofront/tun.yml` before starting the service.
 
 ## RHEL / Rocky / Alma
 
 ### 1. Add the repository
 
 ```bash
-sudo tee /etc/yum.repos.d/pangolin.repo > /dev/null <<'EOF'
-[pangolin]
-name=Pangolin
-baseurl=https://kynocdn.github.io/pangolin/rpm/
+sudo tee /etc/yum.repos.d/kynofront.repo > /dev/null <<'EOF'
+[kynofront]
+name=KynoFront
+baseurl=https://kynocdn.github.io/kynofront/rpm/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=https://kynocdn.github.io/pangolin/pangolin-archive-keyring.asc
+gpgkey=https://kynocdn.github.io/kynofront/kynofront-archive-keyring.asc
 EOF
 ```
 
@@ -112,14 +112,14 @@ repository metadata.
 ### 2. Install
 
 ```bash
-sudo dnf install pangolin-ngx
+sudo dnf install kyno-front
 ```
 
-Edit `/etc/pangolin/ngx.yml` before starting the gateway. See the
+Edit `/etc/kynofront/front.yml` before starting the gateway. See the
 [production checklist](./getting-started.en-US.md#before-you-go-to-production).
 
 ```bash
-sudo systemctl start pangolin-ngx
+sudo systemctl start kyno-front
 ```
 
 ## The public key's fingerprint
@@ -128,13 +128,13 @@ To check the downloaded repository key, compare its fingerprint with the
 value below:
 
 ```bash
-gpg --show-keys --with-fingerprint /etc/apt/keyrings/pangolin-archive-keyring.gpg
+gpg --show-keys --with-fingerprint /etc/apt/keyrings/kynofront-archive-keyring.gpg
 ```
 
 ```
 pub   rsa4096 2026-12-15 [SC]
       8F20 3336 C201 90AA B01D  4C36 2181 D83D 6610 8B18
-uid                      Pangolin Archive Key <noreply@github.com>
+uid                      KynoFront Archive Key <noreply@github.com>
 ```
 
 **Fingerprint: `8F203336C20190AAB01D4C362181D83D66108B18`**
@@ -146,33 +146,33 @@ for key rotation.
 
 ## What is in the packages
 
-> The maintainer address in the package metadata is still the placeholder `Pangolin maintainers <noreply@github.com>` — replace it with a real contact address before the first release.
+> The maintainer address in the package metadata is still the placeholder `KynoFront maintainers <noreply@github.com>` — replace it with a real contact address before the first release.
 
 | Package | What it installs |
 | --- | --- |
-| `pangolin-ngx` | The gateway: `/usr/bin/pangolin-ngx`, the systemd unit, `/etc/pangolin/ngx.yml` |
-| `pangolin-tun` | The tunnel client: `/usr/bin/pangolin-tun`, the systemd unit, `/etc/pangolin/tun.yml` |
+| `kyno-front` | The gateway: `/usr/bin/kyno-front`, the systemd unit, `/etc/kynofront/front.yml` |
+| `kyno-tun` | The tunnel client: `/usr/bin/kyno-tun`, the systemd unit, `/etc/kynofront/tun.yml` |
 
 The gateway's runtime directories:
 
 | Path | Mode / owner | What lands there |
 | --- | --- | --- |
-| `/var/lib/pangolin/` | 0750 pangolin:pangolin | `pangolin.db` (SQLite), `certs/` (the ACME certificates) |
-| `/var/log/pangolin/bots/` | 0750 pangolin:pangolin | the bot log JSONL |
-| `/var/log/pangolin/referers/` | 0750 pangolin:pangolin | the referral log JSONL |
-| `/var/log/pangolin/access/` | 0750 pangolin:pangolin | the access log JSONL |
-| `/var/cache/pangolin/bots/` | 0750 pangolin:pangolin | the knownbots address-list cache |
-| `/var/cache/pangolin/cache/` | 0750 pangolin:pangolin | the edge cache's disk tier (the static-asset cache — see [design/cache.md](design/cache.md)) |
-| `/etc/tmpfiles.d/pangolin.conf` | 0644 root:root | creates the three log directories; the retention is the gateway's own (`system_config` row, issue #406) |
+| `/var/lib/kynofront/` | 0750 kynofront:kynofront | `kynofront.db` (SQLite), `certs/` (the ACME certificates) |
+| `/var/log/kynofront/bots/` | 0750 kynofront:kynofront | the bot log JSONL |
+| `/var/log/kynofront/referers/` | 0750 kynofront:kynofront | the referral log JSONL |
+| `/var/log/kynofront/access/` | 0750 kynofront:kynofront | the access log JSONL |
+| `/var/cache/kynofront/bots/` | 0750 kynofront:kynofront | the knownbots address-list cache |
+| `/var/cache/kynofront/cache/` | 0750 kynofront:kynofront | the edge cache's disk tier (the static-asset cache — see [design/cache.md](design/cache.md)) |
+| `/etc/tmpfiles.d/kynofront.conf` | 0644 root:root | creates the three log directories; the retention is the gateway's own (`system_config` row, issue #406) |
 
 The tunnel client stores its trust-on-first-use pin and QUIC failure record
-under `/var/lib/pangolin-tun/`. It writes logs to stderr, which systemd
+under `/var/lib/kyno-tun/`. It writes logs to stderr, which systemd
 captures in the journal. It does not write separate log files.
 
 The packages do not ship runtime state. The running service creates the
 database, certificates, and logs in the directories the package provides.
 
-Install only `pangolin-tun` on a private backend host that needs a tunnel.
+Install only `kyno-tun` on a private backend host that needs a tunnel.
 The client uses an outbound connection and does not bind ports 80 or 443.
 On the gateway, HTTP uses TCP 80, HTTPS uses TCP 443, and HTTP/3 for directly
 served sites uses UDP 443. The tunnel listener uses UDP 9001 for QUIC and
@@ -182,7 +182,7 @@ for when to expose those ports.
 
 ### The configuration files are conffiles
 
-The packages mark `/etc/pangolin/ngx.yml` and `/etc/pangolin/tun.yml` as
+The packages mark `/etc/kynofront/front.yml` and `/etc/kynofront/tun.yml` as
 configuration files (`config|noreplace` in the package definition). Keep your
 local copy when the package manager offers a replacement, and review any new
 template separately.
@@ -193,7 +193,7 @@ template separately.
 > retained flat file (`missing field gateways`). On upgrade, the postinstall
 > script detects this format, stops the tunnel client, and prints the keys
 > to move. Start it again with
-> `systemctl start pangolin-tun` once the file is migrated; the
+> `systemctl start kyno-tun` once the file is migrated; the
 > migration is described in
 > [`configuration.md`](./configuration.md#migrating-from-the-flat-format).
 
@@ -218,10 +218,10 @@ form `v0.3.0`. It does not include the package revision.
 > in December 2026, and the old source address
 > `https://cnlangzi.github.io/pangolin` no longer serves the package repository.
 > Before you upgrade, change the source address to
-> `https://kynocdn.github.io/pangolin`:
+> `https://kynocdn.github.io/kynofront`:
 >
-> - Debian / Ubuntu: edit `/etc/apt/sources.list.d/pangolin.list`
-> - RHEL / Rocky / Alma: edit `/etc/yum.repos.d/pangolin.repo`
+> - Debian / Ubuntu: edit `/etc/apt/sources.list.d/kynofront.list`
+> - RHEL / Rocky / Alma: edit `/etc/yum.repos.d/kynofront.repo`
 >
 > Leave it alone and `apt update` fails with a 404, and `dnf upgrade` finds no
 > package.
@@ -237,7 +237,7 @@ services. A running tunnel client with the old flat configuration is
 stopped for migration. To restart the gateway yourself:
 
 ```bash
-sudo systemctl restart pangolin-ngx
+sudo systemctl restart kyno-front
 ```
 
 An upgrade leaves the enable state alone: a unit you disabled with `systemctl disable` stays disabled.
@@ -245,28 +245,28 @@ An upgrade leaves the enable state alone: a unit you disabled with `systemctl di
 ## Uninstalling
 
 ```bash
-sudo apt remove pangolin-ngx               # Debian / Ubuntu
-sudo dnf remove pangolin-ngx               # RHEL / Rocky / Alma
+sudo apt remove kyno-front               # Debian / Ubuntu
+sudo dnf remove kyno-front               # RHEL / Rocky / Alma
 ```
 
-The uninstall stops the service and takes the unit out of the boot sequence, but it does **not** delete the runtime data — the database and the certificates under `/var/lib/pangolin/` are still there. Remove them by hand once you are sure:
+The uninstall stops the service and takes the unit out of the boot sequence, but it does **not** delete the runtime data — the database and the certificates under `/var/lib/kynofront/` are still there. Remove them by hand once you are sure:
 
 ```bash
-sudo rm -rf /var/lib/pangolin
+sudo rm -rf /var/lib/kynofront
 ```
 
-On Debian and Ubuntu, `apt remove` keeps `/etc/pangolin/ngx.yml`. To remove
+On Debian and Ubuntu, `apt remove` keeps `/etc/kynofront/front.yml`. To remove
 that configuration too, use `purge`:
 
 ```bash
-sudo apt purge pangolin-ngx      # Debian / Ubuntu
+sudo apt purge kyno-front      # Debian / Ubuntu
 ```
 
-## Migrating from `/usr/local/pangolin`
+## Migrating from `/usr/local/kynofront`
 
 If you installed an archive or used the [one-line installer](./getting-started.en-US.md#one-line-installation),
-your data may be in `/usr/local/pangolin/`. The packages use `/usr/bin`,
-`/etc/pangolin`, and `/var/lib` instead.
+your data may be in `/usr/local/kynofront/`. The packages use `/usr/bin`,
+`/etc/kynofront`, and `/var/lib` instead.
 
 The postinstall script warns when it finds an older installation. It does not
 migrate or delete data, and it does not stop the installation.
@@ -275,28 +275,28 @@ By hand:
 
 ```bash
 # 1. Stop the old service
-sudo systemctl stop pangolin-ngx        # the old script installs the same unit name
+sudo systemctl stop kyno-front        # the old script installs the same unit name
 
 # 2. Install the package
-sudo apt install pangolin-ngx
+sudo apt install kyno-front
 
 # 3. Move the database (the gateway's database is relative to the
 #    working directory and its file name is fixed)
-sudo cp -a /usr/local/pangolin/pangolin.db /var/lib/pangolin/pangolin.db
-sudo chown pangolin:pangolin /var/lib/pangolin/pangolin.db
+sudo cp -a /usr/local/kynofront/kynofront.db /var/lib/kynofront/kynofront.db
+sudo chown kynofront:kynofront /var/lib/kynofront/kynofront.db
 
 # 4. Move the certificates (if you use self-signed certificate blobs)
-sudo cp -a /usr/local/pangolin/certs/. /var/lib/pangolin/certs/
-sudo chown -R pangolin:pangolin /var/lib/pangolin/certs
+sudo cp -a /usr/local/kynofront/certs/. /var/lib/kynofront/certs/
+sudo chown -R kynofront:kynofront /var/lib/kynofront/certs
 
 # 5. Fix the configuration: the paths are different now
-#    /usr/local/pangolin/ngx.yml  →  /etc/pangolin/ngx.yml
+#    /usr/local/kynofront/front.yml  →  /etc/kynofront/front.yml
 #    and cert_dir, log.bot.dir and log.referer.dir inside it have to
 #    become /var/lib/… and /var/log/…
-sudo vi /etc/pangolin/ngx.yml
+sudo vi /etc/kynofront/front.yml
 
 # 6. Start the new one
-sudo systemctl start pangolin-ngx
+sudo systemctl start kyno-front
 ```
 
 Step 5 cannot be skipped: the old configuration's paths are relative to the working directory, the new one's are absolute, and the two mean different things.
@@ -304,7 +304,7 @@ Step 5 cannot be skipped: the old configuration's paths are relative to the work
 Once the new gateway is serving, the old directory can go:
 
 ```bash
-sudo rm -rf /usr/local/pangolin
+sudo rm -rf /usr/local/kynofront
 ```
 
 ## Troubleshooting
@@ -315,8 +315,8 @@ The public key is missing or wrong.
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://kynocdn.github.io/pangolin/pangolin-archive-keyring.gpg \
-  | sudo tee /etc/apt/keyrings/pangolin-archive-keyring.gpg > /dev/null
+curl -fsSL https://kynocdn.github.io/kynofront/kynofront-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/kynofront-archive-keyring.gpg > /dev/null
 sudo apt update
 ```
 
@@ -325,9 +325,9 @@ key before trusting the downloaded key. See [the fingerprint](#the-public-keys-f
 
 ### `apt update` says `Release file expired`
 
-The Pangolin repository does not publish `Valid-Until`. Check which source
+The KynoFront repository does not publish `Valid-Until`. Check which source
 the error names, then retry `sudo apt update` after correcting the source if
-needed. See [Upgrading](#upgrading) for the current Pangolin source URL.
+needed. See [Upgrading](#upgrading) for the current KynoFront source URL.
 
 ### `apt install` says `libc6 (>= 2.34) ... but your version of libc6 is older`
 
@@ -341,8 +341,8 @@ The system's glibc is below the package minimum. See
 ### The service does not come up after the installation
 
 ```bash
-sudo systemctl status pangolin-ngx
-sudo journalctl -u pangolin-ngx -n 50
+sudo systemctl status kyno-front
+sudo journalctl -u kyno-front -n 50
 ```
 
 If the journal reports an address already in use, another service may be
@@ -351,33 +351,33 @@ listening on port 80.
 
 Before serving traffic, also change the default `admin.password`, restrict
 `admin.addr` from `0.0.0.0:9081`, and set `acme.email` to an address that can
-receive mail in `/etc/pangolin/ngx.yml`. These are production configuration
+receive mail in `/etc/kynofront/front.yml`. These are production configuration
 steps, not explanations for a port conflict.
 
 ### The tunnel node restarts in a loop
 
 ```bash
-sudo journalctl -u pangolin-tun -n 50
+sudo journalctl -u kyno-tun -n 50
 ```
 
 If the gateway rejects the handshake, check that its admin UI has a tunnel
 node with the same `(name, token)` as the client configuration. After
-correcting the credentials, run `systemctl start pangolin-tun`.
+correcting the credentials, run `systemctl start kyno-tun`.
 
-### `sudo apt install pangolin-ngx` says `trying to overwrite ... which is also in package`
+### `sudo apt install kyno-front` says `trying to overwrite ... which is also in package`
 
 The message identifies another package that owns the file. Check the
 reported package and path before retrying. An unmanaged install in
-`/usr/local/pangolin` does not itself cause a package ownership conflict; use
-the [migration steps](#migrating-from-usrlocalpangolin) if you also have that
+`/usr/local/kynofront` does not itself cause a package ownership conflict; use
+the [migration steps](#migrating-from-usrlocalkynofront) if you also have that
 installation.
 
 ### Checking which version is installed
 
 ```bash
-dpkg -l pangolin-ngx        # Debian / Ubuntu
-rpm -q pangolin-ngx         # RHEL / Rocky / Alma
-/usr/bin/pangolin-ngx --version
+dpkg -l kyno-front        # Debian / Ubuntu
+rpm -q kyno-front         # RHEL / Rocky / Alma
+/usr/bin/kyno-front --version
 ```
 
 The first two are the package version; the third is what the binary reports itself.

@@ -8,9 +8,9 @@
 # The build context of `packaging/container/runtime.dockerfile` is a
 # staging directory holding exactly four files:
 #
-#   pangolin-ngx   0755   the release binary
-#   pangolin-tun   0755   the release binary
-#   ngx.yml        0640   packaging/config/ngx.yml
+#   kyno-front   0755   the release binary
+#   kyno-tun   0755   the release binary
+#   front.yml        0640   packaging/config/front.yml
 #   tun.yml        0640   packaging/config/tun.yml
 #
 # Two decisions live here:
@@ -87,7 +87,7 @@ mkdir -p "$out_dir"
 out_dir=$(CDPATH= cd -- "$out_dir" && pwd)
 bin_dir=$(CDPATH= cd -- "$bin_dir" && pwd)
 
-for binary in pangolin-ngx pangolin-tun; do
+for binary in kyno-front kyno-tun; do
     if [ ! -f "$bin_dir/$binary" ]; then
         echo "stage.sh: $bin_dir/$binary is missing — the build context needs the" \
              "release binaries (run 'make build-dist' for a local build)" >&2
@@ -98,7 +98,7 @@ done
 
 # 0640, the mode the deb/rpm package gives the conffile: the files
 # carry the admin password and the tunnel token.
-install -m 0640 "$repo_root/packaging/config/ngx.yml" "$out_dir/ngx.yml"
+install -m 0640 "$repo_root/packaging/config/front.yml" "$out_dir/front.yml"
 install -m 0640 "$repo_root/packaging/config/tun.yml" "$out_dir/tun.yml"
 
 # The context must hold these four files and nothing else: a stale

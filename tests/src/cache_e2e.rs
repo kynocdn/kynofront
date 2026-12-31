@@ -19,7 +19,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::admin_harness::AdminClient;
 use crate::harness::{
-    NgxProcess, TunProcess, admin_session_cookie, init_pangolin_db, read_sse_data_frames,
+    FrontProcess, TunProcess, admin_session_cookie, init_kynofront_db, read_sse_data_frames,
 };
 
 // ---------------------------------------------------------------------------
@@ -221,7 +221,7 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 
 fn seed_tun(conn: &Connection, name: &str) {
     let now = chrono::Utc::now().to_rfc3339();
-    let hash = pangolin_core::db::sha256_hex("test-token");
+    let hash = kyno_core::db::sha256_hex("test-token");
     conn.execute(
         "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at, expires_at) \
          VALUES (?1, 'test-token', ?2, 1, 0, ?3, ?3, NULL)",
@@ -230,7 +230,7 @@ fn seed_tun(conn: &Connection, name: &str) {
     .expect("insert tun");
 }
 
-/// The `[cache]` section a test writes into `ngx.yml`.
+/// The `[cache]` section a test writes into `front.yml`.
 ///
 /// `min_uses: 1` makes the first request store the object, so a test
 /// that is about the cache's *behaviour* does not have to warm the
@@ -240,10 +240,10 @@ fn cache_config(min_uses: u32) -> String {
 }
 
 /// Start a gateway with a site that serves the mock backend.
-async fn start_gateway(backend: &CountingBackend, cache: &str) -> NgxProcess {
-    NgxProcess::start_with_config(
+async fn start_gateway(backend: &CountingBackend, cache: &str) -> FrontProcess {
+    FrontProcess::start_with_config(
         |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "cache-site", &format!("http://{}", backend.addr));
             seed_domain(&conn, "cache.test", "cache-site");
@@ -327,8 +327,8 @@ async fn wave(addr: &str, count: usize) -> Vec<(Duration, String)> {
 #[tokio::test]
 async fn cache_e2e_the_second_request_is_served_from_the_cache() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     assert!(response.contains("200 OK"), "{response}");
@@ -354,8 +354,8 @@ async fn cache_e2e_the_second_request_is_served_from_the_cache() {
 #[tokio::test]
 async fn cache_e2e_the_response_says_whether_it_came_from_the_cache() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     assert_eq!(
@@ -384,8 +384,8 @@ async fn cache_e2e_the_response_says_whether_it_came_from_the_cache() {
 #[tokio::test]
 async fn cache_e2e_a_cold_key_is_not_stored() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(2)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(2)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     assert_eq!(
@@ -424,8 +424,8 @@ async fn cache_e2e_a_cold_key_is_not_stored() {
 #[tokio::test]
 async fn cache_e2e_the_query_string_is_not_part_of_the_key() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css?v=1", &[]).await;
     assert_eq!(backend.count(), 1);
@@ -450,8 +450,8 @@ async fn cache_e2e_the_query_string_is_not_part_of_the_key() {
 #[tokio::test]
 async fn cache_e2e_the_encoding_is_a_variant_of_its_own() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(
         &addr,
@@ -504,8 +504,8 @@ async fn cache_e2e_the_encoding_is_a_variant_of_its_own() {
 #[tokio::test]
 async fn cache_e2e_the_origins_vary_declaration_is_not_a_variant() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(
         &addr,
@@ -541,8 +541,8 @@ async fn cache_e2e_the_origins_vary_declaration_is_not_a_variant() {
 #[tokio::test]
 async fn cache_e2e_a_request_with_a_cookie_bypasses_the_cache() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     for header_value in [("Cookie", "session=abc"), ("Authorization", "Bearer t")] {
         let _ = request(&addr, "cache.test", "GET", "/a.css", &[header_value]).await;
@@ -563,8 +563,8 @@ async fn cache_e2e_a_request_with_a_cookie_bypasses_the_cache() {
 #[tokio::test]
 async fn cache_e2e_a_path_outside_the_whitelist_is_not_cached() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/index.html", &[]).await;
     assert!(
@@ -584,8 +584,8 @@ async fn cache_e2e_a_path_outside_the_whitelist_is_not_cached() {
 #[tokio::test]
 async fn cache_e2e_the_responses_the_origin_refuses_to_share_are_not_stored() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     for path in ["/nostore.css", "/private.css", "/cookie.css", "/events.css"] {
         let response = request(&addr, "cache.test", "GET", path, &[]).await;
@@ -624,8 +624,8 @@ async fn cache_e2e_the_responses_the_origin_refuses_to_share_are_not_stored() {
 async fn uncacheable_hot_key_skips_cache_lock_after_first_miss() {
     const WAVES: usize = 4;
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The first wave: the cache does not know the key yet, so the
     // requests take the cache lock and the waiters pay the origin's
@@ -700,8 +700,8 @@ async fn uncacheable_hot_key_skips_cache_lock_after_first_miss() {
 #[tokio::test]
 async fn cache_e2e_a_no_cache_response_is_stored_but_is_revalidated() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/revalidate.css", &[]).await;
     assert_eq!(
@@ -732,8 +732,8 @@ async fn cache_e2e_a_no_cache_response_is_stored_but_is_revalidated() {
 #[tokio::test]
 async fn cache_e2e_a_stale_answer_is_served_when_the_origin_fails() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The first request stores the asset.
     let response = request(&addr, "cache.test", "GET", "/flaky.css", &[]).await;
@@ -757,8 +757,8 @@ async fn cache_e2e_a_stale_answer_is_served_when_the_origin_fails() {
 #[tokio::test]
 async fn cache_e2e_a_switched_off_cache_caches_nothing() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, "cache:\n  enabled: false\n").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, "cache:\n  enabled: false\n").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     assert!(header(&response, "X-Cache").is_none(), "{response}");
@@ -775,12 +775,12 @@ async fn cache_e2e_a_switched_off_cache_caches_nothing() {
 #[tokio::test]
 async fn cache_e2e_a_cache_without_a_directory_still_answers() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(
+    let front = start_gateway(
         &backend,
-        "cache:\n  enabled: true\n  dir: /proc/pangolin-cache\n  min_uses: 1\n",
+        "cache:\n  enabled: true\n  dir: /proc/kynofront-cache\n  min_uses: 1\n",
     )
     .await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     assert!(response.contains("200 OK"), "{response}");
@@ -799,8 +799,8 @@ async fn cache_e2e_a_cache_without_a_directory_still_answers() {
 #[tokio::test]
 async fn cache_e2e_only_get_is_cached() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "HEAD", "/a.css", &[]).await;
     assert!(response.contains("200 OK"), "{response}");
@@ -816,15 +816,15 @@ async fn cache_e2e_only_get_is_cached() {
 #[tokio::test]
 async fn cache_e2e_a_file_backend_is_not_cached() {
     let static_dir = tempfile::Builder::new()
-        .prefix("pangolin-e2e-cache-file-")
+        .prefix("kynofront-e2e-cache-file-")
         .tempdir()
         .expect("tempdir");
     std::fs::write(static_dir.path().join("a.css"), "body{color:red}").expect("write a.css");
     let backend = format!("file://{}", static_dir.path().display());
 
-    let ngx = NgxProcess::start_with_config(
+    let front = FrontProcess::start_with_config(
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "file-site", &backend);
             seed_domain(&conn, "file.test", "file-site");
@@ -833,7 +833,7 @@ async fn cache_e2e_a_file_backend_is_not_cached() {
     )
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let response = request(&addr, "file.test", "GET", "/a.css", &[]).await;
     assert!(response.contains("200 OK"), "{response}");
     assert!(
@@ -853,9 +853,9 @@ async fn cache_e2e_a_tunnel_backend_is_cached() {
     let backend = CountingBackend::start().await;
     let backend_addr = backend.addr.clone();
 
-    let ngx = NgxProcess::start_with_config(
+    let front = FrontProcess::start_with_config(
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office");
             seed_site(
@@ -869,14 +869,14 @@ async fn cache_e2e_a_tunnel_backend_is_cached() {
     )
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "office.test", "GET", "/a.css", &[]).await;
     assert!(
         response.contains("200 OK"),
         "{response}\n{}",
-        ngx.log_string()
+        front.log_string()
     );
     assert_eq!(
         header(&response, "X-Cache").as_deref(),
@@ -904,8 +904,8 @@ async fn cache_e2e_a_tunnel_backend_is_cached() {
 #[tokio::test]
 async fn cache_e2e_the_access_log_says_whether_the_cache_answered() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Two requests: the first is a miss, the second a hit.
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
@@ -913,9 +913,9 @@ async fn cache_e2e_the_access_log_says_whether_the_cache_answered() {
 
     // The admin's live log stream replays the ring buffer, oldest
     // first.
-    let cookie = admin_session_cookie(&ngx).await;
+    let cookie = admin_session_cookie(&front).await;
     let frames = read_sse_data_frames(
-        &format!("127.0.0.1:{}", ngx.admin_port),
+        &format!("127.0.0.1:{}", front.admin_port),
         "/api/logs/stream",
         Duration::from_secs(2),
         Some(&cookie),
@@ -946,8 +946,8 @@ async fn cache_e2e_the_access_log_says_whether_the_cache_answered() {
 #[tokio::test]
 async fn cache_e2e_the_cache_answers_while_it_keeps_its_counters() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let mut hits = 0usize;
     let mut misses = 0usize;
@@ -1119,8 +1119,8 @@ async fn card_csrf(client: &AdminClient) -> String {
 #[tokio::test]
 async fn cache_e2e_a_purge_on_the_public_listener_is_not_allowed() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let response = request(&addr, "cache.test", "PURGE", "/a.css", &[]).await;
     assert!(
@@ -1150,12 +1150,12 @@ async fn cache_e2e_a_purge_on_the_public_listener_is_not_allowed() {
 #[tokio::test]
 async fn cache_e2e_the_admin_lists_the_cached_entries() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let rows = catalog_rows(&cache_entries(&client).await).await;
@@ -1172,8 +1172,8 @@ async fn cache_e2e_the_admin_lists_the_cached_entries() {
 #[tokio::test]
 async fn cache_e2e_the_admin_purge_drops_the_entry() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The asset is cached.
     let response = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
@@ -1182,7 +1182,7 @@ async fn cache_e2e_the_admin_purge_drops_the_entry() {
     assert_eq!(header(&response, "X-Cache").as_deref(), Some("HIT"));
     assert_eq!(backend.count(), 1);
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     let digest = catalog_rows(&cache_entries(&client).await).await[0]
         .0
@@ -1210,9 +1210,9 @@ async fn cache_e2e_the_admin_purge_drops_the_entry() {
 #[tokio::test]
 async fn cache_e2e_a_purge_of_an_absent_entry_removes_nothing() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
+    let front = start_gateway(&backend, &cache_config(1)).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     let table = admin_purge(
         &client,
@@ -1236,8 +1236,8 @@ async fn cache_e2e_a_purge_of_an_absent_entry_removes_nothing() {
 #[tokio::test]
 async fn cache_e2e_deleting_a_path_drops_every_variant() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Two variants: the first one fills the primary slot, the second
     // one its own.
@@ -1259,7 +1259,7 @@ async fn cache_e2e_deleting_a_path_drops_every_variant() {
     .await;
     assert_eq!(backend.count(), 2, "the two encodings are two objects");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     let rows = catalog_rows(&cache_entries(&client).await).await;
     assert_eq!(rows.len(), 2, "the catalog must list both variants");
@@ -1317,8 +1317,8 @@ async fn cache_e2e_deleting_a_path_drops_every_variant() {
 #[tokio::test]
 async fn cache_e2e_a_purge_reclaims_the_variant_entries() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(
         &addr,
@@ -1337,7 +1337,7 @@ async fn cache_e2e_a_purge_reclaims_the_variant_entries() {
     )
     .await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     let before = cache_card(&client).await;
     assert_eq!(
@@ -1375,8 +1375,8 @@ async fn cache_e2e_a_purge_reclaims_the_variant_entries() {
 #[tokio::test]
 async fn cache_e2e_a_purge_drops_the_query_variants() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css?v=1", &[]).await;
     let response = request(&addr, "cache.test", "GET", "/a.css?v=2", &[]).await;
@@ -1387,7 +1387,7 @@ async fn cache_e2e_a_purge_drops_the_query_variants() {
     );
     assert_eq!(backend.count(), 1);
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     admin_purge(
         &client,
@@ -1416,13 +1416,13 @@ async fn cache_e2e_a_purge_drops_the_query_variants() {
 #[tokio::test]
 async fn cache_e2e_the_admin_card_reads_the_cache_counters() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let mut card = cache_card(&client).await;
@@ -1458,16 +1458,16 @@ async fn cache_e2e_the_admin_card_reads_the_cache_counters() {
 #[tokio::test]
 async fn cache_e2e_the_admin_card_shows_the_occupancy_and_the_evictions() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(
+    let front = start_gateway(
         &backend,
         "cache:\n  enabled: true\n  dir: ./cache\n  min_uses: 1\n  ttl: 3600\n  memory_size: 1\n",
     )
     .await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let mut card = cache_card(&client).await;
@@ -1477,7 +1477,7 @@ async fn cache_e2e_the_admin_card_shows_the_occupancy_and_the_evictions() {
     // card in the window between the two, so the wait is on the disk tier —
     // the last step of the flow, and the one the eviction precedes. The
     // unit test that covers the same window waits the same way
-    // (`wait_for_disk_entries`, crates/ngx/src/cache/storage/tests.rs).
+    // (`wait_for_disk_entries`, crates/front/src/cache/storage/tests.rs).
     for _ in 0..20 {
         if card.get("disk_entries").map(String::as_str) == Some("1 entries") {
             break;
@@ -1511,12 +1511,12 @@ async fn cache_e2e_the_admin_card_shows_the_occupancy_and_the_evictions() {
 #[tokio::test]
 async fn cache_e2e_the_admin_card_counts_the_misses_that_were_not_stored() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(2)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(2)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let mut card = cache_card(&client).await;
@@ -1548,13 +1548,13 @@ async fn cache_e2e_the_admin_card_counts_the_misses_that_were_not_stored() {
 #[tokio::test]
 async fn cache_e2e_the_clear_button_carries_its_own_csrf_token() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let csrf = card_csrf(&client).await;
@@ -1589,8 +1589,8 @@ async fn cache_e2e_the_clear_button_carries_its_own_csrf_token() {
 #[tokio::test]
 async fn cache_e2e_the_admin_can_clear_the_cache() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Two assets are cached.
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
@@ -1599,7 +1599,7 @@ async fn cache_e2e_the_admin_can_clear_the_cache() {
     let _ = request(&addr, "cache.test", "GET", "/b.css", &[]).await;
     assert_eq!(backend.count(), 2);
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     let page = client
         .get("/")
@@ -1641,14 +1641,14 @@ async fn cache_e2e_the_admin_can_clear_the_cache() {
 #[tokio::test]
 async fn cache_e2e_clearing_the_cache_without_a_csrf_token_is_forbidden() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     assert_eq!(backend.count(), 1);
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     // No CSRF token at all.
@@ -1680,14 +1680,14 @@ async fn cache_e2e_clearing_the_cache_without_a_csrf_token_is_forbidden() {
 #[tokio::test]
 async fn cache_e2e_the_traffic_stats_count_the_cache_route() {
     let backend = CountingBackend::start().await;
-    let ngx = start_gateway(&backend, &cache_config(1)).await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let front = start_gateway(&backend, &cache_config(1)).await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // One miss and one hit.
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
     let _ = request(&addr, "cache.test", "GET", "/a.css", &[]).await;
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let mut cache_req = None;

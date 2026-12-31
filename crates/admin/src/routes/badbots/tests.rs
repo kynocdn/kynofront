@@ -14,7 +14,7 @@ fn current() -> BadbotsSettings {
 
 #[test]
 fn an_empty_key_field_keeps_the_stored_key() {
-    // The other tabs render the field empty — and the KynoCDN Console
+    // The other tabs render the field empty — and the KynoDash
     // never sends a key at all — so an empty field is the normal case
     // after a save: it must not delete the operator's credential.
     let parsed = parse_badbots_form(
@@ -131,7 +131,7 @@ fn an_untouched_prefilled_key_keeps_the_stored_key() {
 
 /// A stale page must not revert a key that was rotated elsewhere.
 ///
-/// The page was rendered with the old key; the KynoCDN Console stored a
+/// The page was rendered with the old key; the KynoDash stored a
 /// new one in the meantime; the operator saves something else. The
 /// untouched field posts the old key, and the old key must not become
 /// the stored one again.
@@ -223,8 +223,8 @@ async fn the_api_response_has_no_refresh_interval() {
     let app = Arc::new(
         App::new(
             db_path.to_str().expect("utf8"),
-            pangolin_core::Config::default(),
-            pangolin_core::CertManager::default(),
+            kyno_core::Config::default(),
+            kyno_core::CertManager::default(),
         )
         .expect("App::new"),
     );

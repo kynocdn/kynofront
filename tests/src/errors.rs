@@ -5,23 +5,23 @@
 //! Tests error paths: not found, invalid request, upstream error simulation.
 
 use chrono::Utc;
-use pangolin_core::index::{Indexes, lookup_site};
-use pangolin_core::parse::{ParseError, parse_backend};
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::index::{Indexes, lookup_site};
+use kyno_core::parse::{ParseError, parse_backend};
+use kyno_core::types::{Domain, HostMode, Site};
 use std::collections::HashMap;
 
 fn make_indexes(sites: Vec<Site>, domains: Vec<Domain>) -> Indexes {
     Indexes::build(sites, domains)
 }
 
-/// error_not_found — unknown domain → lookup returns None, ngx proxy returns 404
+/// error_not_found — unknown domain → lookup returns None, front proxy returns 404
 #[test]
 fn error_not_found() {
     let site = make_site("existing", "http://127.0.0.1:8080");
     let domain = make_domain("known.com", "existing");
     let indexes = make_indexes(vec![site], vec![domain]);
 
-    // Unknown domain returns None (ngx should turn this into 404)
+    // Unknown domain returns None (front should turn this into 404)
     let result = lookup_site(&indexes, "unknown.com");
     assert!(result.is_none());
 }

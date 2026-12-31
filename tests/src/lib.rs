@@ -1,4 +1,4 @@
-//! Pangolin integration tests.
+//! KynoFront integration tests.
 
 // Lint exceptions for the test crate.  These tests intentionally
 // scaffold helpers (`MockBackend`, `AdminClient.put_form`, etc.)
@@ -84,7 +84,7 @@ mod repo_owner;
 // real binary: they parse the manifests and the lockfile, and read
 // the binary's crate root.
 #[cfg(test)]
-mod ngx_allocator;
+mod front_allocator;
 
 // Migration regression tests for the badbots / knownbots upgrade
 // (issue #151).  Like the dependency tests above, these need neither
@@ -139,8 +139,8 @@ mod download_ui_tools;
 // `tailwindcss`, so nothing is downloaded and nothing is built — and
 // assert that the recipe keeps the mtime of an unchanged
 // `assets/app.css`: cargo compares mtimes, so a rewritten file marks
-// the admin crate dirty and every `make start-ngx` recompiles
-// `admin` and relinks `ngx` for nothing.
+// the admin crate dirty and every `make start-front` recompiles
+// `admin` and relinks `front` for nothing.
 //
 // Unix-only: the assertions are about file timestamps and about a
 // POSIX shell.
@@ -248,14 +248,14 @@ mod upstream_host;
 
 // Force the workspace's `ring` provider as the process-level rustls
 // CryptoProvider before any test touches TLS. Delegated to
-// `pangolin_core::install_crypto_provider` so every binary + test
+// `kyno_core::install_crypto_provider` so every binary + test
 // harness routes through the same helper.
 // ctor 1.0 requires the `unsafe` marker because the constructor runs
 // before `main`, outside the runtime's normal setup.
 #[cfg(feature = "integration")]
 #[ctor::ctor(unsafe)]
 fn init_crypto() {
-    pangolin_core::install_crypto_provider();
+    kyno_core::install_crypto_provider();
     // The in-process suites (the dashboard channel) log through the
     // `log` crate: without a logger the node's warnings are lost and
     // a failing handshake is invisible.
@@ -272,9 +272,9 @@ mod ws_relay_e2e;
 #[cfg(feature = "integration")]
 mod feat_tests;
 
-// Real-binary e2e tests. These spawn `pangolin-ngx` and `pangolin-tun`
-// as subprocesses; require the binaries at `target/release/{ngx,tun}`.
-// Prerequisite: `make build` (or `cargo build --release -p ngx -p tun`).
+// Real-binary e2e tests. These spawn `kyno-front` and `kyno-tun`
+// as subprocesses; require the binaries at `target/release/{front,tun}`.
+// Prerequisite: `make build` (or `cargo build --release -p front -p tun`).
 #[cfg(feature = "integration")]
 mod harness;
 
@@ -365,7 +365,7 @@ mod admin_settings_e2e;
 mod provider;
 
 // The graceful-reload groundwork (issue #233): `SO_REUSEPORT` on
-// every listener, `pangolin-ngx --check` and the PID file.  These
+// every listener, `kyno-front --check` and the PID file.  These
 // drive the real binary, so they need the `integration` feature.
 #[cfg(feature = "integration")]
 mod graceful_reload;

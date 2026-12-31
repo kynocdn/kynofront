@@ -1,10 +1,10 @@
-# Pangolin Rust rewrite — task breakdown
+# KynoFront Rust rewrite — task breakdown
 
 ## Branch
 `fix/rust`
 
 ## Current status
-- Phase 1: ngx (Gateway) — 🔄 in progress
+- Phase 1: front (Gateway) — 🔄 in progress
 - Phase 2: tun (tunnel client) — ❌ TODO
 - Phase 3: admin backend SSR + htmx — ❌ TODO
 - Phase 4: testing (Pebble ACME) — ❌ TODO
@@ -13,14 +13,14 @@
 
 | File | Subject |
 |------|---------|
-| `phase-1-ngx.md` | the ngx core (proxy/admin/serve/tunnel/main/ACME) |
+| `phase-1-front.md` | the front core (proxy/admin/serve/tunnel/main/ACME) |
 | `phase-2-tun.md` | the tun client |
 | `phase-3-admin.md` | the admin backend SSR + htmx |
 | `phase-4-testing.md` | the Pebble ACME integration tests |
 
 ## Phase 1 tasks (the current phase)
 
-### The ngx main assembly
+### The front main assembly
 - [ ] config loading (TOML → Config)
 - [ ] SQLite init + migrate
 - [ ] index building (sites/domains/tokens → Indexes)
@@ -41,7 +41,7 @@
 - [ ] the two modes: autorenew / manual
 
 ## Done
-- [x] pangolin-core (1653 lines) — types/parse/index/db/config
+- [x] kyno-core (1653 lines) — types/parse/index/db/config
 - [x] proxy.rs — impl ProxyHttp
 - [x] admin.rs — Admin API REST endpoints
 - [x] serve.rs — impl ServeHttp

@@ -11,14 +11,14 @@
 use askama::Template;
 
 use crate::i18n::Lang;
-use pangolin_core::ChannelState;
-use pangolin_core::credential::Secret;
+use kyno_core::ChannelState;
+use kyno_core::credential::Secret;
 
 use crate::routes::provider::ProviderRangeStatus;
 
 /// One provider of the registry, as the settings page shows it.
 ///
-/// The list is built from `pangolin_core::provider::ProviderKey::all`
+/// The list is built from `kyno_core::provider::ProviderKey::all`
 /// — a provider added to the registry appears here without touching
 /// the template.
 #[derive(Debug, Clone)]
@@ -35,7 +35,7 @@ pub struct ProviderOption {
 /// singleton (fix-client-ip).
 ///
 /// The page carries four panels — the gateway settings, the log
-/// settings, the IP reputation settings and the KynoCDN Console
+/// settings, the IP reputation settings and the KynoDash
 /// channel's — and shows one of them at a time (issue #364, issue
 /// #424). The tab is a **link** (`/settings?tab=…`), not a client-side
 /// switch, so a deep link, a refresh and the back button all work
@@ -48,11 +48,11 @@ pub struct SettingsTemplate<'a> {
     /// Every provider of the registry — the radio group is built from
     /// this list.
     pub providers: Vec<ProviderOption>,
-    /// Master switch for the four `P-*` gateway headers. When
+    /// Master switch for the four `Kyno-*` gateway headers. When
     /// unchecked the headers are not added to forwarded requests —
     /// their names are still stripped, so a client can never
     /// impersonate them.
-    pub pgl_headers_enabled: bool,
+    pub kyno_headers_enabled: bool,
     /// The first-level header carrying the visitor's IP. Empty when
     /// not configured.
     pub client_ip_header: &'a str,
@@ -78,7 +78,7 @@ pub struct SettingsTemplate<'a> {
     /// The node's own version of the global configuration (issue
     /// #273).
     pub revision: i64,
-    /// The version the KynoCDN Console last pushed. The two differ once
+    /// The version the KynoDash last pushed. The two differ once
     /// something changed the configuration locally.
     pub synced_revision: i64,
     /// The log-retention settings (issue #406, issue #424).
@@ -89,12 +89,12 @@ pub struct SettingsTemplate<'a> {
     pub log_retention: LogRetentionView,
     /// The IP reputation settings (issue #141).
     ///
-    /// The settings live in the database, not in `ngx.yml` — the only
+    /// The settings live in the database, not in `front.yml` — the only
     /// credential they carry is a provider API key.
     pub badbots: BadbotsSettingsView,
-    /// The KynoCDN Console API's connection settings (issue #185).
+    /// The KynoDash API's connection settings (issue #185).
     pub dashboard: ConsoleApiView,
-    /// The KynoCDN Console channel's connection status (issue #368).
+    /// The KynoDash channel's connection status (issue #368).
     ///
     /// The status block is a fragment of its own — the panel polls it
     /// — so it is rendered from a view of its own and not from the
@@ -119,7 +119,7 @@ pub struct SettingsTemplate<'a> {
     /// form, or the message ends up in a panel the operator did not
     /// submit.
     pub badbots_error: Option<&'a str>,
-    /// The error of the **KynoCDN Console** panel, when its own form was
+    /// The error of the **KynoDash** panel, when its own form was
     /// rejected.
     pub dashboard_error: Option<&'a str>,
     /// Active-nav tag, always `"settings"`.
@@ -196,7 +196,7 @@ pub struct LogDirsView {
 /// rides along in a response that does not display it.
 ///
 /// The keys are in cleartext, so they are wrapped in
-/// [`Secret`](pangolin_core::credential::Secret): the view can be
+/// [`Secret`](kyno_core::credential::Secret): the view can be
 /// logged, and the log carries a placeholder instead of the key. The
 /// type does the redacting — the view needs no `Debug` impl of its own.
 #[derive(Clone, Debug)]
@@ -219,7 +219,7 @@ pub struct BadbotsSettingsView {
     /// The node's own version of the reputation configuration
     /// (issue #273).
     pub revision: i64,
-    /// The version the KynoCDN Console last pushed. The two differ once
+    /// The version the KynoDash last pushed. The two differ once
     /// something changed the configuration locally.
     pub synced_revision: i64,
 }
@@ -244,7 +244,7 @@ impl BadbotsSettingsView {
     }
 }
 
-/// The KynoCDN Console settings as the settings page renders them
+/// The KynoDash settings as the settings page renders them
 /// (issue #185, reworked by issue #262, reworked again by issue #364,
 /// issue #366, issue #368 and issue #423).
 ///
@@ -254,7 +254,7 @@ impl BadbotsSettingsView {
 /// served with `Cache-Control: no-store`.
 ///
 /// The credentials are wrapped in
-/// [`Secret`](pangolin_core::credential::Secret): the view can be
+/// [`Secret`](kyno_core::credential::Secret): the view can be
 /// logged, and the log carries a placeholder instead of the
 /// credential. The type does the redacting — the view needs no `Debug`
 /// impl of its own.
@@ -263,7 +263,7 @@ pub struct ConsoleApiView {
     /// The id this node is known by in the console: the machine's
     /// hostname, read at runtime.
     pub node_id: String,
-    /// The KynoCDN Console API base address, as the operator
+    /// The KynoDash API base address, as the operator
     /// configured it.
     ///
     /// The field is **never empty** (issue #423, R5): the stored
@@ -280,7 +280,7 @@ pub struct ConsoleApiView {
     /// Whether a node key is configured.
     pub has_node_key: bool,
     /// The organisation's access token, in cleartext — the enrolment
-    /// token the KynoCDN Console issued.
+    /// token the KynoDash issued.
     pub access_token: Secret,
     /// Whether the operator may rotate the node key.
     ///
@@ -288,7 +288,7 @@ pub struct ConsoleApiView {
     /// its own channel: the console cannot enrol the new key, and
     /// the old one is gone from the database (issue #368).
     pub can_rotate: bool,
-    /// Whether the KynoCDN Console is enabled for this node
+    /// Whether the KynoDash is enabled for this node
     /// (issue #423).
     ///
     /// A node the console manages dials it and runs the commands it
@@ -310,7 +310,7 @@ pub struct ConsoleApiView {
     pub notice: Option<String>,
 }
 
-/// The KynoCDN Console channel's connection status, as the status block
+/// The KynoDash channel's connection status, as the status block
 /// shows it (issue #368).
 ///
 /// The block is polled by htmx: the operator must not have to reload

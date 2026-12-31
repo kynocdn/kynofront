@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1.7
 # ────────────────────────────────────────────────────────────────────────────
-# The runtime images of Pangolin.
+# The runtime images of KynoFront.
 #
 # Two images, one per binary:
 #
-#   pangolin-ngx   the gateway
-#   pangolin-tun   the tunnel node
+#   kyno-front   the gateway
+#   kyno-tun   the tunnel node
 #
 # Three stages: `base` carries the Debian base image and its CA bundle,
-# `ngx` and `tun` add the binary, the packaged configuration and the
+# `front` and `tun` add the binary, the packaged configuration and the
 # runtime directories of their own program.
 #
 # ── why the binary is *not* compiled here ───────────────────────────────────
@@ -49,7 +49,7 @@ RUN apt-get update -y \
  && rm -rf /var/lib/apt/lists/*
 
 # ── The gateway ─────────────────────────────────────────────────────────────
-FROM base AS ngx
+FROM base AS front
 
 # The tag the release was cut from, and the commit it points at.  The
 # build passes them in; the defaults keep a local build honest about
@@ -57,16 +57,16 @@ FROM base AS ngx
 ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
 
-LABEL org.opencontainers.image.source="https://github.com/kynocdn/pangolin" \
+LABEL org.opencontainers.image.source="https://github.com/kynocdn/kynofront" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.revision="${IMAGE_REVISION}"
 
-COPY pangolin-ngx /usr/bin/pangolin-ngx
-# The *packaged* configuration template (`packaging/config/ngx.yml`),
+COPY kyno-front /usr/bin/kyno-front
+# The *packaged* configuration template (`packaging/config/front.yml`),
 # not the development one in the release archive: it carries the
 # absolute paths and the privileged ports the packaged service runs
 # with.  0640 is the mode the deb/rpm package gives it.
-COPY ngx.yml /etc/pangolin/ngx.yml
+COPY front.yml /etc/kynofront/front.yml
 
 # The directories the deb/rpm package owns, and only those.  They are
 # empty skeletons — the database, the certificates and the JSONL logs
@@ -76,24 +76,24 @@ COPY ngx.yml /etc/pangolin/ngx.yml
 # copies the content of a volume's mount point out of the image when it
 # creates the volume — so the subdirectories below them have to exist
 # *in the image*, or a fresh volume would come up empty.
-RUN chmod 0755 /usr/bin/pangolin-ngx \
- && chmod 0640 /etc/pangolin/ngx.yml \
- && mkdir -p /var/lib/pangolin \
-              /var/log/pangolin/bots \
-              /var/log/pangolin/referers \
-              /var/log/pangolin/access \
-              /var/cache/pangolin/bots \
-              /var/cache/pangolin/cache
+RUN chmod 0755 /usr/bin/kyno-front \
+ && chmod 0640 /etc/kynofront/front.yml \
+ && mkdir -p /var/lib/kynofront \
+              /var/log/kynofront/bots \
+              /var/log/kynofront/referers \
+              /var/log/kynofront/access \
+              /var/cache/kynofront/bots \
+              /var/cache/kynofront/cache
 
-# The database path (`pangolin.db`) is relative to the working
+# The database path (`kynofront.db`) is relative to the working
 # directory, so the working directory *is* the state directory.  It
 # lives in this stage and not in `base`: the two images keep their
 # state apart.
-WORKDIR /var/lib/pangolin
+WORKDIR /var/lib/kynofront
 
 # The state directories, so that removing the container does not take
 # the database, the certificates and the logs with it.
-VOLUME ["/var/lib/pangolin", "/var/log/pangolin", "/var/cache/pangolin"]
+VOLUME ["/var/lib/kynofront", "/var/log/kynofront", "/var/cache/kynofront"]
 
 # 80 / 443   the proxy
 # 9081       the admin UI
@@ -105,8 +105,8 @@ EXPOSE 80/tcp 443/tcp 9081/tcp 9001/udp 9001/tcp
 # `docker stop` sends.
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/bin/pangolin-ngx"]
-CMD ["--config", "/etc/pangolin/ngx.yml"]
+ENTRYPOINT ["/usr/bin/kyno-front"]
+CMD ["--config", "/etc/kynofront/front.yml"]
 
 # ── The tunnel node ─────────────────────────────────────────────────────────
 FROM base AS tun
@@ -114,27 +114,27 @@ FROM base AS tun
 ARG IMAGE_VERSION=dev
 ARG IMAGE_REVISION=unknown
 
-LABEL org.opencontainers.image.source="https://github.com/kynocdn/pangolin" \
+LABEL org.opencontainers.image.source="https://github.com/kynocdn/kynofront" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.revision="${IMAGE_REVISION}"
 
-COPY pangolin-tun /usr/bin/pangolin-tun
+COPY kyno-tun /usr/bin/kyno-tun
 # The *packaged* configuration template (`packaging/config/tun.yml`):
 # it names the absolute paths of the pin file and the QUIC-failure
 # record, both of which live under the tunnel node's own directory.
-COPY tun.yml /etc/pangolin/tun.yml
+COPY tun.yml /etc/kynofront/tun.yml
 
 # The tunnel node keeps no logs on disk — its log lines go to stderr
 # and from there into the container's log.  What it keeps is the
 # trust-on-first-use pin file and the record of the last failed QUIC
-# attempt, both under /var/lib/pangolin-tun.
-RUN chmod 0755 /usr/bin/pangolin-tun \
- && chmod 0640 /etc/pangolin/tun.yml \
- && mkdir -p /var/lib/pangolin-tun
+# attempt, both under /var/lib/kyno-tun.
+RUN chmod 0755 /usr/bin/kyno-tun \
+ && chmod 0640 /etc/kynofront/tun.yml \
+ && mkdir -p /var/lib/kyno-tun
 
-WORKDIR /var/lib/pangolin-tun
+WORKDIR /var/lib/kyno-tun
 
-VOLUME ["/var/lib/pangolin-tun"]
+VOLUME ["/var/lib/kyno-tun"]
 
 # 9001 is the tunnel port — QUIC over UDP and the WebSocket/TCP
 # fallback over TCP.  The tunnel node *dials* the gateway's
@@ -145,5 +145,5 @@ EXPOSE 9001/udp 9001/tcp
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/bin/pangolin-tun"]
-CMD ["--config", "/etc/pangolin/tun.yml"]
+ENTRYPOINT ["/usr/bin/kyno-tun"]
+CMD ["--config", "/etc/kynofront/tun.yml"]

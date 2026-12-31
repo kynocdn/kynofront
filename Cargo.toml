@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/pangolin-core",
-    "crates/ngx",
+    "crates/kyno-core",
+    "crates/front",
     "crates/tun",
     "crates/admin",
     "crates/api",
@@ -18,7 +18,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.96"
 license = "Apache-2.0"
-repository = "https://github.com/kynocdn/pangolin"
+repository = "https://github.com/kynocdn/kynofront"
 
 [workspace.dependencies]
 # Web framework / proxy
@@ -32,7 +32,7 @@ repository = "https://github.com/kynocdn/pangolin"
 pingora = { version = "0.9", features = ["lb"] }
 # pingora-core is the lower-level crate behind pingora's own HTTP
 # client. Declared without features so the rest of the workspace
-# doesn't pick up unwanted TLS backends. `crates/ngx` names the same
+# doesn't pick up unwanted TLS backends. `crates/front` names the same
 # line directly (it needs the crate for the protocol types and the
 # `pingora-openssl` helpers), so the two have to be bumped together —
 # `tests/src/pingora_dependency.rs` pins that.
@@ -76,13 +76,13 @@ futures-util = "0.3"
 #   - TLS hot-path (the ALPN callback runs in a sync C context, so the
 #     routing revision it classifies the SNI against and the per-tun
 #     transport map it reads must use sync locks). See
-#     `pangolin-core::App::tunnel_classification`,
-#     `pangolin-core::App::tun_kind` and `crates/ngx/src/tls.rs`.
+#     `kyno-core::App::tunnel_classification`,
+#     `kyno-core::App::tun_kind` and `crates/front/src/tls.rs`.
 #   - App's in-memory access-log ring buffer (issue #73). Sync,
 #     non-poisoning, fast-path acquire — the response_filter hot path
 #     holds it for a single VecDeque bound check + push_back.
 #   - The parsed-certificate cache's publish/invalidate gate (issue
-#     #328), in `crates/ngx/src/cert_cache.rs`.
+#     #328), in `crates/front/src/cert_cache.rs`.
 parking_lot = "0.12"
 
 # arc-swap publishes the request path's read-only snapshots (issue
@@ -199,7 +199,7 @@ knownbots = { version = "0.4.0", features = ["full"] }
 # provider the crate ships: the five list publishers (Spamhaus,
 # DShield, Blocklist.de, steeman, CINS Army) and the two keyed lookup
 # providers (AbuseIPDB, CrowdSec). A provider is only *queried* when
-# the gateway enables it — see `pangolin_core::badbots`.
+# the gateway enables it — see `kyno_core::badbots`.
 badbots = { version = "0.1.4", features = ["full"] }
 
 # The tunnel's wire protocol and its client (issue #159). The crate is
@@ -283,7 +283,7 @@ env_logger = "0.11"
 anyhow = "1"
 thiserror = "1"
 
-# MIME + HTTP date helpers (used by pangolin-core::file_serve)
+# MIME + HTTP date helpers (used by kyno-core::file_serve)
 mime_guess = "2"
 httpdate = "1"
 
@@ -330,7 +330,7 @@ dashmap = "6"
 # (it protects the allocator's own metadata, not the secrets the
 # gateway keeps alive for the life of the process, and it costs about
 # 10 % on every free), no `override` (the allocator is installed by
-# the `ngx` binary itself, not by interposing malloc) and no `v2`
+# the `front` binary itself, not by interposing malloc) and no `v2`
 # (the vendored mimalloc v3 is the default).  The reasoning is in
 # docs/development.md.
 mimalloc = "0.1.52"

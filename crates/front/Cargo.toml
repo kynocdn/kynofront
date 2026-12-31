@@ -1,0 +1,164 @@
+[package]
+name = "front"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "KynoFront gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting"
+
+[lib]
+name = "front"
+path = "src/lib.rs"
+
+[[bin]]
+name = "front"
+path = "src/main.rs"
+
+[features]
+default = []
+# Enable integration tests (requires Pebble ACME test server running on port 14000).
+# Run with: cargo test --features integration -p front
+integration = []
+# The **mock** dashboard key (issue #262) — see the `api` crate's
+# feature of the same name for what it does and what it costs.
+test-dashboard-key = ["api/test-dashboard-key"]
+
+[dependencies]
+kyno-core = { path = "../kyno-core" }
+admin = { path = "../admin" }
+# The dashboard-facing management API (issue #185).
+api = { path = "../api" }
+# The `cache` feature brings in pingora-cache — the crate that holds
+# the HTTP cache engine: the state machine, the Cache-Control parser,
+# the cache key, the single-flight lock and the eviction framework the
+# edge cache is built on (issue #259).  It is published on pingora's
+# own release train, so no dependency outside the pingora family is
+# added.
+pingora = { workspace = true, features = ["openssl", "cache"] }
+pingora-core = "0.9"
+pingora-openssl = "0.9"
+rusqlite.workspace = true
+http-body = "1"
+async-trait.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+log.workspace = true
+env_logger.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+clap = { workspace = true, features = ["cargo"] }
+
+# HTTP protocol
+http = "1"
+http-body-util = "0.1"
+# The admin listener is the gateway's own hyper server (issue #261),
+# so hyper's `server` side is needed here too.
+hyper = { version = "1.10", features = ["client", "http1", "server"] }
+# `TokioIo` adapts the tokio socket to hyper's IO traits and
+# `TokioTimer` gives hyper the clock its read timeout needs.
+hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-rustls = "0.27"
+
+# The SSE response writer (`stream::unfold`) and the dashboard
+# channel's event stream (`StreamExt`).
+futures-util.workspace = true
+
+# QUIC transport for the tunnel (issue #153) — the primary transport.
+quinn.workspace = true
+
+# HTTP/3 (issue #377). The gateway terminates HTTP/3 itself — pingora
+# 0.9.1 has no HTTP/3 — and hands the requests back to pingora
+# through its public custom-session seam. `h3-quinn` brings the QUIC
+# transport; it wants the `quinn` the tree already carries.
+h3.workspace = true
+h3-quinn.workspace = true
+
+# The tunnel's wire protocol and its transports (issue #159). The
+# crate is published — see the root Cargo.toml. The yamux session
+# comes from it too, so `tokio-yamux` is no longer a direct
+# dependency of the gateway.
+pangolin-tun.workspace = true
+
+# The listeners the gateway binds outside pingora (the tunnel
+# listener and the QUIC endpoint) set SO_REUSEPORT before they bind
+# (issue #233).  Same version the tree already carries — see the
+# root Cargo.toml.
+socket2.workspace = true
+
+# TLS / ACME
+instant-acme = { version = "0.8", features = ["hyper-rustls"] }
+rustls = "0.23.40"
+pem = "4"
+x509-parser = "0.15"
+rustls-native-certs = "0.7"
+
+# The parsed-certificate cache (issue #328). The SNI callback keeps
+# the parsed leaf/chain/key per cert, so a handshake does not read the
+# blob from disk: `dashmap` is the concurrent map the entries live in
+# and `parking_lot` guards the publish/invalidate gate. Both are
+# workspace dependencies the tree already carries, so no new package
+# enters the lockfile.
+dashmap.workspace = true
+parking_lot.workspace = true
+
+# Serialization
+mime_guess = "2"
+
+# Cryptography (for X.509 parsing in ACME)
+openssl = "0.10"
+time = "0.3"
+
+# DNS-01 challenge
+hickory-resolver = "0.26"
+# The control-plane HTTP client (issue #262): the dashboard channel
+# reads the SSE stream, so the client needs the `stream` feature. The
+# roots are the system's own certificate store — the client is built
+# with `rustls-tls-manual-roots` and the native roots are added
+# explicitly, the same way the provider range fetch does it.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-manual-roots"] }
+# The jitter of the reconnection backoff.
+rand.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+# Utilities
+bytes.workspace = true
+httpdate = "1"
+
+# The gateway's global allocator (issue #341).  The version lives in
+# the workspace so the whole tree carries one copy of it.
+mimalloc.workspace = true
+
+# The process model of the graceful reload (issue #234): the
+# supervisor forks the generations, the readiness pipe is an
+# inherited descriptor, and the signals are sent with `kill`.
+libc.workspace = true
+
+# WebSocket
+sha1.workspace = true
+base64 = "0.23"
+urlencoding = "2"
+
+[dev-dependencies]
+tempfile = "3"
+# The refresh service's test builds a library that asks nobody, so it
+# needs the library's own builder. Dev-only: the shipped binary never
+# names the crate — it reads the instance from `App`.
+badbots.workspace = true
+bytes.workspace = true
+http-body = "1.0"
+http-body-util = "0.1"
+hyper = { version = "1.10", features = ["http1"] }
+# `test-util` is what `#[tokio::test(start_paused = true)]` needs: it
+# lets the admin listener's sixty-second idle timeout be observed in
+# virtual time instead of in a minute of wall clock.
+tokio = { workspace = true, features = ["test-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ctor = "1.0"

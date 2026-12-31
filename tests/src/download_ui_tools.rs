@@ -314,7 +314,7 @@ impl Sandbox {
             .arg("download-ui-tools")
             .current_dir(self.dir.path())
             .env("PATH", self.path())
-            .env("PANGOLIN_UI_CACHE", &self.cache)
+            .env("KYNO_FRONT_UI_CACHE", &self.cache)
             .env("STUB_CURL_LOG", &self.requests)
             .env("STUB_UNAME_OS", STUB_OS)
             .env("STUB_UNAME_ARCH", STUB_ARCH)

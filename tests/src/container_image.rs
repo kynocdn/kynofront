@@ -3,8 +3,8 @@
 //! A release publishes two container images next to the archives and
 //! the packages:
 //!
-//!   * `ghcr.io/kynocdn/pangolin-ngx` — the gateway
-//!   * `ghcr.io/kynocdn/pangolin-tun` — the tunnel node
+//!   * `ghcr.io/kynocdn/kyno-front` — the gateway
+//!   * `ghcr.io/kynocdn/kyno-tun` — the tunnel node
 //!
 //! Both are **assembled** from the release binaries, never compiled
 //! inside a container, and both carry the *packaged* configuration
@@ -40,7 +40,7 @@ use crate::common::{OWNER, read_repo_file, repo_root};
 use crate::release_version::step_script;
 
 /// The two images a release publishes.
-const IMAGES: [&str; 2] = ["pangolin-ngx", "pangolin-tun"];
+const IMAGES: [&str; 2] = ["kyno-front", "kyno-tun"];
 
 /// The two architectures every image covers.
 const PLATFORMS: [&str; 2] = ["linux/amd64", "linux/arm64"];
@@ -455,7 +455,7 @@ fn the_container_images_are_assembled_from_the_release_binaries() {
         "the docker job must assemble the build context with the staging script: {docker}"
     );
     assert!(
-        docker.contains("name: pangolin-${{ matrix.slug }}"),
+        docker.contains("name: kynofront-${{ matrix.slug }}"),
         "the docker job must use the binaries of the build job: {docker}"
     );
     for compiler in ["cargo build", "rustc ", "make build"] {
@@ -507,7 +507,7 @@ fn the_operator_facing_documents_name_the_container_images() {
     for document in DOCUMENTS {
         let text = read_repo_file(document);
         assert!(
-            text.contains(&format!("docker pull {REGISTRY}/{OWNER}/pangolin-ngx")),
+            text.contains(&format!("docker pull {REGISTRY}/{OWNER}/kyno-front")),
             "{document} must tell the operator how to pull the gateway image"
         );
         for image in IMAGES {
@@ -882,30 +882,33 @@ fn the_release_body_names_the_two_container_images() {
 
 /// The Dockerfile has the three stages the images are built from.
 #[test]
-fn the_runtime_dockerfile_has_the_base_ngx_and_tun_stages() {
+fn the_runtime_dockerfile_has_the_base_front_and_tun_stages() {
     let names: Vec<String> = stages(&dockerfile())
         .into_iter()
         .map(|stage| stage.name)
         .collect();
 
-    assert_eq!(names, vec!["base", "ngx", "tun"]);
+    assert_eq!(names, vec!["base", "front", "tun"]);
 }
 
 /// The gateway image runs the gateway binary with the packaged
 /// configuration.
 #[test]
 fn the_gateway_image_declares_its_entrypoint_command_and_working_directory() {
-    let ngx = stage("ngx");
+    let front = stage("front");
 
     assert_eq!(
-        json_array(&instruction(&ngx, "ENTRYPOINT")),
-        vec!["/usr/bin/pangolin-ngx".to_string()]
+        json_array(&instruction(&front, "ENTRYPOINT")),
+        vec!["/usr/bin/kyno-front".to_string()]
     );
     assert_eq!(
-        json_array(&instruction(&ngx, "CMD")),
-        vec!["--config".to_string(), "/etc/pangolin/ngx.yml".to_string()]
+        json_array(&instruction(&front, "CMD")),
+        vec![
+            "--config".to_string(),
+            "/etc/kynofront/front.yml".to_string()
+        ]
     );
-    assert_eq!(instruction(&ngx, "WORKDIR"), "/var/lib/pangolin");
+    assert_eq!(instruction(&front, "WORKDIR"), "/var/lib/kynofront");
 }
 
 /// The tunnel node image runs the tunnel binary with the packaged
@@ -916,13 +919,13 @@ fn the_tunnel_image_declares_its_entrypoint_command_and_working_directory() {
 
     assert_eq!(
         json_array(&instruction(&tun, "ENTRYPOINT")),
-        vec!["/usr/bin/pangolin-tun".to_string()]
+        vec!["/usr/bin/kyno-tun".to_string()]
     );
     assert_eq!(
         json_array(&instruction(&tun, "CMD")),
-        vec!["--config".to_string(), "/etc/pangolin/tun.yml".to_string()]
+        vec!["--config".to_string(), "/etc/kynofront/tun.yml".to_string()]
     );
-    assert_eq!(instruction(&tun, "WORKDIR"), "/var/lib/pangolin-tun");
+    assert_eq!(instruction(&tun, "WORKDIR"), "/var/lib/kyno-tun");
 }
 
 /// The images declare the ports they listen on.
@@ -931,8 +934,8 @@ fn the_tunnel_image_declares_its_entrypoint_command_and_working_directory() {
 /// fallback over TCP.
 #[test]
 fn the_images_declare_the_ports_they_listen_on() {
-    let ngx = stage("ngx");
-    let exposed: Vec<String> = instruction(&ngx, "EXPOSE")
+    let front = stage("front");
+    let exposed: Vec<String> = instruction(&front, "EXPOSE")
         .split_whitespace()
         .map(str::to_string)
         .collect();
@@ -962,12 +965,12 @@ fn the_images_declare_the_ports_they_listen_on() {
 /// certificates and the logs with it.
 #[test]
 fn the_images_declare_their_state_directories_as_volumes() {
-    let ngx = stage("ngx");
-    let volumes = json_array(&instruction(&ngx, "VOLUME"));
+    let front = stage("front");
+    let volumes = json_array(&instruction(&front, "VOLUME"));
     for volume in [
-        "/var/lib/pangolin",
-        "/var/log/pangolin",
-        "/var/cache/pangolin",
+        "/var/lib/kynofront",
+        "/var/log/kynofront",
+        "/var/cache/kynofront",
     ] {
         assert!(
             volumes.iter().any(|declared| declared == volume),
@@ -980,8 +983,8 @@ fn the_images_declare_their_state_directories_as_volumes() {
     assert!(
         volumes
             .iter()
-            .any(|declared| declared == "/var/lib/pangolin-tun"),
-        "the tunnel image must declare /var/lib/pangolin-tun a volume: {volumes:?}"
+            .any(|declared| declared == "/var/lib/kyno-tun"),
+        "the tunnel image must declare /var/lib/kyno-tun a volume: {volumes:?}"
     );
 }
 
@@ -991,11 +994,11 @@ fn the_images_declare_their_state_directories_as_volumes() {
 /// commit the tag points at.
 #[test]
 fn the_images_carry_the_oci_labels() {
-    for name in ["ngx", "tun"] {
+    for name in ["front", "tun"] {
         let labels = instruction(&stage(name), "LABEL");
         assert!(
             labels.contains(
-                "org.opencontainers.image.source=\"https://github.com/kynocdn/pangolin\""
+                "org.opencontainers.image.source=\"https://github.com/kynocdn/kynofront\""
             ),
             "the {name} image must name its source: {labels}"
         );
@@ -1022,13 +1025,13 @@ fn the_images_carry_the_oci_labels() {
 #[test]
 fn the_image_directories_match_the_package_directories() {
     assert_eq!(
-        created_directories(&stage("ngx")),
-        package_directories("packaging/contents/pangolin-ngx.yaml"),
+        created_directories(&stage("front")),
+        package_directories("packaging/contents/kyno-front.yaml"),
         "the gateway image must create exactly the directories the package owns"
     );
     assert_eq!(
         created_directories(&stage("tun")),
-        package_directories("packaging/contents/pangolin-tun.yaml"),
+        package_directories("packaging/contents/kyno-tun.yaml"),
         "the tunnel image must create exactly the directories the package owns"
     );
 }
@@ -1041,14 +1044,14 @@ fn the_image_directories_match_the_package_directories() {
 /// that follow the working directory.
 #[test]
 fn the_image_carries_the_packaged_configuration_templates() {
-    let ngx = read_repo_file("packaging/config/ngx.yml");
+    let front = read_repo_file("packaging/config/front.yml");
     assert!(
-        ngx.contains("http: 0.0.0.0:80"),
+        front.contains("http: 0.0.0.0:80"),
         "the packaged gateway configuration binds the privileged port"
     );
     // The development port may be *named* in a comment — the template
     // says what it is not — but no setting may carry it.
-    let settings: Vec<&str> = ngx
+    let settings: Vec<&str> = front
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -1060,18 +1063,18 @@ fn the_image_carries_the_packaged_configuration_templates() {
 
     let tun = read_repo_file("packaging/config/tun.yml");
     assert!(
-        tun.contains("pin_path: /var/lib/pangolin-tun/tun.pins"),
+        tun.contains("pin_path: /var/lib/kyno-tun/tun.pins"),
         "the packaged tunnel configuration names an absolute pin path"
     );
 
     // The image copies the packaged template, not the archive's copy.
     let dockerfile = dockerfile();
     assert!(
-        dockerfile.contains("COPY ngx.yml /etc/pangolin/ngx.yml"),
-        "the gateway image must copy the staged ngx.yml"
+        dockerfile.contains("COPY front.yml /etc/kynofront/front.yml"),
+        "the gateway image must copy the staged front.yml"
     );
     assert!(
-        dockerfile.contains("COPY tun.yml /etc/pangolin/tun.yml"),
+        dockerfile.contains("COPY tun.yml /etc/kynofront/tun.yml"),
         "the tunnel image must copy the staged tun.yml"
     );
 }
@@ -1109,17 +1112,17 @@ fn the_staging_script_produces_exactly_the_build_context() {
     assert_eq!(
         entries,
         vec![
-            "ngx.yml".to_string(),
-            "pangolin-ngx".to_string(),
-            "pangolin-tun".to_string(),
+            "front.yml".to_string(),
+            "kyno-front".to_string(),
+            "kyno-tun".to_string(),
             "tun.yml".to_string(),
         ]
     );
 
     for (name, mode) in [
-        ("pangolin-ngx", 0o755),
-        ("pangolin-tun", 0o755),
-        ("ngx.yml", 0o640),
+        ("kyno-front", 0o755),
+        ("kyno-tun", 0o755),
+        ("front.yml", 0o640),
         ("tun.yml", 0o640),
     ] {
         let path = context.join(name);
@@ -1149,7 +1152,7 @@ fn the_staged_configuration_is_the_packaged_one() {
     run_staging_script(&bin_dir, &context);
 
     for (staged, packaged) in [
-        ("ngx.yml", "packaging/config/ngx.yml"),
+        ("front.yml", "packaging/config/front.yml"),
         ("tun.yml", "packaging/config/tun.yml"),
     ] {
         assert_eq!(

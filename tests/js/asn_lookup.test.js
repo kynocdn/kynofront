@@ -239,7 +239,7 @@ test('both providers declining leaves the button and remembers the failure', asy
   assert.equal(c.asn.classList.contains('hidden'), true);
   assert.equal(c.btn.classList.contains('hidden'), false);
   assert.equal(c.btn.title, 'lookup failed — click to retry');
-  const cache = JSON.parse(app.store['pangolin-asn-cache-v1']);
+  const cache = JSON.parse(app.store['kynofront-asn-cache-v1']);
   assert.equal(cache['10.0.0.1'].failed, true);
 });
 
@@ -266,7 +266,7 @@ test('an organisation without an ASN is not turned into one', async () => {
 test('a cached answer renders without a network request', async () => {
   const c = cell('8.8.8.8');
   const store = {
-    'pangolin-asn-cache-v1': JSON.stringify({
+    'kynofront-asn-cache-v1': JSON.stringify({
       '8.8.8.8': {
         asn: 'AS15169',
         org: 'Google LLC',
@@ -291,7 +291,7 @@ test('a cached answer renders without a network request', async () => {
 test('a cached answer older than a day is looked up again', async () => {
   const c = cell('8.8.8.8');
   const store = {
-    'pangolin-asn-cache-v1': JSON.stringify({
+    'kynofront-asn-cache-v1': JSON.stringify({
       '8.8.8.8': { asn: 'AS1', org: '', city: '', region: '', ts: Date.now() - 25 * 3600 * 1000 },
     }),
   };

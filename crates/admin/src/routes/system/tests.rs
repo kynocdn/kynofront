@@ -9,7 +9,7 @@ fn the_replace_parser_clears_the_omitted_fields() {
     assert_eq!(cfg.client_country_header, None);
     assert_eq!(cfg.client_region_header, None);
     assert!(
-        cfg.pgl_headers_enabled,
+        cfg.kyno_headers_enabled,
         "an omitted switch falls back to its documented default"
     );
     assert!(
@@ -22,7 +22,7 @@ fn the_replace_parser_clears_the_omitted_fields() {
 /// refused (issue #273, R4).
 #[test]
 fn the_replace_parser_refuses_a_body_without_a_provider() {
-    let err = parse_system_config_form_replaced(b"pgl_headers_enabled=true")
+    let err = parse_system_config_form_replaced(b"kyno_headers_enabled=true")
         .expect_err("the provider is required");
     assert!(err.contains("provider"), "{err}");
 }
@@ -53,8 +53,8 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
     let app = Arc::new(
         App::new(
             db_path.to_str().expect("utf8"),
-            pangolin_core::Config::default(),
-            pangolin_core::CertManager::default(),
+            kyno_core::Config::default(),
+            kyno_core::CertManager::default(),
         )
         .expect("App::new"),
     );
@@ -70,9 +70,9 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
 async fn the_merge_parser_keeps_the_stored_retention() {
     let (app, _dir) = start().await;
     app.with_db_res(|db| {
-        let mut cfg = pangolin_core::db::get_system_config(db).expect("the row exists");
+        let mut cfg = kyno_core::db::get_system_config(db).expect("the row exists");
         cfg.log_access_retention_days = 14;
-        pangolin_core::db::update_system_config(db, &cfg, pangolin_core::ConfigWriteSource::Admin)
+        kyno_core::db::update_system_config(db, &cfg, kyno_core::ConfigWriteSource::Admin)
     })
     .await
     .expect("the row is written");

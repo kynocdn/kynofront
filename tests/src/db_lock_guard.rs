@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use crate::common::repo_root;
 
 /// The crates whose code talks to the database.
-const CRATES: [&str; 4] = ["admin", "api", "ngx", "pangolin-core"];
+const CRATES: [&str; 4] = ["admin", "api", "front", "kyno-core"];
 
 /// Every `.rs` file under `dir`, recursively.
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

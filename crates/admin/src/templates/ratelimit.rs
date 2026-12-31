@@ -3,7 +3,7 @@
 use askama::Template;
 
 use crate::i18n::Lang;
-use pangolin_core::ratelimit::{IpRule, OverLimitClient, RateLimitSnapshot};
+use kyno_core::ratelimit::{IpRule, OverLimitClient, RateLimitSnapshot};
 
 /// One row of the IP rules table.
 ///

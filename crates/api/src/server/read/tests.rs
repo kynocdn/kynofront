@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pangolin_core::provider::SiteProviderOverride;
-use pangolin_core::ratelimit::{IpRule, RateLimitPolicy, RuleKind};
-use pangolin_core::types::{DnsProvider, DnsProviderKind, Domain, HostMode, Site, Tun};
-use pangolin_core::{App, CertManager};
+use kyno_core::provider::SiteProviderOverride;
+use kyno_core::ratelimit::{IpRule, RateLimitPolicy, RuleKind};
+use kyno_core::types::{DnsProvider, DnsProviderKind, Domain, HostMode, Site, Tun};
+use kyno_core::{App, CertManager};
 
 use crate::protocol::signature::dashboard_key;
 use crate::server::{ApiRequest, ApiState};
@@ -58,11 +58,11 @@ impl TestServer {
 /// Start a gateway behind the router.
 async fn start_api() -> TestServer {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("pangolin.db");
+    let db_path = dir.path().join("kynofront.db");
     // The log directories point into the tempdir — the default ones
     // are relative to the working directory, and a test must not
     // write into the repository.
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -102,7 +102,7 @@ async fn seed_all(app: &App, name: &str, n: u8) {
         let site_name = name.clone();
         let now = chrono::Utc::now();
 
-        pangolin_core::db::upsert_site(
+        kyno_core::db::upsert_site(
             db,
             &Site {
                 name: site_name.clone(),
@@ -116,7 +116,7 @@ async fn seed_all(app: &App, name: &str, n: u8) {
             },
         )?;
 
-        pangolin_core::db::upsert_domain(
+        kyno_core::db::upsert_domain(
             db,
             &Domain {
                 domain: format!("{site_name}.test"),
@@ -129,7 +129,7 @@ async fn seed_all(app: &App, name: &str, n: u8) {
             },
         )?;
 
-        pangolin_core::db::upsert_dns_provider(
+        kyno_core::db::upsert_dns_provider(
             db,
             &DnsProvider {
                 name: site_name.clone(),
@@ -141,7 +141,7 @@ async fn seed_all(app: &App, name: &str, n: u8) {
             },
         )?;
 
-        pangolin_core::db::upsert_tun(
+        kyno_core::db::upsert_tun(
             db,
             &Tun {
                 name: site_name.clone(),
@@ -160,7 +160,7 @@ async fn seed_all(app: &App, name: &str, n: u8) {
         )?;
 
         let cidr = format!("10.0.0.{n}");
-        pangolin_core::db::upsert_ip_rule(
+        kyno_core::db::upsert_ip_rule(
             db,
             &IpRule {
                 id: format!("global|blacklist|{cidr}"),
@@ -172,24 +172,24 @@ async fn seed_all(app: &App, name: &str, n: u8) {
             },
         )?;
 
-        pangolin_core::db::upsert_site_rate_limit(db, &site_name, &RateLimitPolicy::default())?;
+        kyno_core::db::upsert_site_rate_limit(db, &site_name, &RateLimitPolicy::default())?;
 
-        pangolin_core::db::set_site_rate_limit_bots(
+        kyno_core::db::set_site_rate_limit_bots(
             db,
             &site_name,
             &BTreeSet::from([format!("bot-{n}")]),
         )?;
 
-        pangolin_core::db::upsert_site_provider(db, &site_name, &SiteProviderOverride::default())?;
+        kyno_core::db::upsert_site_provider(db, &site_name, &SiteProviderOverride::default())?;
 
-        pangolin_core::db::replace_site_origin_allow(db, &site_name, &[cidr])?;
+        kyno_core::db::replace_site_origin_allow(db, &site_name, &[cidr])?;
 
         // One certificate per seeded site, so the certificate list has
         // an entry too (issue #371).
         let domain = format!("{site_name}.test");
-        pangolin_core::db::upsert_cert(
+        kyno_core::db::upsert_cert(
             db,
-            &pangolin_core::types::Cert {
+            &kyno_core::types::Cert {
                 domain: domain.clone(),
                 cert_file: format!("/certs/{domain}"),
                 key_file: format!("/certs/{domain}"),
@@ -200,7 +200,7 @@ async fn seed_all(app: &App, name: &str, n: u8) {
                 acme_dns_provider: None,
                 acme_account_id: None,
                 issued_at: now.timestamp(),
-                status: pangolin_core::types::CertStatus::Issued,
+                status: kyno_core::types::CertStatus::Issued,
                 started_at: None,
                 last_error: None,
                 next_retry_at: None,
@@ -255,7 +255,7 @@ async fn a_long_list_is_paged_without_losing_an_entry() {
             let tx = db.unchecked_transaction()?;
             let now = chrono::Utc::now();
             for n in 0..1200 {
-                pangolin_core::db::upsert_site(
+                kyno_core::db::upsert_site(
                     &tx,
                     &Site {
                         name: format!("site-{n:04}"),
@@ -505,9 +505,9 @@ async fn seed_cert(app: &App, domain: &str, source: &str) {
     let source = source.to_string();
     app.with_db_res(move |db| {
         let now = chrono::Utc::now();
-        pangolin_core::db::upsert_cert(
+        kyno_core::db::upsert_cert(
             db,
-            &pangolin_core::types::Cert {
+            &kyno_core::types::Cert {
                 domain: domain.clone(),
                 cert_file: path.clone(),
                 key_file: path,
@@ -518,7 +518,7 @@ async fn seed_cert(app: &App, domain: &str, source: &str) {
                 acme_dns_provider: None,
                 acme_account_id: None,
                 issued_at: 1_700_000_000,
-                status: pangolin_core::types::CertStatus::Issued,
+                status: kyno_core::types::CertStatus::Issued,
                 started_at: None,
                 last_error: None,
                 next_retry_at: None,

@@ -1,31 +1,31 @@
 # Configuration
 
-Pangolin has two independently configured processes: `pangolin-ngx` (the
-gateway) and `pangolin-tun` (the tunnel client). Each reads its own YAML file.
+KynoFront has two independently configured processes: `kyno-front` (the
+gateway) and `kyno-tun` (the tunnel client). Each reads its own YAML file.
 
 | Binary   | Config file   | Top-level purpose                                       |
 | -------- | ------------- | ------------------------------------------------------- |
-| `ngx`    | `ngx.yml`     | Gateway listeners and feature settings |
+| `front`    | `front.yml`     | Gateway listeners and feature settings |
 | `tun`    | `tun.yml`     | Gateway connections (address, token, and tunnel node name) and logging |
 
 ## File lookup
 
 Both binaries take a single `--config <path>` flag (`clap`).
-Defaults: `--config ngx.yml` for `pangolin-ngx`, `--config tun.yml`
-for `pangolin-tun`. The path is resolved relative to the current
+Defaults: `--config front.yml` for `kyno-front`, `--config tun.yml`
+for `kyno-tun`. The path is resolved relative to the current
 working directory. The file must exist or startup fails with
 `config error: …` — there is **no fallback chain** and **no
 system-wide default location**.
 
 ## Checking the configuration before a restart
 
-`pangolin-ngx --check` runs startup validation and exits. It parses the
+`kyno-front --check` runs startup validation and exits. It parses the
 configuration and listener addresses, opens the database, checks the
 certificate directory, reconciles the certificates on disk, and builds the
 SNI callback. It does not bind ports, start services, or write a PID file.
 
 ```console
-$ pangolin-ngx --config /etc/pangolin/ngx.yml --check
+$ kyno-front --config /etc/kynofront/front.yml --check
 $ echo $?
 0
 ```
@@ -36,10 +36,10 @@ it applies pending migrations, resets certificate rows left in `Issuing`
 by a stopped process, and reconciles certificates on disk with `certs`,
 just as startup does.
 
-The check opens `pangolin.db` in the **current working directory**. Run it
-from the service's working directory (`/var/lib/pangolin` for a packaged
+The check opens `kynofront.db` in the **current working directory**. Run it
+from the service's working directory (`/var/lib/kynofront` for a packaged
 installation), but do not run it against a live gateway's database. See
-[design/graceful-reload.md](design/graceful-reload.md#pangolin-ngx---check).
+[design/graceful-reload.md](design/graceful-reload.md#kyno-front---check).
 
 ## Environment variable override
 
@@ -50,16 +50,16 @@ ports and log levels per deployment.
 
 Env-var name → config key mapping:
 
-- **Prefix**: `NGX_` for `ngx.yml`, `TUN_` for `tun.yml`. The prefix
+- **Prefix**: `FRONT_` for `front.yml`, `TUN_` for `tun.yml`. The prefix
   is stripped before the rest of the name is interpreted.
 - **Nested keys**: a double underscore `__` is the nested-key
-  separator. `NGX_ADDR__HTTP` maps to `addr.http`,
+  separator. `FRONT_ADDR__HTTP` maps to `addr.http`,
   `TUN_LOG__LEVEL` maps to `log.level`.
 - **Case**: env-var names are matched case-insensitively; the
   resulting config key is lowercase.
 - **Type**: the env-var value is parsed through the same `serde`
   path the YAML uses, so `TUN_LOG__LEVEL=debug` lands in `log.level`
-  as a `String`, and `NGX_WORKERS=4` lands in `workers` as `Option<usize>`.
+  as a `String`, and `FRONT_WORKERS=4` lands in `workers` as `Option<usize>`.
 - **Lists**: a list is overridden **as a whole**, because an env var
   cannot address one element of it. `TUN_GATEWAYS` therefore takes
   the whole gateway list of `tun.yml` — written as a TOML-ish
@@ -75,30 +75,30 @@ structure, so it is safe to write `${EXAMPLE}` in a comment.
 ```bash
 # tun with its whole gateway list coming from env (the file's list is
 # replaced — a list cannot be overridden element by element)
-TUN_GATEWAYS='[{server="gw.example.com:9001",token="abc123",name="office"}]' ./pangolin-tun
+TUN_GATEWAYS='[{server="gw.example.com:9001",token="abc123",name="office"}]' ./kyno-tun
 
-# ngx: override public port + log level without editing the file
-NGX_ADDR__HTTP=":8080" NGX_LOG__LEVEL=info ./pangolin-ngx
+# front: override public port + log level without editing the file
+FRONT_ADDR__HTTP=":8080" FRONT_LOG__LEVEL=info ./kyno-front
 
 # turn the HTTPS listener off entirely (HTTP-only mode)
-NGX_ADDR__HTTPS=":0" ./pangolin-ngx
+FRONT_ADDR__HTTPS=":0" ./kyno-front
 
 # nested overrides (note the `__` between section and key)
-NGX_ADMIN__PASSWORD=secret \
-NGX_ACME__CERT_DIR=/etc/certs \
-NGX_TUNNEL__ADDR=0.0.0.0:9001 ./pangolin-ngx
+FRONT_ADMIN__PASSWORD=secret \
+FRONT_ACME__CERT_DIR=/etc/certs \
+FRONT_TUNNEL__ADDR=0.0.0.0:9001 ./kyno-front
 ```
 
 ### Why no `${VAR}` in the YAML
 
-Older pangolin versions scanned the raw YAML text for `${VAR}` and
+Older kynofront versions scanned the raw YAML text for `${VAR}` and
 expanded it before parsing. Even `${EXAMPLE}` in a comment caused the
 loader to look up `EXAMPLE` and fail if it was unset. The
 `figment` loader only ever operates on parsed values, so the YAML
-text is never re-scanned and comments are inert. Use the `NGX_*` /
+text is never re-scanned and comments are inert. Use the `FRONT_*` /
 `TUN_*` env-var names instead.
 
-## `ngx.yml` — gateway configuration
+## `front.yml` — gateway configuration
 
 ### Top-level fields (the proxy itself)
 
@@ -112,7 +112,7 @@ because they apply to the whole file, not just one section.
 | `addr.http`   | `string`        | `0.0.0.0:80` | no       | Full `host:port` for the HTTP listener. Unlike `addr.https`, it has **no** `"off"` switch: `":0"` is not a value pingora can resolve, and its listener thread panics — the process stays up and serves nothing. Leave the listener on and put the TLS listener in front of it. |
 | `addr.https`  | `string`        | `0.0.0.0:443`| no       | Full `host:port` for the HTTPS listener. Set to `":0"` to disable TLS entirely. |
 | `host`        | `string \| null` | `null`      | no       | Parsed, but **not read by the gateway**. It used to name the virtual host that resolved the per-domain certificate; since v2 the TLS listener is SNI-based and resolves a certificate through the pre-computed domain → cert link, so there is no virtual host any more. Setting it changes nothing. |
-| `workers`     | `usize \| null` | `null`       | no       | The number of pingora **worker threads** — the threads that forward the traffic. `null` → the CPUs the process may use (`available_parallelism`, which honours a cgroup CPU quota); a number → exactly that many threads. `0` and a number above 1024 are refused by the configuration check (the key was ignored before, so an old configuration can carry a number that was never meant to be a thread count). The count is per pingora **service**, and the gateway has exactly one, so it is the gateway's forwarding total. The host runtime's own two threads (ACME, the admin UI, the outbound KynoCDN Console channel) run on top of them, and so do the **tunnel runtime's** threads — the tunnel's accept loop and the QUIC endpoint run on a runtime of their own, with the same worker count (see [`tunnel.md`](design/tunnel.md#the-tunnels-runtime)). The upstream keepalive pool is sized from the same number: up to `min(workers × 256, 4096)` idle upstream connections. |
+| `workers`     | `usize \| null` | `null`       | no       | The number of pingora **worker threads** — the threads that forward the traffic. `null` → the CPUs the process may use (`available_parallelism`, which honours a cgroup CPU quota); a number → exactly that many threads. `0` and a number above 1024 are refused by the configuration check (the key was ignored before, so an old configuration can carry a number that was never meant to be a thread count). The count is per pingora **service**, and the gateway has exactly one, so it is the gateway's forwarding total. The host runtime's own two threads (ACME, the admin UI, the outbound KynoDash channel) run on top of them, and so do the **tunnel runtime's** threads — the tunnel's accept loop and the QUIC endpoint run on a runtime of their own, with the same worker count (see [`tunnel.md`](design/tunnel.md#the-tunnels-runtime)). The upstream keepalive pool is sized from the same number: up to `min(workers × 256, 4096)` idle upstream connections. |
 
 ### `[tunnel]` — tunnel endpoint for tun clients
 
@@ -132,7 +132,7 @@ allows it.
 | Field       | Type     | Default          | Required | Notes |
 | ----------- | -------- | ---------------- | -------- | ----- |
 | `tunnel.addr` | `string` | `0.0.0.0:9001` | no | Full `host:port` string for the tun listener. Default `0.0.0.0:9001` accepts tun clients on any interface (the normal multi-host deploy). Override to `127.0.0.1:9001` to force tun-on-this-host-only semantics. **The tun client's `tun.yml: gateways[].server:` field must resolve to this listener** — if `addr` is `0.0.0.0:9001`, use the gateway's public hostname or IP + port 9001 in `server`. The port is used for **both** TCP (WebSocket fallback) and UDP (QUIC); a failure to bind the UDP port is logged as a warning and the gateway keeps serving the WebSocket/TCP tunnel. |
-| `ws_path`   | `string` | `/tunnel`        | no       | Parsed, but **not read by the gateway** — the tunnel upgrade path is hardcoded to `/tunnel` (`crates/ngx/src/tunnel.rs`), so a different value changes nothing. A path-aware reverse proxy in front of the tunnel port has to rewrite the request path to `/tunnel`. |
+| `ws_path`   | `string` | `/tunnel`        | no       | Parsed, but **not read by the gateway** — the tunnel upgrade path is hardcoded to `/tunnel` (`crates/front/src/tunnel.rs`), so a different value changes nothing. A path-aware reverse proxy in front of the tunnel port has to rewrite the request path to `/tunnel`. |
 
 The gateway generates a self-signed certificate for its QUIC endpoint
 on first start and stores it under `{acme.cert_dir}/tunnel/`, so a
@@ -140,7 +140,7 @@ restart does not change it. Its SHA-256 fingerprint is logged at
 startup:
 
 ```
-tunnel: QUIC certificate fingerprint 3f2a… (/etc/pangolin/certs/tunnel)
+tunnel: QUIC certificate fingerprint 3f2a… (/etc/kynofront/certs/tunnel)
 ```
 
 The tun pins that fingerprint on first contact (trust on first use).
@@ -172,14 +172,14 @@ server. Two things follow from that:
 
 | Field       | Type     | Default          | Required | Notes |
 | ----------- | -------- | ---------------- | -------- | ----- |
-| `addr`      | `string` | `0.0.0.0:9081`   | no       | Full `host:port` string for the admin HTTP server. Override to `127.0.0.1:9081` for local-only access. A hostname is accepted: the gateway resolves it and takes the first answer, the same way `pangolin-ngx --check` validates it. |
+| `addr`      | `string` | `0.0.0.0:9081`   | no       | Full `host:port` string for the admin HTTP server. Override to `127.0.0.1:9081` for local-only access. A hostname is accepted: the gateway resolves it and takes the first answer, the same way `kyno-front --check` validates it. |
 | `username`  | `string` | `admin`          | no       | HTTP basic auth user. |
-| `password`  | `string` | `admin`          | no       | HTTP basic auth password. **Security**: stored in plaintext in `ngx.yml`; use `NGX_ADMIN__PASSWORD` env var to avoid committing secrets. Restrict port 9081 access via firewall (`ufw` / `iptables`) if exposing to untrusted networks. |
+| `password`  | `string` | `admin`          | no       | HTTP basic auth password. **Security**: stored in plaintext in `front.yml`; use `FRONT_ADMIN__PASSWORD` env var to avoid committing secrets. Restrict port 9081 access via firewall (`ufw` / `iptables`) if exposing to untrusted networks. |
 
-### The KynoCDN Console channel — no configuration section
+### The KynoDash channel — no configuration section
 
 **There is no `[api]` section any more.** Since issue #262 the gateway
-exposes **no** management port: it dials **out** to the KynoCDN Console,
+exposes **no** management port: it dials **out** to the KynoDash,
 opens a subscription and executes the commands that arrive on it. A
 gateway behind a NAT — or on a private network — is reachable, because
 it is the one that opens the connection. See
@@ -187,8 +187,8 @@ it is the one that opens the connection. See
 
 Everything the channel needs is **runtime state** in the `api_config`
 table — the node key, the organisation's access token and the
-KynoCDN Console's API base address — so an operator changes them from the
-node's `/settings` page (the "KynoCDN Console" tab) without restarting the
+KynoDash's API base address — so an operator changes them from the
+node's `/settings` page (the "KynoDash" tab) without restarting the
 gateway; see [schema.md](schema.md#api_config).
 
 The id this node is known by is **not** configuration and not state:
@@ -198,7 +198,7 @@ host reports its new name.
 A configuration that still carries an `api:` section is **ignored**:
 the gateway reads no key from it.
 
-**Security**: the node verifies the KynoCDN Console's certificate against the
+**Security**: the node verifies the KynoDash's certificate against the
 system's own certificate store — there is no "skip verification" path.
 The **address** may be plain `http` (issue #366): the protocol does not
 insist on TLS, because a self-hosted deployment or a test environment
@@ -206,19 +206,19 @@ often has no certificate. On a plain-HTTP link the node key and the
 access token travel in clear text, so a third party on the path can
 read them and impersonate the node — and the command stream is in
 clear text too, so such a third party can also inject commands. Use
-HTTPS, or terminate TLS in a reverse proxy in front of the KynoCDN Console.
+HTTPS, or terminate TLS in a reverse proxy in front of the KynoDash.
 The node's settings page warns about a plain-HTTP address that leaves
 the machine.
 
 Both credentials are stored in cleartext: the node has to present them
 on the wire. The node key is generated by the gateway itself (32 bytes
 of cryptographic randomness); the access token is issued by the
-KynoCDN Console for the organisation and handed to the operator.
+KynoDash for the organisation and handed to the operator.
 
 The node key is generated when the column is **empty** — the settings
 page fills it on the operator's first save, and the channel fills it
 if the row was written by hand. Afterwards only a **rotation** changes
-it, and a rotation needs an access token: the KynoCDN Console enrols the new
+it, and a rotation needs an access token: the KynoDash enrols the new
 key with it. The lifecycle of the key and of the channel is in
 [design/dashboard-channel.md](design/dashboard-channel.md).
 
@@ -330,18 +330,18 @@ The exit code decides what happens next:
 | `post_renew` | Non-fatal: logged as a warning. The certificate is on disk and the issuance counts as successful. |
 | `deploy`   | Non-fatal: logged as a warning. |
 
-The shipped `ngx.yml` carries all three as commented-out examples.
+The shipped `front.yml` carries all three as commented-out examples.
 
 > **HTTP-01 vs DNS-01** is **per-domain** in v2: each domain's
 > `dns_provider` column decides which challenge type to use (empty →
 > HTTP-01, set → DNS-01 with that provider's credentials). The
 > DNS provider credentials themselves are stored in the
-> `dns_providers` table — they are **not** in `ngx.yml`.
+> `dns_providers` table — they are **not** in `front.yml`.
 
 ### `domains` table (DB) — per-domain auto-issuance
 
 These columns control per-domain cert behaviour and live in SQLite,
-not `ngx.yml`. They are managed via the admin UI at `/domains` (the
+not `front.yml`. They are managed via the admin UI at `/domains` (the
 UI internally calls `POST /domains/new` to create and `POST /domains/delete`
 to remove; there is also an HTMX-driven `DELETE /api/domains/{domain}`
 for the same delete operation).
@@ -358,7 +358,7 @@ in-memory config (see [admin/reload-api.md](admin/reload-api.md)).
 
 ### `dns_providers` table (DB) — DNS provider credentials
 
-DNS provider credentials are **not** in `ngx.yml` in v2. They are
+DNS provider credentials are **not** in `front.yml` in v2. They are
 managed in the admin UI under **DNS Providers** and stored in the
 `dns_providers` table:
 
@@ -413,7 +413,7 @@ gateway itself keeps running.
 | `bot.dir`              | `path`   | `./logs/bots` | no | Output directory for `bot-YYYY-MM-DD.jsonl`. Created lazily on first write. Rotation is **daily at UTC 00:00**; no size-based rotation in v1. The gateway deletes the files itself — `log_bot_retention_days` on the `system_config` row says how many days are kept (30 by default, `0` = forever, issue #406). |
 | `bot.cache_dir`        | `path`   | `./logs/bots/cache` | no | knownbots cache root: per-bot `ips.txt` (downloaded CIDRs) and `rdns.txt` (successful PTR results). A `conf.d/` sub-directory may hold extra bot YAMLs; each one states the crawler's `category` (`search_engine` / `ai_bot` / `social` / `monitoring` / `ads_bot`) — one that cannot be parsed, or that names no category, is **skipped and reported** on `/logs/bots` (the gateway still starts). |
 | `bot.refresh_interval_secs` | `u64` | `86400` | no | Seconds between successful official IP-list refreshes. On refresh failure the scheduler retries with exponential backoff (5s → 5min) instead of waiting a full interval. `0` still runs one startup refresh, then sleeps for a very long time. |
-| `referer.enabled`        | —        | —       | no       | **Retired** (issue #227). Referral logging is always enabled. The gateway accepts this YAML key and logs a warning; it ignores `NGX_LOG__REFERER__ENABLED` without warning. See [design/referer-log.md](design/referer-log.md#the-referer-log-is-always-on). |
+| `referer.enabled`        | —        | —       | no       | **Retired** (issue #227). Referral logging is always enabled. The gateway accepts this YAML key and logs a warning; it ignores `FRONT_LOG__REFERER__ENABLED` without warning. See [design/referer-log.md](design/referer-log.md#the-referer-log-is-always-on). |
 | `referer.recent`         | `usize`  | `200`   | no       | Capacity of the in-memory ring buffer for `/logs/referers` late-join replay. Set to `0` to disable replay (the live SSE + JSONL still work). |
 | `referer.capacity`       | `usize`  | `1000`  | no       | Capacity of the dedicated `tokio::sync::broadcast` channel for referral rows. A lagged subscriber sees `: lagged N events` on `/api/logs/referers/stream`. |
 | `referer.dir`            | `path`   | `./logs/referers` | no | Output directory for `referer-YYYY-MM-DD.jsonl`. Created lazily on first write. Rotation is **daily at UTC 00:00**; no size-based rotation in v1. The gateway deletes the files itself — `log_referer_retention_days` on the `system_config` row says how many days are kept (30 by default, `0` = forever, issue #406). |
@@ -422,7 +422,7 @@ gateway itself keeps running.
 | `traffic.enabled`      | `bool`   | `true`  | no       | Master switch for the in-memory traffic side-channel. When `false` the aggregator thread is not spawned and the proxy hot path skips `try_send`. See [design/traffic.md](design/traffic.md). |
 
 > **Access log + `/logs` admin page (issue #73, #385).** Every
-> proxied request that lands on `ngx` is captured by
+> proxied request that lands on `front` is captured by
 > `response_filter` and pushed into the ring buffer (above),
 > a `broadcast` channel and the JSONL writer's queue. The admin UI's
 > `/logs` page opens an `EventSource` against `/api/logs/stream`,
@@ -481,7 +481,7 @@ gateway itself keeps running.
 > `stream_broken`, `unsupported_backend`, `upstream_error`), and the
 > tunnel node lifecycle events. The log is in memory only: there is no
 > `dir` key, no file, and no data after a restart. The admin UI's
-> `/logs/tun` page tails `GET /api/logs/tun/stream`, and the KynoCDN Console
+> `/logs/tun` page tails `GET /api/logs/tun/stream`, and the KynoDash
 > reads the same snapshot through `GET /api/v1/logs/tun`. See
 > [design/tun-log.md](design/tun-log.md).
 
@@ -492,7 +492,7 @@ endpoint that mirrors it.
 
 | Field           | Type   | Default | Required | Notes |
 | --------------- | ------ | ------- | -------- | ----- |
-| `enable_h2`     | `bool` | `true`  | no       | Advertise HTTP/2 via ALPN for **direct sites** and for **tunnel sites whose tun is on the QUIC transport**. The per-SNI dynamic ALPN policy in `crates/ngx/src/tls.rs` decides by transport: a QUIC tunnel carries one bidirectional stream per request and no multiplexer, so h2 is safe there; a tunnel on the **WebSocket/TCP fallback** (`site.backend = "<tun>:<url>"`) negotiates h1 only, because the fallback layers `tokio-yamux` over the WebSocket and the `tokio-yamux` stream-state race breaks the h2 + tunnel path (issue #66 / commit `0c35ede`). A tunnel that is offline negotiates h1 as well. Modern browsers fall back to h1 automatically when h2 is not advertised; the per-SNI override is transparent to clients — no 4xx, no 421, no manual retry. The decision is taken **at handshake time**, so it binds newly established connections only: a connection that was established while the site was still direct keeps the protocol it negotiated, even after the site is re-pointed at a tunnel. See [design/tunnel.md → Known limitations](design/tunnel.md#known-limitations). |
+| `enable_h2`     | `bool` | `true`  | no       | Advertise HTTP/2 via ALPN for **direct sites** and for **tunnel sites whose tun is on the QUIC transport**. The per-SNI dynamic ALPN policy in `crates/front/src/tls.rs` decides by transport: a QUIC tunnel carries one bidirectional stream per request and no multiplexer, so h2 is safe there; a tunnel on the **WebSocket/TCP fallback** (`site.backend = "<tun>:<url>"`) negotiates h1 only, because the fallback layers `tokio-yamux` over the WebSocket and the `tokio-yamux` stream-state race breaks the h2 + tunnel path (issue #66 / commit `0c35ede`). A tunnel that is offline negotiates h1 as well. Modern browsers fall back to h1 automatically when h2 is not advertised; the per-SNI override is transparent to clients — no 4xx, no 421, no manual retry. The decision is taken **at handshake time**, so it binds newly established connections only: a connection that was established while the site was still direct keeps the protocol it negotiated, even after the site is re-pointed at a tunnel. See [design/tunnel.md → Known limitations](design/tunnel.md#known-limitations). |
 | `enable_h3`     | `bool` | `true`  | no       | Bind the **HTTP/3** (QUIC) endpoint and serve HTTP/3 on it. The endpoint binds the **same port number** as `addr.https`, over UDP — a separate port space, so the two coexist and no new port key is needed. Set it to `false` to keep UDP off the public edge. When `addr.https` is `":0"` or empty there is no port to mirror and the endpoint does not start, whatever this says. HTTP/3 is served **only** for a site whose effective provider is `direct`: a site behind a front CDN or load balancer never sees it, because the front end terminates the client's connection itself. See [design/http3.md](design/http3.md). |
 | `alt_svc_port` | `u16`  | unset  | no       | The UDP port the **client** reaches, advertised in the `Alt-Svc` response header: `Alt-Svc: h3=":<port>"; ma=300`. Unset by default, and an unset value means the gateway advertises **no** `Alt-Svc` header at all — the gateway cannot know which port the client sees (a front load balancer may have rewritten it), and a wrong port would make every client try a dead endpoint before it falls back to TCP. The header is written only for a site the client talks to directly, and only when the HTTP/3 endpoint is **actually bound** — a port the operator names but the gateway cannot bind is not an endpoint. See [design/http3.md](design/http3.md). |
 
@@ -500,7 +500,7 @@ endpoint that mirrors it.
 
 The provider *registry* is code, not configuration: the set of
 providers and the header names they use lives in
-`crates/pangolin-core/src/provider.rs`. What lives here is the
+`crates/kyno-core/src/provider.rs`. What lives here is the
 operational tuning of the background fetch of the providers'
 published source-IP ranges.
 
@@ -518,7 +518,7 @@ not go through systemd.
 
 | Field      | Type            | Default | Required | Notes |
 | ---------- | --------------- | ------- | -------- | ----- |
-| `pid_file` | path (string)   | derived from the configuration file's path | no | Where the PID file lives. Without it the path is derived from the **configuration file's own path** — `./ngx.yml` → `./ngx.pid` — the same convention the tun uses for its pin file (a name derived from `tun.yml`). The packaged deployments name the path explicitly, because their configuration lives in `/etc/pangolin/`, which the service user cannot write to, while `/var/lib/pangolin/` is theirs. |
+| `pid_file` | path (string)   | derived from the configuration file's path | no | Where the PID file lives. Without it the path is derived from the **configuration file's own path** — `./front.yml` → `./front.pid` — the same convention the tun uses for its pin file (a name derived from `tun.yml`). The packaged deployments name the path explicitly, because their configuration lives in `/etc/kynofront/`, which the service user cannot write to, while `/var/lib/kynofront/` is theirs. |
 
 The gateway writes the file **after** it has read its configuration
 and **before** it binds any listener — the file says "this process
@@ -529,7 +529,7 @@ the gateway logs the error and serves anyway.
 
 The file holds the **supervisor's** process number — the resident
 parent that systemd's `MAINPID` points at, not the generation that
-serves the traffic. `pangolin-ngx --reload` and `pangolin-ngx
+serves the traffic. `kyno-front --reload` and `kyno-front
 --status` address the gateway through it.
 
 See [design/graceful-reload.md](design/graceful-reload.md) for the
@@ -538,7 +538,7 @@ PID file's role in the handover.
 ### `[reload]` — the budgets of a graceful reload
 
 The two budgets of a handover (issue #234). `systemctl reload
-pangolin-ngx` — or `pangolin-ngx --reload` — starts a second
+kyno-front` — or `kyno-front --reload` — starts a second
 generation of the gateway, waits for it to bind its listeners, and
 only then lets the running one drain away. These two numbers bound
 that dance.
@@ -572,13 +572,13 @@ process model, the handover and what it costs.
 ### `system_config` table (DB) — provider + gateway headers
 
 Provider and gateway header settings are stored in the `system_config`
-singleton row, not in `ngx.yml`. Change them at runtime in the admin UI
+singleton row, not in `front.yml`. Change them at runtime in the admin UI
 (`/settings`) or through the admin API (`GET` / `POST /api/system/config`).
 
 | Field                  | Type              | Default      | Notes |
 | ---------------------- | ----------------- | ------------ | ----- |
-| `provider`             | `direct` \| `cloudflare` \| `fastly` \| `cloudfront` \| `bunny` \| `akamai` \| `azure_front_door` \| `cdn77` \| `aliyun` \| `aliyun_esa` \| `tencent_cdn` \| `edgeone` \| `custom_lb` | `direct` | The deployment topology and, when applicable, the CDN or load balancer. This setting determines how Pangolin resolves the client IP and where it fetches published source IP ranges. A `direct` deployment uses the TCP peer address. `custom_lb` uses the headers configured below. Other providers use the headers in the [provider registry](design/provider.md). V10 renamed `frontend_mode` to `provider`; V22 added ten values without changing `direct`, `cloudflare`, or `custom_lb`. |
-| `pgl_headers_enabled`  | `bool`            | `true`       | Master switch for the four `P-*` gateway headers (`P-Known-Bot`, `P-Client-Ip`, `P-Client-Country`, `P-Client-Region`). When off, the headers are not added — their names are still stripped from the incoming request, so a client can never impersonate them. |
+| `provider`             | `direct` \| `cloudflare` \| `fastly` \| `cloudfront` \| `bunny` \| `akamai` \| `azure_front_door` \| `cdn77` \| `aliyun` \| `aliyun_esa` \| `tencent_cdn` \| `edgeone` \| `custom_lb` | `direct` | The deployment topology and, when applicable, the CDN or load balancer. This setting determines how KynoFront resolves the client IP and where it fetches published source IP ranges. A `direct` deployment uses the TCP peer address. `custom_lb` uses the headers configured below. Other providers use the headers in the [provider registry](design/provider.md). V10 renamed `frontend_mode` to `provider`; V22 added ten values without changing `direct`, `cloudflare`, or `custom_lb`. |
+| `kyno_headers_enabled`  | `bool`            | `true`       | Master switch for the four `Kyno-*` gateway headers (`Kyno-Known-Bot`, `Kyno-Client-Ip`, `Kyno-Client-Country`, `Kyno-Client-Region`). When off, the headers are not added — their names are still stripped from the incoming request, so a client can never impersonate them. |
 | `client_ip_header`     | `string \| null`  | `null`       | Provider header containing the client IP (`custom_lb` only). |
 | `client_country_header`| `string \| null`  | `null`       | Provider header containing the country code (`custom_lb` only). |
 | `client_region_header` | `string \| null`  | `null`       | Provider header containing the region code (`custom_lb` only). |
@@ -638,7 +638,7 @@ The published ranges of every provider, one row per
 #### `site_rate_limits.custom_403_body`
 
 The per-site custom `403` page (raw HTML), next to the existing
-`custom_429_body`. Pangolin uses it for `403` responses from origin
+`custom_429_body`. KynoFront uses it for `403` responses from origin
 protection or IP block rules. Upstream `403` responses pass through
 unchanged. A blank body uses the built-in page.
 
@@ -660,8 +660,8 @@ DNS) is never escalated.
 
 Like `system_config`, this is a **singleton** row — `id` is always 1
 and a `CHECK` constraint fails loudly on a second `INSERT`. Unlike
-every other knob of the gateway, it is **not** read from `ngx.yml` and
-has **no** `NGX_*` environment override: the only credential it
+every other knob of the gateway, it is **not** read from `front.yml` and
+has **no** `FRONT_*` environment override: the only credential it
 carries is a provider API key, and a key in the configuration file
 ends up in backups, in a config management system and in a shell
 history. The operator edits the row from the **Settings** page
@@ -703,7 +703,7 @@ the stored one, and so does a field that still holds what the page
 rendered. That last rule is what keeps a page left open while the key
 was rotated elsewhere from writing the old key back.
 
-The KynoCDN Console's own credentials — the node key and the access
+The KynoDash's own credentials — the node key and the access
 token — wear the same field: the same eye, the same mask, the same
 "an empty field clears the credential" rule (issue #371). There is one
 reveal implementation in the admin UI, so a page shows every credential
@@ -711,14 +711,14 @@ the same way.
 
 The value rides along on the **IP reputation** tab only, and the page
 that carries it is served with `Cache-Control: no-store`. The console
-credentials ride along on the **KynoCDN Console** tab on the same terms.
+credentials ride along on the **KynoDash** tab on the same terms.
 The admin listener is plain HTTP, so the key travels in clear text on
-the wire — the same as the KynoCDN Console's own credentials, and the
+the wire — the same as the KynoDash's own credentials, and the
 reason the admin port belongs behind a tunnel or a TLS terminator.
 
 The management API is unaffected: `/api/v1/badbots_config` still
 answers with *whether* a key is configured, never with the key itself
-— the KynoCDN Console has no business reading an operator's provider
+— the KynoDash has no business reading an operator's provider
 key.
 
 Changing the settings takes effect immediately — the admin POST
@@ -759,8 +759,8 @@ so it is never a link the operator can follow by accident.
 | Field      | Type     | Default | Required | Validation |
 | ---------- | -------- | ------- | -------- | ---------- |
 | `gateways` | `list`   | —       | **yes**  | The list of the gateways the tun connects to — one entry per gateway. It must not be empty, and every entry must be valid; see below. |
-| `lock_dir` | `string` | platform runtime dir | no       | Where the single-instance lock files live. Absent, the locks land in `$XDG_RUNTIME_DIR` (`/tmp` when that variable is not set) on Unix and in `%LOCALAPPDATA%\Pangolin\lock` (`%TEMP%\Pangolin\lock` when `LOCALAPPDATA` is not set) on Windows. The directory is created when it does not exist. The packaged deployment names it explicitly (`/var/lib/pangolin-tun/lock`): the default falls back to `/tmp` for a system service, and `/tmp` is shared with every other user on the machine. See [the single-instance lock file](#the-single-instance-lock-file). |
-| `log`      | `[log]`  | —       | no       | Log routing. Same schema as the `ngx` `[log]` section. |
+| `lock_dir` | `string` | platform runtime dir | no       | Where the single-instance lock files live. Absent, the locks land in `$XDG_RUNTIME_DIR` (`/tmp` when that variable is not set) on Unix and in `%LOCALAPPDATA%\KynoFront\lock` (`%TEMP%\KynoFront\lock` when `LOCALAPPDATA` is not set) on Windows. The directory is created when it does not exist. The packaged deployment names it explicitly (`/var/lib/kyno-tun/lock`): the default falls back to `/tmp` for a system service, and `/tmp` is shared with every other user on the machine. See [the single-instance lock file](#the-single-instance-lock-file). |
+| `log`      | `[log]`  | —       | no       | Log routing. Same schema as the `front` `[log]` section. |
 
 ### The `gateways` list
 
@@ -783,11 +783,11 @@ gateways:
 
 | Field      | Type     | Default | Required | Validation |
 | ---------- | -------- | ------- | -------- | ---------- |
-| `server`   | `string` | —       | **yes**  | Non-empty. Format `host:port` (or `ip:port`); the `port` must match the port of `tunnel.addr` in `ngx.yml`. |
+| `server`   | `string` | —       | **yes**  | Non-empty. Format `host:port` (or `ip:port`); the `port` must match the port of `tunnel.addr` in `front.yml`. |
 | `token`    | `string` | —       | **yes**  | Non-empty. Hashed with SHA-256 and matched against `tun.token_hash` in the gateway's `tun` table (the v2 schema has no separate `tokens` table). Write the real token directly in this file, or override the whole list at runtime with `TUN_GATEWAYS=…` (see "Environment variable override" above). |
 | `name`     | `string` | —       | **yes**  | `^[a-z0-9_-]+$`, 1–32 chars, **not purely numeric**. The name is the tun's primary key on that gateway's side; the validator refuses to start if the name collides with another online tun or violates the rule. |
 | `transport` | `string` | `auto`  | no       | `auto`, `quic` or `tcp`. `auto` (the default) tries QUIC first with a five-second handshake timeout and falls back to the WebSocket/TCP transport; after a failed QUIC attempt it does not probe QUIC again for ten minutes. `quic` and `tcp` pin the tunnel to one transport. The transport is per entry because a gateway's UDP reachability is a fact about that gateway. |
-| `pin_path` | `string` | derived | no       | Where the trust-on-first-use pin file of this entry lives. Absent, the path is derived from the configuration file's own path and the entry's identity — see [State files next to `tun.yml`](#state-files-next-to-tunyml). Name it explicitly when the configuration file sits in a directory the tun cannot write to — which is the case for the packaged deployment, whose configuration lives in `/etc/pangolin/` and whose state lives in `/var/lib/pangolin-tun/`. |
+| `pin_path` | `string` | derived | no       | Where the trust-on-first-use pin file of this entry lives. Absent, the path is derived from the configuration file's own path and the entry's identity — see [State files next to `tun.yml`](#state-files-next-to-tunyml). Name it explicitly when the configuration file sits in a directory the tun cannot write to — which is the case for the packaged deployment, whose configuration lives in `/etc/kynofront/` and whose state lives in `/var/lib/kyno-tun/`. |
 | `quic_failure_path` | `string` | derived | no | Where the record of the last failed QUIC attempt of this entry lives. Absent, the path is derived from the configuration file's own path and the entry's identity. Same reason as `pin_path`. |
 
 **A node's identity is the `(server, name)` pair, not the name
@@ -825,7 +825,7 @@ server: gw1.example.com:9001
 token: "your-tun-token-here"
 name: office
 transport: auto
-lock_dir: /var/lib/pangolin-tun/lock
+lock_dir: /var/lib/kyno-tun/lock
 ```
 
 ```yaml
@@ -835,7 +835,7 @@ gateways:
     token: "your-tun-token-here"
     name: office
     transport: auto
-lock_dir: /var/lib/pangolin-tun/lock
+lock_dir: /var/lib/kyno-tun/lock
 ```
 
 `lock_dir` and `[log]` stay at the top level: the lock directory is a
@@ -855,8 +855,8 @@ finds one set, but the fix belongs in the deployment.
 QUIC-failure record and the instance lock are named after the gateway
 now, so a tun that connects to one gateway sees them change name —
 `tun.pins` becomes `tun.office.gw1-example-com-9001-<hash>.pins` next
-to the configuration file, and `pangolin-tun-office.lock` becomes
-`pangolin-tun-office-gw1-example-com-9001-<hash>.lock`.
+to the configuration file, and `kyno-tun-office.lock` becomes
+`kyno-tun-office-gw1-example-com-9001-<hash>.lock`.
 
 The old files are left alone (nothing reads them, and nothing deletes
 them). The new pin file starts empty: the QUIC certificate of the
@@ -917,10 +917,10 @@ operator sees a tun that connects and is dropped, over and over. The
 local lock turns it into a local one: the second process refuses to
 start and says which process holds the lock.
 
-The lock file is `pangolin-tun-<name>-<address>-<hash>.lock` and
+The lock file is `kyno-tun-<name>-<address>-<hash>.lock` and
 lives in `lock_dir`: `$XDG_RUNTIME_DIR` on Unix (`/tmp` when that
-variable is not set) and `%LOCALAPPDATA%\Pangolin\lock` on Windows
-(`%TEMP%\Pangolin\lock` when `LOCALAPPDATA` is not set). The
+variable is not set) and `%LOCALAPPDATA%\KynoFront\lock` on Windows
+(`%TEMP%\KynoFront\lock` when `LOCALAPPDATA` is not set). The
 directory is created when it does not exist. The `<name>`,
 `<address>` and `<hash>` are the same parts the state files carry, so
 the lock of a node and the pin file of that node can be told apart at
@@ -952,7 +952,7 @@ The tun creates its lock file there, and a directory anybody may write
 (`/tmp` is) is one in which somebody else can put the lock file's name
 first. The runtime directory the default points at is not like that;
 the `/tmp` fallback is, so the packaged service names its own
-`lock_dir` (`/var/lib/pangolin-tun/lock`), and a deployment that
+`lock_dir` (`/var/lib/kyno-tun/lock`), and a deployment that
 wants the guarantee to hold against other local users should do the
 same.
 
@@ -970,19 +970,19 @@ lock that is **already held** takes its entry out of the run.
 
 ### `[log]`
 
-Same schema as the `ngx` `[log]` section. Independent routing on the
+Same schema as the `front` `[log]` section. Independent routing on the
 client side is useful when you aggregate logs centrally.
 
 ## Real-world examples
 
 ### A. Local development (no TLS, no ACME, no DNS)
 
-For `make start-ngx` / `make start-tun` on a laptop. Everything
+For `make start-front` / `make start-tun` on a laptop. Everything
 loopback, no public exposure, ACME disabled so we never hit Let's
 Encrypt on every restart.
 
 ```yaml
-# ngx.yml — local dev
+# front.yml — local dev
 addr:
   http: 0.0.0.0:8000    # unprivileged HTTP port
   https: ":0"            # disable HTTPS entirely
@@ -1022,16 +1022,16 @@ log:
   file: ""
 ```
 
-The shipped `ngx.yml` in the repository root uses `level: error` — the
+The shipped `front.yml` in the repository root uses `level: error` — the
 development gateway says nothing unless something fails. Raise it to
 `debug` while you chase a problem.
 
-`make start-ngx` runs with that file and **ignores `.env`**: a `.env`
+`make start-front` runs with that file and **ignores `.env`**: a `.env`
 written for a deployment carries the production ports (`:80` / `:443`),
 and a non-root development run cannot bind a privileged port. `.env` is
 read by the deploy paths (`make play-*`) and by `make start-tun`.
 
-Run: `make start-ngx` in one terminal, `make start-tun` in another,
+Run: `make start-front` in one terminal, `make start-tun` in another,
 then `curl -H 'Host: example.test' http://127.0.0.1:8000/`.
 
 ### B. Single-host production (HTTPS + ACME HTTP-01)
@@ -1040,7 +1040,7 @@ Public gateway with a single domain, a real cert, and ACME HTTP-01
 challenges served from port 80.
 
 ```yaml
-# ngx.yml — production
+# front.yml — production
 addr:
   http: 0.0.0.0:80
   https: 0.0.0.0:443
@@ -1059,7 +1059,7 @@ admin:
 
 acme:
   email: "ops@example.com"
-  cert_dir: /etc/pangolin/certs
+  cert_dir: /etc/kynofront/certs
   acme_directory: https://acme-v02.api.letsencrypt.org/directory
   renew_threshold_days: 14
   renew_check_interval_hours: 6
@@ -1070,7 +1070,7 @@ acme:
 
 log:
   level: info
-  file: /var/log/pangolin/ngx.log
+  file: /var/log/kynofront/front.log
 ```
 
 The matching `tun.yml` (deployed on the same host or another host
@@ -1085,7 +1085,7 @@ gateways:
 
 log:
   level: info
-  file: /var/log/pangolin/tun.log
+  file: /var/log/kynofront/tun.log
 ```
 
 ### C. Multi-tun cluster (one gateway, several tun clients)
@@ -1094,7 +1094,7 @@ A single gateway exposes services from multiple `tun` clients
 (`home`, `office`, `vps-eu`). Each tun has its own `tun.yml` with a
 unique `name`, and its `server` points to the same gateway.
 
-Gateway (`ngx.yml`) is identical to example B above. The three
+Gateway (`front.yml`) is identical to example B above. The three
 `tun.yml` files differ only in `name` (and host if the tun runs on
 a different machine):
 
@@ -1107,7 +1107,7 @@ gateways:
 
 log:
   level: info
-  file: /var/log/pangolin/tun-home.log
+  file: /var/log/kynofront/tun-home.log
 ```
 
 ```yaml
@@ -1119,7 +1119,7 @@ gateways:
 
 log:
   level: info
-  file: /var/log/pangolin/tun-office.log
+  file: /var/log/kynofront/tun-office.log
 ```
 
 ```yaml
@@ -1131,7 +1131,7 @@ gateways:
 
 log:
   level: info
-  file: /var/log/pangolin/tun-vps-eu.log
+  file: /var/log/kynofront/tun-vps-eu.log
 ```
 
 On the gateway, each `name` is registered in the `tun` table (via
@@ -1157,11 +1157,11 @@ gateways:
     name: office          # the same name on another gateway is legal
     transport: quic       # each gateway gets its own transport
 
-lock_dir: /var/lib/pangolin-tun/lock
+lock_dir: /var/lib/kyno-tun/lock
 
 log:
   level: info
-  file: /var/log/pangolin/tun.log
+  file: /var/log/kynofront/tun.log
 ```
 
 The two entries are independent down to their state files: each has
@@ -1174,7 +1174,7 @@ appear on several gateways — but never twice for the same one.
 ## Gotchas
 
 - **Port 80/443 require root or `CAP_NET_BIND_SERVICE`.** Dev ports
-  (`8000`/`8443`) sidestep this. The shipped `ngx.yml` uses dev ports
+  (`8000`/`8443`) sidestep this. The shipped `front.yml` uses dev ports
   for that reason — change to `80`/`443` in production.
 - **`auto_issue = true` in dev** will spam Let's Encrypt on every
   restart (clock skew, no public IP, no DNS, etc.). Always leave the
@@ -1192,12 +1192,12 @@ appear on several gateways — but never twice for the same one.
   message — no silent fallback to an empty name.
 - **`${VAR}` in the YAML is not expanded.** The `figment`-based loader
   only ever reads parsed values; raw `${VAR}` in YAML stays literal
-  (and is harmless inside comments). Use the `NGX_*` / `TUN_*`
+  (and is harmless inside comments). Use the `FRONT_*` / `TUN_*`
   env-var names described in "Environment variable override" above.
 - **The two files share no fields.** Do not duplicate `[log]` content
-  from `ngx.yml` into `tun.yml`; they control different processes.
+  from `front.yml` into `tun.yml`; they control different processes.
 - **Config reload:** not implemented. Both binaries read their
   config once at startup. To change a field, edit the file and
-  restart the binary (`make install-ngx` / `make install-tun` will
+  restart the binary (`make install-front` / `make install-tun` will
   reinstall + restart the systemd unit if you deployed via the
   Makefile; otherwise restart the process manually).

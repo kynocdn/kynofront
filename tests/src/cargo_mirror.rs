@@ -11,7 +11,7 @@
 //! These tests are deliberately cheap and hermetic: they parse the
 //! two config files, check the Dockerfile's step order, and drive
 //! `build/cargo-mirror.sh` against a throwaway `CARGO_HOME`.  No
-//! network, no Docker, no pangolin binaries — so they run in the
+//! network, no Docker, no kynofront binaries — so they run in the
 //! day-to-day `cargo test --workspace` / `make lint` cycle.
 
 use std::fs;
@@ -23,8 +23,8 @@ use tempfile::TempDir;
 use crate::common::{parse_toml, read_repo_file, repo_root};
 
 /// The marker lines the installer uses to delimit its managed block.
-const MARK_START: &str = "# >>> pangolin cargo mirror >>>";
-const MARK_END: &str = "# <<< pangolin cargo mirror <<<";
+const MARK_START: &str = "# >>> kynofront cargo mirror >>>";
+const MARK_END: &str = "# <<< kynofront cargo mirror <<<";
 
 /// A host cargo config shaped like the ones developers actually have:
 /// a `[net]` table and two `[url.*] insteadOf` rules.
@@ -297,7 +297,7 @@ fn dockerfile_mounts_the_four_cache_targets() {
     assert_eq!(
         mounts,
         vec![
-            "/pangolin/target",
+            "/kynofront/target",
             "/root/.cache/sccache",
             "/usr/local/cargo/registry",
             "/usr/local/cargo/registry/index",

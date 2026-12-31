@@ -22,7 +22,7 @@ pub struct PeerBlockBatchDto {
     pub blocks: Vec<PeerBlockDto>,
 }
 
-/// One peer block the KynoCDN Console pushes down.
+/// One peer block the KynoDash pushes down.
 ///
 /// Every field is optional here and **validated by the handler**,
 /// so a value that does not parse is a `422` naming the offending

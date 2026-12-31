@@ -4,7 +4,7 @@
 # One command starts an isolated backend, gateway, and tun in a temporary
 # directory, runs eight fixed scenarios, and prints a copy-pasteable summary.
 # Every process and file it creates is cleaned up on exit, including on
-# failure or Ctrl-C. It never touches the repository's ngx.yml or pangolin.db,
+# failure or Ctrl-C. It never touches the repository's front.yml or kynofront.db,
 # and it needs neither root nor changes to /etc/hosts.
 
 set -eu
@@ -190,14 +190,14 @@ else
     exit 1
 fi
 
-# Figment applies NGX_* and TUN_* environment variables after the YAML
+# Figment applies FRONT_* and TUN_* environment variables after the YAML
 # files, and `make` exports `.env` into the recipe. Drop those overrides
 # so the temporary configurations always win.
 if ! ENV_VARS=$(python3 - <<'PY'
 import os
 
 names = sorted(
-    name for name in os.environ if name.startswith(("NGX_", "TUN_"))
+    name for name in os.environ if name.startswith(("FRONT_", "TUN_"))
 )
 print("\n".join(names))
 PY
@@ -230,16 +230,16 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$REPO_ROOT"
 COMMIT=$(git rev-parse HEAD)
 
-NGX_BIN="$REPO_ROOT/bin/pangolin-ngx"
-TUN_BIN="$REPO_ROOT/bin/pangolin-tun"
-if [ ! -f "$NGX_BIN" ] || [ ! -f "$TUN_BIN" ]; then
-    log_msg "bin/pangolin-ngx or bin/pangolin-tun missing — running make build"
+FRONT_BIN="$REPO_ROOT/bin/kyno-front"
+TUN_BIN="$REPO_ROOT/bin/kyno-tun"
+if [ ! -f "$FRONT_BIN" ] || [ ! -f "$TUN_BIN" ]; then
+    log_msg "bin/kyno-front or bin/kyno-tun missing — running make build"
     if ! (cd "$REPO_ROOT" && make build >&2); then
         fail "make build failed"
     fi
 fi
 
-if ! TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pangolin-bench.XXXXXX"); then
+if ! TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kynofront-bench.XXXXXX"); then
     printf 'bench: error: mktemp -d failed\n' >&2
     exit 1
 fi
@@ -310,7 +310,7 @@ TUNNEL_PORT=$3
 ADMIN_PORT=$4
 
 # ── Gateway and tun configuration ──────────────────────────────────────────
-cat > "$TMP_DIR/ngx.yml" <<EOF
+cat > "$TMP_DIR/front.yml" <<EOF
 addr:
   http: "127.0.0.1:${HTTP_PORT}"
   https: "127.0.0.1:${HTTPS_PORT}"
@@ -345,7 +345,7 @@ reload:
   ready_timeout_secs: 10
   drain_timeout_secs: 1
 pid:
-  pid_file: "${TMP_DIR}/ngx.pid"
+  pid_file: "${TMP_DIR}/front.pid"
 EOF
 
 cat > "$TMP_DIR/tun.yml" <<EOF
@@ -363,7 +363,7 @@ log:
 EOF
 
 # ── Migrate the database and reconcile the cert dir ────────────────────────
-if ! (cd "$TMP_DIR" && "$NGX_BIN" --config "$TMP_DIR/ngx.yml" --check) \
+if ! (cd "$TMP_DIR" && "$FRONT_BIN" --config "$TMP_DIR/front.yml" --check) \
     >"$TMP_DIR/logs/check.log" 2>&1; then
     fail "gateway configuration check failed"
 fi
@@ -464,7 +464,7 @@ done
 BACKEND_PORT=$(cat "$TMP_DIR/backend.port")
 
 # ── Seed sites, domains, tun credential, and disable badbots ───────────────
-if ! python3 - "$TMP_DIR/pangolin.db" "$BACKEND_PORT" <<'PY'
+if ! python3 - "$TMP_DIR/kynofront.db" "$BACKEND_PORT" <<'PY'
 import hashlib
 import sqlite3
 import sys
@@ -536,7 +536,7 @@ then
 fi
 
 # ── Start the gateway with its cwd inside the temporary directory ──────────
-(cd "$TMP_DIR" && exec "$NGX_BIN" --config "$TMP_DIR/ngx.yml") \
+(cd "$TMP_DIR" && exec "$FRONT_BIN" --config "$TMP_DIR/front.yml") \
     >"$TMP_DIR/logs/gateway.log" 2>&1 &
 GATEWAY_PID=$!
 

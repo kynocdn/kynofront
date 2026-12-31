@@ -10,7 +10,7 @@
 //! losing what they typed).
 //!
 //! The page carries four panels — the gateway settings, the log
-//! settings, the IP reputation settings and the KynoCDN Console channel's —
+//! settings, the IP reputation settings and the KynoDash channel's —
 //! and shows one of them at a time (issue #364, issue #424). The tab
 //! is a **link**: `/settings?tab=gateway`, `/settings?tab=logs`,
 //! `/settings?tab=reputation`, `/settings?tab=dashboard`. The four
@@ -27,8 +27,8 @@ use crate::i18n::Lang;
 use bytes::Bytes;
 use http::{Response, StatusCode};
 use http_body_util::Full;
-use pangolin_core::credential::Secret;
-use pangolin_core::{App, SystemConfig};
+use kyno_core::credential::Secret;
+use kyno_core::{App, SystemConfig};
 
 use super::helpers::ok_html_no_store;
 use super::provider::{provider_options, provider_range_statuses, total_guard_rejections};
@@ -49,7 +49,7 @@ pub const TAB_GATEWAY: &str = "gateway";
 pub const TAB_LOGS: &str = "logs";
 /// The tab of the IP reputation settings.
 pub const TAB_REPUTATION: &str = "reputation";
-/// The tab of the KynoCDN Console channel's settings.
+/// The tab of the KynoDash channel's settings.
 pub const TAB_DASHBOARD: &str = "dashboard";
 
 /// The header a polled fragment marks its own answer with.
@@ -59,9 +59,9 @@ pub const TAB_DASHBOARD: &str = "dashboard";
 /// **login page** into the region it polls. The marker tells the
 /// page's `htmx:beforeSwap` guard that the answer is the fragment it
 /// asked for.
-const FRAGMENT_MARKER_HEADER: &str = "X-Pangolin-Fragment";
+const FRAGMENT_MARKER_HEADER: &str = "Kyno-Fragment";
 
-/// The value of [`FRAGMENT_MARKER_HEADER`] for the KynoCDN Console status
+/// The value of [`FRAGMENT_MARKER_HEADER`] for the KynoDash status
 /// fragment.
 const DASHBOARD_STATUS_FRAGMENT_MARKER_VALUE: &str = "dashboard-status";
 
@@ -85,7 +85,7 @@ fn tab_url(tab: &str) -> String {
     format!("/settings?tab={tab}")
 }
 
-/// The KynoCDN Console tab, with the notice of the action that brought the
+/// The KynoDash tab, with the notice of the action that brought the
 /// operator here.
 ///
 /// The notice travels in the query string: the admin UI has no flash
@@ -113,7 +113,7 @@ fn notice_of(raw: Option<&str>, lang: Lang) -> Option<String> {
 /// A page with four panels needs one slot per panel: a message
 /// about the bearer token belongs next to the token field, not in a
 /// panel the operator did not submit. The notice is the fifth slot —
-/// it belongs to the KynoCDN Console panel (issue #368, issue #424).
+/// it belongs to the KynoDash panel (issue #368, issue #424).
 #[derive(Debug, Clone, Default)]
 struct PanelMessages<'a> {
     /// The gateway panel's error.
@@ -122,9 +122,9 @@ struct PanelMessages<'a> {
     logs: Option<&'a str>,
     /// The IP reputation panel's error.
     reputation: Option<&'a str>,
-    /// The KynoCDN Console panel's error.
+    /// The KynoDash panel's error.
     dashboard: Option<&'a str>,
-    /// The notice of the last action, on the KynoCDN Console panel.
+    /// The notice of the last action, on the KynoDash panel.
     notice: Option<String>,
 }
 
@@ -192,14 +192,14 @@ async fn render_page(
             }
         }
     };
-    // The KynoCDN Console row is read once for the whole page: the panel
+    // The KynoDash row is read once for the whole page: the panel
     // shows the settings and the state of the channel, and both come
     // out of the same row.
     let console_row = read_console_row(app).await;
     let template = SettingsTemplate {
         provider: cfg.provider.as_str(),
         providers,
-        pgl_headers_enabled: cfg.pgl_headers_enabled,
+        kyno_headers_enabled: cfg.kyno_headers_enabled,
         // The header keys are rendered as plain text inputs; an
         // unset key renders as an empty field ("not configured").
         client_ip_header: cfg.client_ip_header.as_deref().unwrap_or(""),
@@ -274,17 +274,17 @@ pub async fn handle_render_settings(
     .await
 }
 
-/// The KynoCDN Console's row, read once.
+/// The KynoDash's row, read once.
 ///
 /// The panel shows the settings **and** the state of the channel, and
 /// both come out of this one row: one read, one round trip.
-async fn read_console_row(app: &Arc<App>) -> Option<pangolin_core::db::ApiConfigRow> {
+async fn read_console_row(app: &Arc<App>) -> Option<kyno_core::db::ApiConfigRow> {
     // The read runs on the blocking pool (issue #254).
-    app.with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+    app.with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await
 }
 
-/// The KynoCDN Console's settings as the page shows them.
+/// The KynoDash's settings as the page shows them.
 ///
 /// A gateway that has never been set up has no row yet — the card
 /// then shows the empty state and the operator has to restart the
@@ -295,13 +295,13 @@ async fn read_console_row(app: &Arc<App>) -> Option<pangolin_core::db::ApiConfig
 /// displays them, and the fields carry an empty value everywhere else
 /// — the same rule the reputation keys follow.
 fn console_view(
-    row: Option<&pangolin_core::db::ApiConfigRow>,
+    row: Option<&kyno_core::db::ApiConfigRow>,
     notice: Option<String>,
     show_credentials: bool,
 ) -> ConsoleApiView {
     // The node id is the machine's hostname, read at runtime
     // (issue #364) — it is not stored anywhere.
-    let node_id = pangolin_core::node_id();
+    let node_id = kyno_core::node_id();
     // A rotation without a **usable** access token would lock the node
     // out of its own channel (issue #368): the console cannot enrol
     // the new key, and the old one is gone from the database.
@@ -310,7 +310,7 @@ fn console_view(
     // channel refuses to dial with one that cannot, and a row edited
     // by hand may hold one.
     let can_rotate =
-        row.is_some_and(|row| pangolin_core::credential::is_valid_token(row.access_token.trim()));
+        row.is_some_and(|row| kyno_core::credential::is_valid_token(row.access_token.trim()));
     match row {
         Some(row) => {
             // The address the node dials: the stored one, or the
@@ -318,14 +318,14 @@ fn console_view(
             // R5). The field is never empty — the operator never has
             // to know that a built-in default exists.
             let console_api = if row.console_api.trim().is_empty() {
-                pangolin_core::db::DEFAULT_CONSOLE_API.to_string()
+                kyno_core::db::DEFAULT_CONSOLE_API.to_string()
             } else {
                 row.console_api.trim().to_string()
             };
             let has_node_key = !row.node_key.trim().is_empty();
             ConsoleApiView {
                 node_id,
-                plaintext_remote: pangolin_core::credential::is_plaintext_remote(&console_api),
+                plaintext_remote: kyno_core::credential::is_plaintext_remote(&console_api),
                 console_api,
                 node_key: Secret::new(if show_credentials {
                     row.node_key.clone()
@@ -346,7 +346,7 @@ fn console_view(
         }
         None => ConsoleApiView {
             node_id,
-            console_api: pangolin_core::db::DEFAULT_CONSOLE_API.to_string(),
+            console_api: kyno_core::db::DEFAULT_CONSOLE_API.to_string(),
             plaintext_remote: false,
             node_key: Secret::new(String::new()),
             has_node_key: false,
@@ -363,8 +363,8 @@ fn console_view(
 /// The block is polled by htmx, so the same view is rendered into the
 /// page and served as the fragment (issue #368).
 fn console_status(
-    status: pangolin_core::ConsoleStatus,
-    row: Option<&pangolin_core::db::ApiConfigRow>,
+    status: kyno_core::ConsoleStatus,
+    row: Option<&kyno_core::db::ApiConfigRow>,
 ) -> ConsoleStatusView {
     // Without a credential the node does not dial at all: the block
     // says so instead of showing a channel that is merely down. A node
@@ -445,7 +445,7 @@ fn read_credential(body: &[u8], key: &str) -> Result<Option<String>, ()> {
             // The credential travels in an HTTP header on every request,
             // so it has to be a value a header can carry. One that is
             // not would kill the channel on its first request.
-            if !pangolin_core::credential::is_valid_token(submitted) {
+            if !kyno_core::credential::is_valid_token(submitted) {
                 return Err(());
             }
             Ok(Some(submitted.to_string()))
@@ -482,7 +482,7 @@ fn read_console_enabled(body: &[u8]) -> Option<bool> {
     }
 }
 
-/// `POST /settings/dashboard` — the KynoCDN Console channel's settings.
+/// `POST /settings/dashboard` — the KynoDash channel's settings.
 ///
 /// The credentials are rendered **masked** (issue #371): the operator
 /// has to be able to read them, but a shoulder surfer must not read
@@ -514,7 +514,7 @@ pub async fn handle_update_dashboard(
     let params = super::helpers::parse_form(body);
 
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await;
     let Some(row) = row else {
         return render_with_dashboard_error(
@@ -590,16 +590,16 @@ pub async fn handle_update_dashboard(
     // the dial.
     if let Some(value) = console_api.as_deref()
         && !value.is_empty()
-        && let Err(e) = pangolin_core::credential::validate_console_api(value)
+        && let Err(e) = kyno_core::credential::validate_console_api(value)
     {
         let message = match e {
-            pangolin_core::credential::ConsoleApiError::NotAUrl => {
+            kyno_core::credential::ConsoleApiError::NotAUrl => {
                 lang.t("settings.dashboard.bad_dash_api_url")
             }
-            pangolin_core::credential::ConsoleApiError::NoHost => {
+            kyno_core::credential::ConsoleApiError::NoHost => {
                 lang.t("settings.dashboard.bad_dash_api_host")
             }
-            pangolin_core::credential::ConsoleApiError::UnsupportedScheme => {
+            kyno_core::credential::ConsoleApiError::UnsupportedScheme => {
                 lang.t("settings.dashboard.bad_dash_api_scheme")
             }
         };
@@ -615,7 +615,7 @@ pub async fn handle_update_dashboard(
         // The write runs on the blocking pool (issue #254).
         let written = app
             .with_db_res(move |db| {
-                pangolin_core::db::update_api_settings(
+                kyno_core::db::update_api_settings(
                     db,
                     node_key.as_deref(),
                     access_token.as_deref(),
@@ -640,7 +640,7 @@ pub async fn handle_update_dashboard(
 
     // The node key: the panel has to show one — an operator who
     // cannot read their node's identity cannot tell whether the
-    // KynoCDN Console knows it.
+    // KynoDash knows it.
     //
     // The write is **conditional**: it only fills an empty column, so
     // a key that is already there is never overwritten (issue #368).
@@ -675,10 +675,10 @@ pub async fn handle_update_dashboard(
 /// empty. A key that is already there is the node's identity, and
 /// neither a save nor the channel's own fallback may overwrite it.
 async fn generate_node_key_if_absent(app: &Arc<App>) {
-    let written = app.with_db_res(pangolin_core::db::ensure_node_key).await;
+    let written = app.with_db_res(kyno_core::db::ensure_node_key).await;
     match written {
-        Ok(Some(_)) => log::info!("settings: the KynoCDN Console channel has a node key"),
-        Ok(None) => log::warn!("settings: the KynoCDN Console channel has no row — no node key"),
+        Ok(Some(_)) => log::info!("settings: the KynoDash channel has a node key"),
+        Ok(None) => log::warn!("settings: the KynoDash channel has no row — no node key"),
         Err(e) => log::warn!("settings: the node key could not be stored: {e}"),
     }
 }
@@ -688,10 +688,10 @@ async fn generate_node_key_if_absent(app: &Arc<App>) {
 /// The node key is the node's identity on the channel. The operator
 /// cannot type one any more — the gateway generates it — but the
 /// operator may **rotate** it: the old key stops working and the
-/// KynoCDN Console enrols the new one with the access token.
+/// KynoDash enrols the new one with the access token.
 ///
 /// A rotation **without a usable access token** is refused: the
-/// KynoCDN Console would not know the new key, so it would refuse it — and
+/// KynoDash would not know the new key, so it would refuse it — and
 /// the node would be locked out of its own channel with no way back,
 /// because the old key is gone from the database and the panel cannot
 /// show it any more.
@@ -705,7 +705,7 @@ pub async fn handle_rotate_node_key(
     lang: Lang,
 ) -> http::Result<Response<Full<Bytes>>> {
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await;
     let Some(row) = row else {
         return render_with_dashboard_error(
@@ -716,7 +716,7 @@ pub async fn handle_rotate_node_key(
         )
         .await;
     };
-    if !pangolin_core::credential::is_valid_token(row.access_token.trim()) {
+    if !kyno_core::credential::is_valid_token(row.access_token.trim()) {
         return render_with_dashboard_error(
             app,
             csrf,
@@ -725,12 +725,10 @@ pub async fn handle_rotate_node_key(
         )
         .await;
     }
-    let key = pangolin_core::credential::generate_node_key();
+    let key = kyno_core::credential::generate_node_key();
     // The write runs on the blocking pool (issue #254).
     let written = app
-        .with_db_res(move |db| {
-            pangolin_core::db::update_api_settings(db, Some(&key), None, None, None)
-        })
+        .with_db_res(move |db| kyno_core::db::update_api_settings(db, Some(&key), None, None, None))
         .await;
     if let Err(e) = written {
         return render_with_dashboard_error(
@@ -801,7 +799,7 @@ pub async fn handle_status_fragment(
             // the last good markup survives until the next poll.
             log::error!("console status fragment error: {e}");
             return super::helpers::internal_error_html(
-                "The KynoCDN Console connection status could not be rendered.",
+                "The KynoDash connection status could not be rendered.",
             );
         }
     };
@@ -968,10 +966,10 @@ pub async fn render_with_badbots_error(
     .await
 }
 
-/// Render the settings page with an error message in the **KynoCDN Console**
+/// Render the settings page with an error message in the **KynoDash**
 /// panel.
 ///
-/// The KynoCDN Console form has a slot of its own: a message about the
+/// The KynoDash form has a slot of its own: a message about the
 /// bearer token belongs next to the token field, not in a panel the
 /// operator did not submit.
 pub async fn render_with_dashboard_error(

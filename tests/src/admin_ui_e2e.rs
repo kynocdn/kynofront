@@ -1,12 +1,12 @@
-//! Admin UI e2e tests — full HTTP requests against a real pangolin-ngx binary.
+//! Admin UI e2e tests — full HTTP requests against a real kyno-front binary.
 //!
 //! Covers: login flow, auth redirect, CSRF enforcement, and CRUD for all
 //! entities (sites, domains, tokens, certs) plus tunnels (read-only).
 //!
-//! Prerequisites: `make build` (or `cargo build --release -p ngx -p tun`)
+//! Prerequisites: `make build` (or `cargo build --release -p front -p tun`)
 
 use crate::admin_harness::AdminClient;
-use crate::harness::{NgxProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, init_kynofront_db};
 use scraper::{Html, Selector};
 
 // ── helper ──────────────────────────────────────────────────────────────────
@@ -15,18 +15,18 @@ fn new_client_no_redirect() -> reqwest::Client {
     AdminClient::build_http_client()
 }
 
-async fn start_ngx() -> NgxProcess {
-    NgxProcess::start(init_pangolin_db).await
+async fn start_front() -> FrontProcess {
+    FrontProcess::start(init_kynofront_db).await
 }
 
 // ── §1 — Unauthorized redirects ─────────────────────────────────────────────
 
 #[tokio::test]
 async fn unauth_redirect_dashboard() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     for path in &["/", "/sites", "/sites/new", "/domains", "/tun", "/certs"] {
-        let resp = client.get(&ngx.admin_url(path)).send().await.unwrap();
+        let resp = client.get(&front.admin_url(path)).send().await.unwrap();
         assert_eq!(resp.status().as_u16(), 302, "path {} should redirect", path);
         let loc = resp
             .headers()
@@ -46,8 +46,8 @@ async fn unauth_redirect_dashboard() {
 
 #[tokio::test]
 async fn login_page_renders() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     let resp = client.get("/login").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let body = resp.text().await.unwrap();
@@ -63,8 +63,8 @@ async fn login_page_renders() {
 
 #[tokio::test]
 async fn login_bad_password() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     let resp = client
         .post_form(
             "/login",
@@ -87,8 +87,8 @@ async fn login_bad_password() {
 /// bar the sticky form headers depend on below 1024 pixels.
 #[tokio::test]
 async fn the_overview_renders_the_sidebar_shell() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/").await.unwrap().text().await.unwrap();
@@ -200,10 +200,10 @@ async fn the_overview_renders_the_sidebar_shell() {
 /// The admin listener serves the KynoCDN favicon without a session.
 #[tokio::test]
 async fn the_admin_favicon_is_public() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .get(&ngx.admin_url("/favicon.ico"))
+        .get(&front.admin_url("/favicon.ico"))
         .send()
         .await
         .unwrap();
@@ -220,10 +220,10 @@ async fn the_admin_favicon_is_public() {
 
 #[tokio::test]
 async fn login_correct_sets_cookies() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .post(&ngx.admin_url("/login"))
+        .post(&front.admin_url("/login"))
         .form(&[("username", "admin"), ("password", "admin")])
         .send()
         .await
@@ -235,10 +235,10 @@ async fn login_correct_sets_cookies() {
         .into_iter()
         .filter_map(|v| v.to_str().ok())
         .collect();
-    let has_session = set_cookie.iter().any(|c| c.contains("pangolin_session="));
-    let has_csrf = set_cookie.iter().any(|c| c.contains("pangolin_csrf="));
-    assert!(has_session, "missing pangolin_session cookie");
-    assert!(has_csrf, "missing pangolin_csrf cookie");
+    let has_session = set_cookie.iter().any(|c| c.contains("kynofront_session="));
+    let has_csrf = set_cookie.iter().any(|c| c.contains("kynofront_csrf="));
+    assert!(has_session, "missing kynofront_session cookie");
+    assert!(has_csrf, "missing kynofront_csrf cookie");
 }
 
 // ── §5 — The overview page renders after login ──────────────────────────────
@@ -248,8 +248,8 @@ async fn login_correct_sets_cookies() {
 
 #[tokio::test]
 async fn overview_renders_after_login() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
@@ -261,8 +261,8 @@ async fn overview_renders_after_login() {
 
 #[tokio::test]
 async fn sites_list_empty() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/sites").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
@@ -278,8 +278,8 @@ async fn sites_list_empty() {
 
 #[tokio::test]
 async fn sites_new_page_is_full_page() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/sites/new").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
@@ -305,8 +305,8 @@ async fn sites_new_page_is_full_page() {
 
 #[tokio::test]
 async fn sites_create_valid() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -351,8 +351,8 @@ async fn sites_create_valid() {
 
 #[tokio::test]
 async fn sites_create_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client
         .post_form(
@@ -376,8 +376,8 @@ async fn sites_create_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn sites_create_invalid_backend() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -411,8 +411,8 @@ async fn sites_create_invalid_backend() {
 
 #[tokio::test]
 async fn sites_edit_page_prefilled() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site first
@@ -452,8 +452,8 @@ async fn sites_edit_page_prefilled() {
 
 #[tokio::test]
 async fn sites_update() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create
@@ -509,8 +509,8 @@ async fn sites_update() {
 
 #[tokio::test]
 async fn sites_delete_with_csrf() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -549,8 +549,8 @@ async fn sites_delete_with_csrf() {
 
 #[tokio::test]
 async fn sites_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -564,8 +564,8 @@ async fn sites_delete_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn sites_delete_verified_in_list() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -615,8 +615,8 @@ async fn sites_delete_verified_in_list() {
 
 #[tokio::test]
 async fn sites_create_full_ui_flow() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Sites page renders a "New site" link.
@@ -687,8 +687,8 @@ async fn sites_create_full_ui_flow() {
 
 #[tokio::test]
 async fn sites_create_full_ui_flow_unique_names() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for site_name in &["flow-a", "flow-b"] {
@@ -742,8 +742,8 @@ async fn sites_create_full_ui_flow_unique_names() {
 
 #[tokio::test]
 async fn sites_list_mobile_cards_well_formed() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create 3 sites so the regression (visible only with N>1) would manifest.
@@ -869,8 +869,8 @@ async fn sites_list_mobile_cards_well_formed() {
 
 #[tokio::test]
 async fn domains_create_and_list() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site first (domain needs a site_name)
@@ -930,8 +930,8 @@ async fn domains_create_and_list() {
 async fn domains_challenge_kind_form_persists() {
     use rusqlite::Connection;
 
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site first.
@@ -979,7 +979,7 @@ async fn domains_challenge_kind_form_persists() {
 
     // Verify the row in SQLite has the explicit kind. The harness
     // can open the same DB file (WAL) and read the column.
-    let db_path = ngx.db_path();
+    let db_path = front.db_path();
     let conn = Connection::open(&db_path).expect("open db");
     let kind: Option<String> = conn
         .query_row(
@@ -1014,8 +1014,8 @@ async fn domains_challenge_kind_form_persists() {
 async fn domains_wildcard_http01_rejected_at_save() {
     use rusqlite::Connection;
 
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site + a DNS provider so the wildcard rule does
@@ -1090,7 +1090,7 @@ async fn domains_wildcard_http01_rejected_at_save() {
     );
 
     // Verify no row was inserted.
-    let db_path = ngx.db_path();
+    let db_path = front.db_path();
     let conn = Connection::open(&db_path).expect("open db");
     let count: i64 = conn
         .query_row(
@@ -1108,8 +1108,8 @@ async fn domains_wildcard_http01_rejected_at_save() {
 /// drops the `<option value="...">` rows, this fails.
 #[tokio::test]
 async fn domains_new_page_has_challenge_kind_dropdown() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -1133,8 +1133,8 @@ async fn domains_new_page_has_challenge_kind_dropdown() {
 
 #[tokio::test]
 async fn domains_create_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -1153,8 +1153,8 @@ async fn domains_create_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn domains_delete_with_csrf() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Setup: site + domain
@@ -1206,8 +1206,8 @@ async fn domains_delete_with_csrf() {
 
 #[tokio::test]
 async fn domains_delete_verified_removed() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -1305,8 +1305,8 @@ async fn setup_domain_for_edit(client: &AdminClient, domain: &str, site_name: &s
 /// with the row's current values pre-filled.
 #[tokio::test]
 async fn domains_edit_page_renders_with_current_values() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     setup_domain_for_edit(&client, "edit-render.com", "site-edit-render").await;
 
@@ -1331,8 +1331,8 @@ async fn domains_edit_page_renders_with_current_values() {
 /// `/domains/{domain}/edit`.
 #[tokio::test]
 async fn domains_list_has_edit_button() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     setup_domain_for_edit(&client, "edit-link.com", "site-edit-link").await;
 
@@ -1347,8 +1347,8 @@ async fn domains_list_has_edit_button() {
 /// `POST /api/domains/{domain}/edit` updates site_name + reloads.
 #[tokio::test]
 async fn domains_edit_updates_site_name() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Two sites so we can move the domain between them.
@@ -1477,8 +1477,8 @@ async fn domains_edit_updates_site_name() {
 /// non-wildcard domains (covers the `dns_provider` None path).
 #[tokio::test]
 async fn domains_edit_can_clear_dns_provider() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     setup_domain_for_edit(&client, "no-dns.com", "site-no-dns").await;
 
@@ -1512,8 +1512,8 @@ async fn domains_edit_can_clear_dns_provider() {
 /// (preserves the handle_create invariant).
 #[tokio::test]
 async fn domains_edit_wildcard_requires_dns_provider() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Setup a DNS provider so we can prove the wildcard is the rejection
@@ -1605,8 +1605,8 @@ async fn domains_edit_wildcard_requires_dns_provider() {
 /// POST with non-existent dns_provider must be rejected.
 #[tokio::test]
 async fn domains_edit_nonexistent_dns_provider_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     setup_domain_for_edit(&client, "needs-dns.com", "site-needs-dns").await;
 
@@ -1648,8 +1648,8 @@ async fn domains_edit_nonexistent_dns_provider_rejected() {
 /// `GET /domains/{nonexistent}/edit` should 404.
 #[tokio::test]
 async fn domains_edit_404_for_missing_domain() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/domains/nope.com/edit").await.unwrap();
@@ -1666,8 +1666,8 @@ async fn domains_edit_404_for_missing_domain() {
 
 #[tokio::test]
 async fn certs_create_and_list() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/certs").await.unwrap().text().await.unwrap();
@@ -1695,8 +1695,8 @@ async fn certs_create_and_list() {
 
 #[tokio::test]
 async fn certs_new_page_is_full_page() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/certs/new").await.unwrap();
@@ -1719,8 +1719,8 @@ async fn certs_new_page_is_full_page() {
 
 #[tokio::test]
 async fn certs_create_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -1739,8 +1739,8 @@ async fn certs_create_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn certs_list_page_renders() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/certs").await.unwrap();
@@ -1754,8 +1754,8 @@ async fn certs_list_page_renders() {
 
 #[tokio::test]
 async fn certs_delete_with_csrf() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/certs").await.unwrap().text().await.unwrap();
@@ -1792,8 +1792,8 @@ async fn certs_delete_with_csrf() {
 
 #[tokio::test]
 async fn tunnels_list_renders_with_new_button() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/tun").await.unwrap();
@@ -1808,8 +1808,8 @@ async fn tunnels_list_renders_with_new_button() {
 
 #[tokio::test]
 async fn tunnels_new_page_is_full_page() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/tun/new").await.unwrap();
@@ -1837,8 +1837,8 @@ async fn tunnels_new_page_is_full_page() {
 #[tokio::test]
 async fn tunnels_create_valid_auto_token() {
     // Token field left blank → server auto-generates via OsRng
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/tun/new").await.unwrap().text().await.unwrap();
@@ -1883,8 +1883,8 @@ async fn tunnels_create_valid_auto_token() {
 
 #[tokio::test]
 async fn tunnels_create_with_provided_token() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/tun/new").await.unwrap().text().await.unwrap();
@@ -1914,8 +1914,8 @@ async fn tunnels_create_with_provided_token() {
 
 #[tokio::test]
 async fn tunnels_create_with_expires_at() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/tun/new").await.unwrap().text().await.unwrap();
@@ -1946,8 +1946,8 @@ async fn tunnels_create_with_expires_at() {
 
 #[tokio::test]
 async fn tunnels_create_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -1970,8 +1970,8 @@ async fn tunnels_create_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn tunnels_create_invalid_name_chars() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/tun/new").await.unwrap().text().await.unwrap();
@@ -1999,8 +1999,8 @@ async fn tunnels_create_invalid_name_chars() {
 
 #[tokio::test]
 async fn tunnels_edit_page_prefilled() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a tunnel first
@@ -2032,8 +2032,8 @@ async fn tunnels_edit_page_prefilled() {
 
 #[tokio::test]
 async fn tunnels_update() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create
@@ -2084,8 +2084,8 @@ async fn tunnels_update() {
 
 #[tokio::test]
 async fn tunnels_delete_with_csrf() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/tun/new").await.unwrap().text().await.unwrap();
@@ -2119,8 +2119,8 @@ async fn tunnels_delete_with_csrf() {
 
 #[tokio::test]
 async fn tunnels_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -2132,8 +2132,8 @@ async fn tunnels_delete_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn tunnels_delete_verified_in_list() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/tun/new").await.unwrap().text().await.unwrap();
@@ -2167,8 +2167,8 @@ async fn tunnels_delete_verified_in_list() {
 
 #[tokio::test]
 async fn tunnels_edit_missing_name_bad_request() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/tun/edit").await.unwrap();
@@ -2181,8 +2181,8 @@ async fn tunnels_edit_missing_name_bad_request() {
 
 #[tokio::test]
 async fn tunnels_edit_nonexistent_not_found() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/tun/edit?name=nonexistent-node").await.unwrap();
@@ -2198,12 +2198,12 @@ async fn tunnels_edit_nonexistent_not_found() {
 
 #[tokio::test]
 async fn logout_redirects_to_login() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let no_redirect = new_client_no_redirect();
 
     // Login first
     let login_resp = no_redirect
-        .post(&ngx.admin_url("/login"))
+        .post(&front.admin_url("/login"))
         .form(&[("username", "admin"), ("password", "admin")])
         .send()
         .await
@@ -2219,15 +2219,15 @@ async fn logout_redirects_to_login() {
         .collect();
     let csrf_val = set_cookies
         .iter()
-        .find(|c| c.contains("pangolin_csrf="))
-        .and_then(|c| c.split("pangolin_csrf=").nth(1))
+        .find(|c| c.contains("kynofront_csrf="))
+        .and_then(|c| c.split("kynofront_csrf=").nth(1))
         .and_then(|v| v.split(';').next())
         .unwrap_or("")
         .to_string();
 
     // Logout
     let resp = no_redirect
-        .post(&ngx.admin_url("/logout"))
+        .post(&front.admin_url("/logout"))
         .form(&[("_csrf", csrf_val.as_str())])
         .send()
         .await
@@ -2245,8 +2245,8 @@ async fn logout_redirects_to_login() {
 
 #[tokio::test]
 async fn after_logout_redirects_to_login() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Confirm access
@@ -2255,7 +2255,11 @@ async fn after_logout_redirects_to_login() {
 
     // Now check that without session, we'd redirect (fresh client)
     let fresh_client = new_client_no_redirect();
-    let resp2 = fresh_client.get(&ngx.admin_url("/")).send().await.unwrap();
+    let resp2 = fresh_client
+        .get(&front.admin_url("/"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp2.status().as_u16(), 302);
 }
 
@@ -2263,8 +2267,8 @@ async fn after_logout_redirects_to_login() {
 
 #[tokio::test]
 async fn nav_active_state_per_page() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let pages = [
@@ -2295,8 +2299,8 @@ async fn nav_active_state_per_page() {
 
 #[tokio::test]
 async fn site_domains_subpage_renders() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site
@@ -2378,8 +2382,8 @@ async fn site_domains_subpage_renders() {
 
 #[tokio::test]
 async fn site_domains_count_link_in_sites_table() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site with one domain
@@ -2429,10 +2433,10 @@ async fn site_domains_count_link_in_sites_table() {
 
 #[tokio::test]
 async fn site_domains_subpage_unauth_redirects() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .get(&ngx.admin_url("/site/test-site/domains"))
+        .get(&front.admin_url("/site/test-site/domains"))
         .send()
         .await
         .unwrap();
@@ -2457,8 +2461,8 @@ async fn site_domains_subpage_unauth_redirects() {
 
 #[tokio::test]
 async fn the_site_domains_htmx_endpoints_are_gone() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for path in [
@@ -2483,8 +2487,8 @@ async fn the_site_domains_htmx_endpoints_are_gone() {
 
 #[tokio::test]
 async fn the_new_domain_form_of_a_site_locks_the_site() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site
@@ -2554,8 +2558,8 @@ async fn the_new_domain_form_of_a_site_locks_the_site() {
 
 #[tokio::test]
 async fn sites_create_preserves_form_values_on_error() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -2615,8 +2619,8 @@ async fn sites_create_preserves_form_values_on_error() {
 
 #[tokio::test]
 async fn sites_create_direct_file_backend() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -2658,8 +2662,8 @@ async fn sites_create_direct_file_backend() {
 async fn sites_edit_preserves_file_path_leading_slash() {
     // Regression: edit page for a file:// site used to show the path
     // without its leading slash, so a re-submit would drop the root.
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site with file:// URL (the leading slash in the path is
@@ -2720,8 +2724,8 @@ async fn sites_create_file_long_path_server_side_fallback() {
     // submitted. The server should still be able to assemble the backend
     // from the individual form fields (`route_mode`, `direct_protocol`,
     // `direct_host`).
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -2770,8 +2774,8 @@ async fn sites_create_file_long_path_server_side_fallback() {
 
 #[tokio::test]
 async fn sites_create_tunnel_backend_no_tunnels_registered() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The new site form should always render the route-mode picker
@@ -2796,8 +2800,8 @@ async fn sites_create_tunnel_backend_no_tunnels_registered() {
 
 #[tokio::test]
 async fn sites_edit_and_update() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create
@@ -2886,8 +2890,8 @@ async fn sites_edit_and_update() {
 
 #[tokio::test]
 async fn tun_new_page_renders() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/tun/new").await.unwrap();
@@ -2905,8 +2909,8 @@ async fn tun_new_page_renders() {
 
 #[tokio::test]
 async fn tun_crud_full_ui_flow() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // GET /tun/new page, capture CSRF.
@@ -3003,8 +3007,8 @@ async fn tun_crud_full_ui_flow() {
 
 #[tokio::test]
 async fn tun_create_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -3029,8 +3033,8 @@ async fn tun_create_no_csrf_forbidden() {
 
 #[tokio::test]
 async fn domains_hx_delete_with_body_csrf_works() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Create a site + domain
@@ -3111,8 +3115,8 @@ async fn domains_hx_delete_with_body_csrf_works() {
 
 #[tokio::test]
 async fn tun_create_duplicate_fails_without_overwriting() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Create first tun with a distinct token
@@ -3197,8 +3201,8 @@ async fn tun_create_duplicate_fails_without_overwriting() {
 /// admin form's explicit `CertStatus::Issued`).
 #[tokio::test]
 async fn certs_manual_upload_lands_as_issued() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/certs").await.unwrap().text().await.unwrap();
@@ -3236,8 +3240,8 @@ async fn certs_manual_upload_lands_as_issued() {
 /// enabled domain.
 #[tokio::test]
 async fn domain_with_auto_issue_writes_pending_cert_row() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create a site to anchor the domain.
@@ -3308,8 +3312,8 @@ async fn domain_with_auto_issue_writes_pending_cert_row() {
 /// Verifies both the listing semantics and the chip-bar highlighting.
 #[tokio::test]
 async fn certs_table_filter_by_status() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Seed two manual certs (both Issued) and one Failed row via direct
@@ -3332,9 +3336,9 @@ async fn certs_table_filter_by_status() {
             .await
             .unwrap();
     }
-    // Direct DB write for the failed row — same SQLite file the ngx
-    // process is using (see `init_pangolin_db` / `NgxProcess::start`).
-    let conn = rusqlite::Connection::open(ngx.db_path()).unwrap();
+    // Direct DB write for the failed row — same SQLite file the front
+    // process is using (see `init_kynofront_db` / `FrontProcess::start`).
+    let conn = rusqlite::Connection::open(front.db_path()).unwrap();
     conn.execute(
         "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status, last_error)
          VALUES (?1, '/tmp/f.pem', '/tmp/f.key', '[]', 'acme', 0, 'failed', 'mock failure')",
@@ -3392,8 +3396,8 @@ async fn certs_table_filter_by_status() {
 /// dashboard template doesn't have to special-case missing keys.
 #[tokio::test]
 async fn certs_summary_endpoint_returns_status_counts() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Seed one Issued (via the manual form) + one Failed (direct DB).
@@ -3411,7 +3415,7 @@ async fn certs_summary_endpoint_returns_status_counts() {
         )
         .await
         .unwrap();
-    let conn = rusqlite::Connection::open(ngx.db_path()).unwrap();
+    let conn = rusqlite::Connection::open(front.db_path()).unwrap();
     conn.execute(
         "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status, last_error)
          VALUES (?1, '/tmp/f.pem', '/tmp/f.key', '[]', 'acme', 0, 'failed', 'boom')",
@@ -3448,8 +3452,8 @@ async fn certs_summary_endpoint_returns_status_counts() {
 /// at `/certs?status=failed`; this is the "一目了然" goal from the issue.
 #[tokio::test]
 async fn dashboard_badge_clickable_when_failed_or_in_flight() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Empty state: no failed badge.
@@ -3460,7 +3464,7 @@ async fn dashboard_badge_clickable_when_failed_or_in_flight() {
     );
 
     // Seed a failed row.
-    let conn = rusqlite::Connection::open(ngx.db_path()).unwrap();
+    let conn = rusqlite::Connection::open(front.db_path()).unwrap();
     conn.execute(
         "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status, last_error)
          VALUES (?1, '/tmp/f.pem', '/tmp/f.key', '[]', 'acme', 0, 'failed', 'mock failure')",
@@ -3487,7 +3491,7 @@ async fn dashboard_badge_clickable_when_failed_or_in_flight() {
     );
 
     // Seed an in-flight row too; the in-flight badge appears.
-    let conn = rusqlite::Connection::open(ngx.db_path()).unwrap();
+    let conn = rusqlite::Connection::open(front.db_path()).unwrap();
     conn.execute(
         "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status)
          VALUES (?1, '/tmp/p.pem', '/tmp/p.key', '[]', 'acme', 0, 'pending')",
@@ -3513,8 +3517,8 @@ async fn dashboard_badge_clickable_when_failed_or_in_flight() {
 /// is rejected with 403 (same shape as the other mutating endpoints).
 #[tokio::test]
 async fn certs_retry_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -3530,8 +3534,8 @@ async fn certs_retry_no_csrf_forbidden() {
 /// slow ACME round-trip).
 #[tokio::test]
 async fn certs_retry_redirects_back_to_certs() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/certs").await.unwrap().text().await.unwrap();
@@ -3558,17 +3562,17 @@ async fn certs_retry_redirects_back_to_certs() {
 
 /// Startup watchdog (issue #45 follow-up): a row left in `Issuing`
 /// with a stale `started_at` must be swept back to `Failed` the next
-/// time `pangolin-ngx` starts. Without this, a process killed
+/// time `kyno-front` starts. Without this, a process killed
 /// mid-ACME-call leaves the row spinning forever.
 #[tokio::test]
 async fn startup_watchdog_resets_stuck_issuing_rows() {
     // Pre-seed the DB with a stuck row whose `started_at` is well past
-    // the 10-minute watchdog window, then start ngx. The watchdog runs
+    // the 10-minute watchdog window, then start front. The watchdog runs
     // inside `App::new` (the very first thing the binary does after
     // `db::migrate`), so by the time the admin port answers /certs
     // the row has already been demoted to Failed.
-    let ngx = NgxProcess::start(|path| {
-        crate::harness::init_pangolin_db(path);
+    let front = FrontProcess::start(|path| {
+        crate::harness::init_kynofront_db(path);
         let conn = rusqlite::Connection::open(path).unwrap();
         conn.execute(
             "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status, started_at)
@@ -3578,7 +3582,7 @@ async fn startup_watchdog_resets_stuck_issuing_rows() {
         .unwrap();
     })
     .await;
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/certs").await.unwrap().text().await.unwrap();
@@ -3606,8 +3610,8 @@ async fn startup_watchdog_resets_stuck_issuing_rows() {
 /// uses) and assert it appears.
 #[tokio::test]
 async fn dashboard_activity_panel_shows_recent_events() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Empty state: the panel is intentionally hidden so a fresh install
@@ -3627,7 +3631,7 @@ async fn dashboard_activity_panel_shows_recent_events() {
     // card border tints and the (will-be-empty) activity panel still
     // takes the rendering path. Then assert by reading the rendered
     // HTML.
-    let conn = rusqlite::Connection::open(ngx.db_path()).unwrap();
+    let conn = rusqlite::Connection::open(front.db_path()).unwrap();
     conn.execute(
         "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status, last_error, started_at)
          VALUES (?1, '/tmp/x.pem', '/tmp/x.key', '[]', 'acme', 0, 'failed', 'mock failure', '2026-06-13T00:00:00Z')",
@@ -3661,12 +3665,12 @@ async fn dashboard_activity_panel_shows_recent_events() {
 /// palette the rest of the UI uses.
 #[tokio::test]
 async fn the_overview_keeps_its_modules_and_its_palette() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The cert badges only render when there is something to report.
-    let conn = rusqlite::Connection::open(ngx.db_path()).unwrap();
+    let conn = rusqlite::Connection::open(front.db_path()).unwrap();
     conn.execute(
         "INSERT INTO certs (domain, cert_file, key_file, sans, source, issued_at, status, last_error)
          VALUES (?1, '/tmp/f.pem', '/tmp/f.key', '[]', 'acme', 0, 'failed', 'mock failure')",
@@ -3739,8 +3743,8 @@ async fn the_overview_keeps_its_modules_and_its_palette() {
 /// (issue #48, sites migration).
 #[tokio::test]
 async fn sites_hx_delete_with_body_csrf_works() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Create a site via the legacy form-POST path so we don't
@@ -3793,8 +3797,8 @@ async fn sites_hx_delete_with_body_csrf_works() {
 /// DELETE /api/sites/{name} without CSRF → 403 (issue #48).
 #[tokio::test]
 async fn sites_hx_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Send a non-empty body so the pingora body-read doesn't stall
@@ -3816,8 +3820,8 @@ async fn sites_hx_delete_no_csrf_forbidden() {
 /// (issue #48, tun migration).
 #[tokio::test]
 async fn tun_hx_delete_with_body_csrf_works() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Create a tun via the form-POST route.
@@ -3863,8 +3867,8 @@ async fn tun_hx_delete_with_body_csrf_works() {
 /// DELETE /api/tun/{name} without CSRF → 403 (issue #48).
 #[tokio::test]
 async fn tun_hx_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Send a non-empty body so the pingora body-read doesn't stall.
@@ -3884,8 +3888,8 @@ async fn tun_hx_delete_no_csrf_forbidden() {
 /// (issue #48, certs migration).
 #[tokio::test]
 async fn certs_hx_delete_with_body_csrf_works() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Create a cert via the form-POST route.
@@ -3934,8 +3938,8 @@ async fn certs_hx_delete_with_body_csrf_works() {
 /// DELETE /api/certs/{domain} without CSRF → 403 (issue #48).
 #[tokio::test]
 async fn certs_hx_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Send a non-empty body so the pingora body-read doesn't stall.
@@ -3958,8 +3962,8 @@ async fn certs_hx_delete_no_csrf_forbidden() {
 /// (issue #48, dns migration).
 #[tokio::test]
 async fn dns_hx_delete_with_body_csrf_works() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // 1. Create a provider via the form-POST route.
@@ -4005,8 +4009,8 @@ async fn dns_hx_delete_with_body_csrf_works() {
 /// DELETE /api/dns/{name} without CSRF → 403 (issue #48).
 #[tokio::test]
 async fn dns_hx_delete_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Send a non-empty body so the pingora body-read doesn't stall.
@@ -4030,8 +4034,8 @@ async fn dns_hx_delete_no_csrf_forbidden() {
 /// `/ratelimit` page shows the policy of every site.
 #[tokio::test]
 async fn ratelimit_site_form_persists_the_policy() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create the site with a rate-limit policy.
@@ -4077,7 +4081,7 @@ async fn ratelimit_site_form_persists_the_policy() {
 
     // The policy landed in the database.
     {
-        let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+        let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
         let req_limit: i64 = conn
             .query_row(
                 "SELECT req_limit FROM site_rate_limits WHERE site_name = 'limited'",
@@ -4169,8 +4173,8 @@ async fn ratelimit_site_form_persists_the_policy() {
 /// again with the HTMX delete endpoint.
 #[tokio::test]
 async fn ratelimit_ip_rule_add_and_delete() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client.get("/ratelimit").await.unwrap();
@@ -4192,7 +4196,7 @@ async fn ratelimit_ip_rule_add_and_delete() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302, "add should redirect");
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM ip_rules", [], |r| r.get(0))
         .expect("count ip_rules");
@@ -4261,8 +4265,8 @@ fn assert_wide_main(body: &str) {
 /// screen empty.
 #[tokio::test]
 async fn sites_edit_page_uses_the_wide_layout() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The new page.
@@ -4314,8 +4318,8 @@ async fn sites_edit_page_uses_the_wide_layout() {
 /// finding one of them meant squinting at wrapped small print.
 #[tokio::test]
 async fn sites_edit_bot_list_is_a_filterable_table() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -4435,8 +4439,8 @@ async fn sites_edit_bot_list_is_a_filterable_table() {
 /// `the_bot_table_lives_in_a_panel_of_its_own`.
 #[tokio::test]
 async fn sites_edit_bot_table_is_not_covered_by_a_sticky_column() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -4506,8 +4510,8 @@ async fn sites_edit_bot_table_is_not_covered_by_a_sticky_column() {
 /// or the first paint shows a malformed URL.
 #[tokio::test]
 async fn sites_edit_backend_preview_keeps_the_url_separator() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -4557,8 +4561,8 @@ async fn sites_edit_backend_preview_keeps_the_url_separator() {
 /// would, and looks the bot up in the database.
 #[tokio::test]
 async fn sites_edit_bot_checkboxes_still_save_the_bot_list() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Create the site.
@@ -4611,7 +4615,7 @@ async fn sites_edit_bot_checkboxes_still_save_the_bot_list() {
     );
 
     // The bot is in the site's list.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let bot: String = conn
         .query_row(
             "SELECT bot_name FROM site_rate_limit_bots WHERE site_name = 'bot-save-site'",
@@ -4628,8 +4632,8 @@ async fn sites_edit_bot_checkboxes_still_save_the_bot_list() {
 /// live "blocked clients" list.
 #[tokio::test]
 async fn dashboard_lists_the_blocked_clients_live() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = rusqlite::Connection::open(db_path).expect("open db");
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
@@ -4655,11 +4659,11 @@ async fn dashboard_lists_the_blocked_clients_live() {
     .await;
 
     // Trigger a rejection: the client is blacklisted → 403.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _body) = crate::harness::raw_request(&addr, "blocked.test", "GET", "/", b"").await;
     assert_eq!(status, 403, "the blacklisted client must be rejected");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The counters are published once per second — poll for the row.
@@ -4707,8 +4711,8 @@ async fn dashboard_lists_the_blocked_clients_live() {
 /// test flaky.
 #[tokio::test]
 async fn a_throttled_known_bot_shows_up_in_the_tables_with_its_name() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = rusqlite::Connection::open(db_path).expect("open db");
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
@@ -4760,7 +4764,7 @@ async fn a_throttled_known_bot_shows_up_in_the_tables_with_its_name() {
 
     // The client claims to be the bot — the gateway verifies the
     // marker against the seeded prefix set.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let ua = "Testbot/1.0";
     let (status, _body) =
         crate::harness::raw_request_with_user_agent(&addr, "bot.test", "GET", "/", b"", ua).await;
@@ -4772,7 +4776,7 @@ async fn a_throttled_known_bot_shows_up_in_the_tables_with_its_name() {
         crate::harness::raw_request_with_user_agent(&addr, "bot.test", "GET", "/", b"", ua).await;
     assert_eq!(status, 429, "the bot must be over the site's limit");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The counters are published once per second — poll for the row.
@@ -4831,8 +4835,8 @@ async fn a_throttled_known_bot_shows_up_in_the_tables_with_its_name() {
 /// (issue #149, R6).
 #[tokio::test]
 async fn a_rejected_client_shows_up_with_its_user_agent() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         crate::harness::enable_badbots(db_path);
         let conn = rusqlite::Connection::open(db_path).expect("open db");
         let now = chrono::Utc::now().to_rfc3339();
@@ -4860,8 +4864,8 @@ async fn a_rejected_client_shows_up_with_its_user_agent() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
-    let ua = "PangolinIssue149/1.0";
+    let addr = format!("127.0.0.1:{}", front.http_port);
+    let ua = "KynoFrontIssue149/1.0";
     let (status, _body) =
         crate::harness::raw_request_with_user_agent(&addr, "ua.test", "GET", "/", b"", ua).await;
     // The site has no backend, so the gateway answers 502 — what
@@ -4879,7 +4883,7 @@ async fn a_rejected_client_shows_up_with_its_user_agent() {
         "the throttled client must be escalated to 403, got {status}"
     );
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The counters are published once per second — poll for the row.
@@ -4888,19 +4892,19 @@ async fn a_rejected_client_shows_up_with_its_user_agent() {
         let resp = client.get("/api/ratelimit/sites").await.unwrap();
         assert_eq!(resp.status().as_u16(), 200);
         html = resp.text().await.unwrap();
-        if html.contains("data-ua=\"PangolinIssue149/1.0\"") {
+        if html.contains("data-ua=\"KynoFrontIssue149/1.0\"") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert!(
-        html.contains("data-ua=\"PangolinIssue149/1.0\""),
+        html.contains("data-ua=\"KynoFrontIssue149/1.0\""),
         "the rejected client must be listed with its user agent: {html}"
     );
     // The cell shows the user agent and keeps the full value in its
     // title.
     assert!(
-        html.contains("title=\"PangolinIssue149/1.0\""),
+        html.contains("title=\"KynoFrontIssue149/1.0\""),
         "the user-agent cell must carry the value: {html}"
     );
 
@@ -4910,13 +4914,13 @@ async fn a_rejected_client_shows_up_with_its_user_agent() {
         let resp = client.get("/api/ratelimit/blocked").await.unwrap();
         assert_eq!(resp.status().as_u16(), 200);
         html = resp.text().await.unwrap();
-        if html.contains("data-ua=\"PangolinIssue149/1.0\"") {
+        if html.contains("data-ua=\"KynoFrontIssue149/1.0\"") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert!(
-        html.contains("data-ua=\"PangolinIssue149/1.0\""),
+        html.contains("data-ua=\"KynoFrontIssue149/1.0\""),
         "the rejected client must be listed with its user agent: {html}"
     );
 }
@@ -4930,10 +4934,10 @@ async fn a_rejected_client_shows_up_with_its_user_agent() {
 /// session like every other functional route (issue #419).
 #[tokio::test]
 async fn admin_ui_lang_switcher_sets_cookie_and_redirects() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
     let resp = client
-        .get(&ngx.admin_url("/lang/zh-CN"))
+        .get(&front.admin_url("/lang/zh-CN"))
         .send()
         .await
         .unwrap();
@@ -4944,7 +4948,7 @@ async fn admin_ui_lang_switcher_sets_cookie_and_redirects() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(
-        cookie.contains("pangolin_lang=zh-CN"),
+        cookie.contains("kynofront_lang=zh-CN"),
         "the language cookie must be set, got: {cookie}"
     );
     let location = resp
@@ -4963,10 +4967,10 @@ async fn admin_ui_lang_switcher_sets_cookie_and_redirects() {
 /// functional route (issue #419).
 #[tokio::test]
 async fn admin_ui_lang_switcher_requires_a_session() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .get(&ngx.admin_url("/lang/zh-CN"))
+        .get(&front.admin_url("/lang/zh-CN"))
         .send()
         .await
         .unwrap();
@@ -4988,7 +4992,7 @@ async fn admin_ui_lang_switcher_requires_a_session() {
         .map(|v| v.to_string())
         .collect();
     assert!(
-        !cookies.iter().any(|c| c.contains("pangolin_lang=")),
+        !cookies.iter().any(|c| c.contains("kynofront_lang=")),
         "the anonymous request must not write the language cookie, got: {cookies:?}"
     );
 }
@@ -5000,9 +5004,9 @@ async fn admin_ui_lang_switcher_requires_a_session() {
 /// page they are already on (issue #419).
 #[tokio::test]
 async fn admin_ui_login_page_has_no_language_switcher() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
-    let resp = client.get(&ngx.admin_url("/login")).send().await.unwrap();
+    let resp = client.get(&front.admin_url("/login")).send().await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let body = resp.text().await.unwrap();
     assert!(
@@ -5015,20 +5019,24 @@ async fn admin_ui_login_page_has_no_language_switcher() {
 /// so a request for it is a mistake, not a preference.
 #[tokio::test]
 async fn admin_ui_lang_unknown_code_is_404() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
-    let resp = client.get(&ngx.admin_url("/lang/xx")).send().await.unwrap();
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
+    let resp = client
+        .get(&front.admin_url("/lang/xx"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status().as_u16(), 404);
 }
 
 /// The switcher must not become an open redirect.
 #[tokio::test]
 async fn admin_ui_lang_next_rejects_external_url() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
     for next in ["https://evil.com", "//evil.com", "/\\evil.com", "evil.com"] {
         let resp = client
-            .get(&ngx.admin_url(&format!("/lang/zh-CN?next={next}")))
+            .get(&front.admin_url(&format!("/lang/zh-CN?next={next}")))
             .send()
             .await
             .unwrap();
@@ -5045,10 +5053,10 @@ async fn admin_ui_lang_next_rejects_external_url() {
 /// A same-site path is followed.
 #[tokio::test]
 async fn admin_ui_lang_next_keeps_a_local_path() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
     let resp = client
-        .get(&ngx.admin_url("/lang/zh-CN?next=/sites/edit?name=a"))
+        .get(&front.admin_url("/lang/zh-CN?next=/sites/edit?name=a"))
         .send()
         .await
         .unwrap();
@@ -5065,10 +5073,10 @@ async fn admin_ui_lang_next_keeps_a_local_path() {
 /// when the request carries no language cookie.
 #[tokio::test]
 async fn admin_ui_lang_accept_language_header_selects_locale() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .get(&ngx.admin_url("/login"))
+        .get(&front.admin_url("/login"))
         .header("accept-language", "zh-CN,zh;q=0.9,en;q=0.8")
         .send()
         .await
@@ -5085,12 +5093,12 @@ async fn admin_ui_lang_accept_language_header_selects_locale() {
 /// browser's preference.
 #[tokio::test]
 async fn admin_ui_lang_cookie_overrides_accept_language() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .get(&ngx.admin_url("/login"))
+        .get(&front.admin_url("/login"))
         .header("accept-language", "zh-CN")
-        .header("cookie", "pangolin_lang=en")
+        .header("cookie", "kynofront_lang=en")
         .send()
         .await
         .unwrap();
@@ -5116,8 +5124,8 @@ async fn admin_ui_lang_cookie_overrides_accept_language() {
 /// to Chinese (issue #179).
 #[tokio::test]
 async fn admin_ui_lang_switcher_is_visible_and_switches_to_chinese() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The switcher is rendered as soon as there is more than one
@@ -5156,10 +5164,10 @@ async fn admin_ui_lang_switcher_is_visible_and_switches_to_chinese() {
 /// read it before they can sign in.
 #[tokio::test]
 async fn admin_ui_login_page_renders_chinese() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = new_client_no_redirect();
     let resp = client
-        .get(&ngx.admin_url("/login"))
+        .get(&front.admin_url("/login"))
         .header("accept-language", "zh-CN")
         .send()
         .await
@@ -5186,12 +5194,12 @@ async fn admin_ui_login_page_renders_chinese() {
 /// the language is negotiated per request and `AdminClient` cannot set
 /// a header. The cookie store keeps the session, so the dashboard is
 /// reachable afterwards.
-async fn signed_in_client(ngx: &NgxProcess) -> reqwest::Client {
+async fn signed_in_client(front: &FrontProcess) -> reqwest::Client {
     let client = new_client_no_redirect();
-    let resp = client.get(&ngx.admin_url("/login")).send().await.unwrap();
+    let resp = client.get(&front.admin_url("/login")).send().await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let resp = client
-        .post(&ngx.admin_url("/login"))
+        .post(&front.admin_url("/login"))
         .form(&[("username", "admin"), ("password", "admin")])
         .send()
         .await
@@ -5212,10 +5220,10 @@ async fn signed_in_client(ngx: &NgxProcess) -> reqwest::Client {
 /// answers in the default language.
 #[tokio::test]
 async fn admin_ui_default_language_is_english() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
 
-    let resp = client.get(&ngx.admin_url("/")).send().await.unwrap();
+    let resp = client.get(&front.admin_url("/")).send().await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let body = resp.text().await.unwrap();
     assert!(
@@ -5236,11 +5244,11 @@ async fn admin_ui_default_language_is_english() {
 /// The browser's language preference picks the Chinese interface.
 #[tokio::test]
 async fn admin_ui_accept_language_zh_renders_chinese() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
 
     let resp = client
-        .get(&ngx.admin_url("/"))
+        .get(&front.admin_url("/"))
         .header("accept-language", "zh-CN")
         .send()
         .await
@@ -5266,10 +5274,10 @@ async fn admin_ui_accept_language_zh_renders_chinese() {
 /// speak has no way to change it.
 #[tokio::test]
 async fn admin_ui_lang_switcher_visible_in_both_languages() {
-    let ngx = start_ngx().await;
-    let client = signed_in_client(&ngx).await;
+    let front = start_front().await;
+    let client = signed_in_client(&front).await;
 
-    let resp = client.get(&ngx.admin_url("/")).send().await.unwrap();
+    let resp = client.get(&front.admin_url("/")).send().await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let body = resp.text().await.unwrap();
     assert!(
@@ -5278,7 +5286,7 @@ async fn admin_ui_lang_switcher_visible_in_both_languages() {
     );
 
     let resp = client
-        .get(&ngx.admin_url("/"))
+        .get(&front.admin_url("/"))
         .header("accept-language", "zh-CN")
         .send()
         .await
@@ -5301,8 +5309,8 @@ async fn page_body(client: &AdminClient, path: &str) -> String {
 /// The switcher writes the language cookie and the cookie store keeps
 /// it, so every request the client makes afterwards is answered in
 /// Chinese.
-async fn chinese_client(ngx: &NgxProcess) -> AdminClient {
-    let client = AdminClient::new(ngx);
+async fn chinese_client(front: &FrontProcess) -> AdminClient {
+    let client = AdminClient::new(front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/lang/zh-CN").await.unwrap();
     assert_eq!(resp.status().as_u16(), 302);
@@ -5318,8 +5326,8 @@ async fn chinese_client(ngx: &NgxProcess) -> AdminClient {
 /// and the translated transport names — and the English prose is gone.
 #[tokio::test]
 async fn admin_ui_chinese_pages_carry_no_english_prose() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // ── the settings page: the save button ──
     let body = page_body(&client, "/settings").await;
@@ -5409,8 +5417,8 @@ async fn admin_ui_chinese_pages_carry_no_english_prose() {
 /// too.
 #[tokio::test]
 async fn admin_ui_site_domain_and_tunnel_pages_render_chinese() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // ── the sites ──
     let body = page_body(&client, "/sites").await;
@@ -5504,8 +5512,8 @@ async fn admin_ui_site_domain_and_tunnel_pages_render_chinese() {
 /// sees what the parser actually complained about.
 #[tokio::test]
 async fn admin_ui_site_domain_and_tunnel_validation_errors_render_chinese() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // A site whose backend cannot be parsed.
     let page = page_body(&client, "/sites/new").await;
@@ -5577,10 +5585,10 @@ async fn admin_ui_site_domain_and_tunnel_validation_errors_render_chinese() {
 /// closing the link.  Both are fixed; this test pins the result.
 #[tokio::test]
 async fn admin_ui_domain_form_dns_link_does_not_swallow_the_challenge_kind() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
 
     for chinese in [false, true] {
-        let client = AdminClient::new(&ngx);
+        let client = AdminClient::new(&front);
         client.login("admin", "admin").await.unwrap();
         if chinese {
             let resp = client.get("/lang/zh-CN").await.unwrap();
@@ -5633,8 +5641,8 @@ async fn admin_ui_domain_form_dns_link_does_not_swallow_the_challenge_kind() {
 /// too.
 #[tokio::test]
 async fn admin_ui_cert_dns_ratelimit_and_settings_pages_render_chinese() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // ── the certificates ──
     let body = page_body(&client, "/certs").await;
@@ -5774,8 +5782,8 @@ async fn admin_ui_cert_dns_ratelimit_and_settings_pages_render_chinese() {
 /// console, so the operator has to find the very same words there.
 #[tokio::test]
 async fn admin_ui_cert_and_dns_validation_errors_render_chinese() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // A certificate without a domain.
     let page = page_body(&client, "/certs/new").await;
@@ -5868,8 +5876,8 @@ async fn admin_ui_cert_and_dns_validation_errors_render_chinese() {
 /// too.
 #[tokio::test]
 async fn admin_ui_access_and_bot_log_pages_render_chinese() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // ── the access log ──
     let body = page_body(&client, "/logs").await;
@@ -6011,10 +6019,10 @@ async fn admin_ui_access_and_bot_log_pages_render_chinese() {
 /// operator and closed to everyone else.
 #[tokio::test]
 async fn admin_ui_bots_summary_endpoint_serves_the_polled_fragment() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
 
     // ── signed in: the fragment is served ──
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let resp = client.get("/api/logs/bots/summary").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
@@ -6039,7 +6047,7 @@ async fn admin_ui_bots_summary_endpoint_serves_the_polled_fragment() {
     // redirects to /login, and htmx must not swap that in.
     assert_eq!(
         resp.headers()
-            .get("x-pangolin-fragment")
+            .get("kyno-fragment")
             .and_then(|v| v.to_str().ok()),
         Some("bots-summary"),
         "the fragment must mark its own response"
@@ -6059,7 +6067,7 @@ async fn admin_ui_bots_summary_endpoint_serves_the_polled_fragment() {
     // ── signed out: no fragment ──
     let anon = new_client_no_redirect();
     let resp = anon
-        .get(&ngx.admin_url("/api/logs/bots/summary"))
+        .get(&front.admin_url("/api/logs/bots/summary"))
         .send()
         .await
         .unwrap();
@@ -6095,8 +6103,8 @@ async fn admin_ui_bots_summary_endpoint_serves_the_polled_fragment() {
 /// too.
 #[tokio::test]
 async fn admin_ui_referer_log_and_traffic_pages_render_chinese() {
-    let ngx = start_ngx().await;
-    let client = chinese_client(&ngx).await;
+    let front = start_front().await;
+    let client = chinese_client(&front).await;
 
     // ── the referer log (live) ──
     let body = page_body(&client, "/logs/referers").await;
@@ -6265,30 +6273,30 @@ async fn start_summary_backend() -> (String, tokio::task::JoinHandle<()>) {
 #[tokio::test]
 async fn admin_ui_referers_summary_endpoint_keeps_the_site_scope() {
     let (backend_addr, _backend) = start_summary_backend().await;
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = rusqlite::Connection::open(db_path).expect("open db");
             let now = chrono::Utc::now();
             for (name, domain) in [("web", "example.test"), ("shop", "shop.example.test")] {
-                pangolin_core::db::upsert_site(
+                kyno_core::db::upsert_site(
                     &conn,
-                    &pangolin_core::types::Site {
+                    &kyno_core::types::Site {
                         name: name.into(),
                         backend: format!("http://{backend_addr}"),
                         enabled: true,
                         created_at: now,
                         updated_at: now,
-                        host_mode: pangolin_core::types::HostMode::Passthrough,
+                        host_mode: kyno_core::types::HostMode::Passthrough,
                         host_custom: None,
                         domain_count: 0,
                     },
                 )
                 .expect("insert site");
-                pangolin_core::db::upsert_domain(
+                kyno_core::db::upsert_domain(
                     &conn,
-                    &pangolin_core::types::Domain {
+                    &kyno_core::types::Domain {
                         domain: domain.into(),
                         site_name: name.into(),
                         enabled: true,
@@ -6306,7 +6314,7 @@ async fn admin_ui_referers_summary_endpoint_keeps_the_site_scope() {
 
     // An external document navigation lands on the `web` site's domain
     // — one referral, scoped to that site.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _body) = crate::harness::raw_request_with_headers(
         &addr,
         "example.test",
@@ -6321,7 +6329,7 @@ async fn admin_ui_referers_summary_endpoint_keeps_the_site_scope() {
     .await;
     assert_eq!(status, 200, "the proxied request must succeed");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The counters tick on the response path; poll the fragment until
@@ -6371,7 +6379,7 @@ async fn admin_ui_referers_summary_endpoint_keeps_the_site_scope() {
     // redirects to /login, and htmx must not swap that in.
     assert_eq!(
         resp.headers()
-            .get("x-pangolin-fragment")
+            .get("kyno-fragment")
             .and_then(|v| v.to_str().ok()),
         Some("referers-summary"),
         "the fragment must mark its own response"
@@ -6407,7 +6415,7 @@ async fn admin_ui_referers_summary_endpoint_keeps_the_site_scope() {
     let resp = anon
         .get(&format!(
             "{}/api/logs/referers/summary?site=web",
-            ngx.admin_url("")
+            front.admin_url("")
         ))
         .send()
         .await
@@ -6565,8 +6573,8 @@ async fn make_site(client: &AdminClient, name: &str) {
 /// model for every form page means one look for the operator.
 #[tokio::test]
 async fn every_admin_form_page_uses_the_wide_layout() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "wide-site").await;
 
@@ -6592,8 +6600,8 @@ async fn every_admin_form_page_uses_the_wide_layout() {
 /// second group of fields.
 #[tokio::test]
 async fn the_form_pages_carry_their_tabs_and_panels() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "tabbed-site").await;
 
@@ -6681,8 +6689,8 @@ async fn the_form_pages_carry_their_tabs_and_panels() {
 /// submit button of its own: the operator sees the button on every tab.
 #[tokio::test]
 async fn the_submit_button_lives_outside_every_panel() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "action-bar-site").await;
 
@@ -6725,8 +6733,8 @@ async fn the_submit_button_lives_outside_every_panel() {
 /// The error summary sits outside every panel, so it is on every tab.
 #[tokio::test]
 async fn the_error_summary_lives_outside_every_panel() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // An empty backend fails the validation.
@@ -6795,8 +6803,8 @@ async fn the_error_summary_lives_outside_every_panel() {
 /// A failed site submission comes back to the panel that has the error.
 #[tokio::test]
 async fn the_site_form_comes_back_to_the_panel_with_the_error() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let page = client
@@ -6831,8 +6839,8 @@ async fn the_site_form_comes_back_to_the_panel_with_the_error() {
 /// The `?tab=` query parameter opens the panel it names.
 #[tokio::test]
 async fn the_tab_deep_link_opens_the_panel_it_names() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "deep-link-site").await;
 
@@ -6859,8 +6867,8 @@ async fn the_tab_deep_link_opens_the_panel_it_names() {
 /// A tab the page does not know falls back to the first one.
 #[tokio::test]
 async fn an_unknown_tab_falls_back_to_the_first_panel() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -6886,8 +6894,8 @@ async fn an_unknown_tab_falls_back_to_the_first_panel() {
 /// the query the page itself needs.
 #[tokio::test]
 async fn the_tab_links_carry_the_tab_and_the_page_path() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "link-site").await;
 
@@ -6925,8 +6933,8 @@ async fn the_tab_links_carry_the_tab_and_the_page_path() {
 /// carry no bar at all.
 #[tokio::test]
 async fn every_form_page_carries_the_form_toolbar() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for path in [
@@ -7014,8 +7022,8 @@ async fn every_form_page_carries_the_form_toolbar() {
 /// title row above the form — and the bot filter row sticks below it.
 #[tokio::test]
 async fn the_site_form_header_sticks_below_the_application_bar() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for path in ["/sites/new", "/settings"] {
@@ -7071,8 +7079,8 @@ async fn the_site_form_header_sticks_below_the_application_bar() {
 /// the operator sees all the fields at once and the form still submits.
 #[tokio::test]
 async fn the_form_pages_fall_back_to_a_scrolling_form_without_javascript() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -7103,8 +7111,8 @@ async fn the_form_pages_fall_back_to_a_scrolling_form_without_javascript() {
 /// the other.
 #[tokio::test]
 async fn the_panels_group_their_fields_in_a_twelve_column_grid() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "grid-site").await;
 
@@ -7150,8 +7158,8 @@ async fn the_panels_group_their_fields_in_a_twelve_column_grid() {
 /// list the form belongs to.
 #[tokio::test]
 async fn the_form_buttons_say_create_or_update() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "button-site").await;
 
@@ -7245,8 +7253,8 @@ async fn the_form_buttons_say_create_or_update() {
 /// full-width band with a translucent backdrop (issue #426).
 #[tokio::test]
 async fn the_admin_ui_renders_no_dialog() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "no-dialog-site").await;
 
@@ -7274,8 +7282,8 @@ async fn the_admin_ui_renders_no_dialog() {
 /// button and left the row behind (issue #426).
 #[tokio::test]
 async fn the_site_domain_page_removes_the_row_it_deletes() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "row-action-site").await;
 
@@ -7332,8 +7340,8 @@ async fn the_site_domain_page_removes_the_row_it_deletes() {
 /// open redirect (issue #426).
 #[tokio::test]
 async fn the_saved_domain_returns_to_the_site_it_came_from() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "return-site").await;
 
@@ -7410,8 +7418,8 @@ async fn the_saved_domain_returns_to_the_site_it_came_from() {
 /// edited from.
 #[tokio::test]
 async fn the_updated_domain_returns_to_the_site_it_came_from() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "edit-return-site").await;
 
@@ -7536,8 +7544,8 @@ async fn the_updated_domain_returns_to_the_site_it_came_from() {
 /// same flow (issue #426).
 #[tokio::test]
 async fn a_failed_save_keeps_the_operator_input() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "failed-save-site").await;
 
@@ -7621,8 +7629,8 @@ async fn a_failed_save_keeps_the_operator_input() {
 /// the shell and the way back (issue #426).
 #[tokio::test]
 async fn an_unknown_site_answers_the_not_found_page() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for path in [
@@ -7652,8 +7660,8 @@ async fn an_unknown_site_answers_the_not_found_page() {
 /// must still save both — a hidden panel is not a disabled one.
 #[tokio::test]
 async fn a_hidden_panel_still_submits_its_fields() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "hidden-panel-site").await;
 
@@ -7694,7 +7702,7 @@ async fn a_hidden_panel_still_submits_its_fields() {
     );
 
     // Both landed in the database.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let limit: i64 = conn
         .query_row(
             "SELECT req_limit FROM site_rate_limits WHERE site_name = ?1",
@@ -7721,8 +7729,8 @@ async fn a_hidden_panel_still_submits_its_fields() {
 /// table a sibling of everything else instead.
 #[tokio::test]
 async fn the_bot_table_lives_in_a_panel_of_its_own() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "bot-panel-site").await;
 
@@ -7767,8 +7775,8 @@ async fn the_bot_table_lives_in_a_panel_of_its_own() {
 /// The operator has to see the field they have to fix.
 #[tokio::test]
 async fn the_site_form_opens_the_panel_of_the_offending_field() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "panel-site").await;
 
@@ -7841,8 +7849,8 @@ async fn the_site_form_opens_the_panel_of_the_offending_field() {
 /// carries the tab the page was rendered with.
 #[tokio::test]
 async fn the_form_pages_post_the_tab_they_are_on() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Only the site form is tabbed any more (issue #396): the domain
@@ -7870,8 +7878,8 @@ async fn the_form_pages_post_the_tab_they_are_on() {
 /// field of these forms instead.
 #[tokio::test]
 async fn the_tabbed_forms_do_not_let_the_browser_block_the_submission() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for path in ["/sites/new", "/domains/new", "/dns/new"] {
@@ -7901,8 +7909,8 @@ async fn the_tabbed_forms_do_not_let_the_browser_block_the_submission() {
 /// make the operator click once more to reach the certificate settings.
 #[tokio::test]
 async fn the_domain_form_has_no_tabs_and_no_panels() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -7936,8 +7944,8 @@ async fn the_domain_form_has_no_tabs_and_no_panels() {
 /// The DNS form has **no tabs** any more (issue #396).
 #[tokio::test]
 async fn the_dns_form_has_no_tabs_and_no_panels() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/dns/new").await.unwrap().text().await.unwrap();
@@ -7990,8 +7998,8 @@ async fn the_dns_form_has_no_tabs_and_no_panels() {
 /// seven, and neither group is hidden.
 #[tokio::test]
 async fn the_domain_form_shows_its_two_groups_side_by_side() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -8049,8 +8057,8 @@ async fn the_domain_form_shows_its_two_groups_side_by_side() {
 /// below the form header so it stays reachable.
 #[tokio::test]
 async fn the_bot_list_spans_the_page_and_its_filter_row_sticks() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "bot-list-site").await;
 
@@ -8137,8 +8145,8 @@ async fn the_bot_list_spans_the_page_and_its_filter_row_sticks() {
 /// filled box.
 #[tokio::test]
 async fn the_rate_limit_panel_groups_its_numbers_in_three_groups() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     make_site(&client, "rate-limit-groups").await;
 
@@ -8223,8 +8231,8 @@ async fn the_rate_limit_panel_groups_its_numbers_in_three_groups() {
 /// description only.
 #[tokio::test]
 async fn the_settings_page_saves_from_the_title_row() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for (tab, form_id) in [
@@ -8317,8 +8325,8 @@ async fn the_settings_page_saves_from_the_title_row() {
 /// instead.
 #[tokio::test]
 async fn the_form_pages_carry_no_legacy_card_class() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     for path in [

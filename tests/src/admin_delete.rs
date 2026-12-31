@@ -9,8 +9,8 @@ use chrono::Utc;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site, Tun};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site, Tun};
 
 fn temp_conn() -> (TempDir, Connection) {
     let dir = TempDir::new().unwrap();

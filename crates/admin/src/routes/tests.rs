@@ -142,8 +142,8 @@ async fn start() -> (Arc<App>, tempfile::TempDir) {
     let app = Arc::new(
         App::new(
             db_path.to_str().expect("utf8"),
-            pangolin_core::Config::default(),
-            pangolin_core::CertManager::default(),
+            kyno_core::Config::default(),
+            kyno_core::CertManager::default(),
         )
         .expect("App::new"),
     );

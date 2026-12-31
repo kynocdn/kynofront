@@ -22,9 +22,9 @@ use std::time::Duration;
 use crate::mock_dashboard::{Handshake, MockDashboard, Permit};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use ngx::console_client::ConsoleClient;
-use ngx::runtime::Service;
-use pangolin_core::{App, CertManager, CertProvider};
+use front::console_client::ConsoleClient;
+use front::runtime::Service;
+use kyno_core::{App, CertManager, CertProvider};
 use tokio_util::sync::CancellationToken;
 
 /// The organisation's access token — what a node presents to enrol
@@ -63,11 +63,11 @@ impl Drop for Node {
 /// access token mean "the node has nothing to dial with".
 async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> Node {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("pangolin.db");
+    let db_path = dir.path().join("kynofront.db");
     // The log directories point into the tempdir — the default ones
     // are relative to the working directory, and a test must not write
     // into the repository.
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -87,9 +87,9 @@ async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> No
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: node_key.into(),
                 access_token: access_token.into(),
@@ -117,13 +117,16 @@ async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> No
     // which clients its own rate limiter blocked. It dials nothing
     // while there is nothing to report.
     let reporter = {
-        let service =
-            ngx::console_block::ConsoleBlockService::new(app.clone()).expect("the block reporter");
+        let service = front::console_block::ConsoleBlockService::new(app.clone())
+            .expect("the block reporter");
         let shutdown = shutdown.clone();
         let app_for_service = app.clone();
         tokio::spawn(async move {
             service
-                .run(ngx::runtime::ServiceContext::new(app_for_service, shutdown))
+                .run(front::runtime::ServiceContext::new(
+                    app_for_service,
+                    shutdown,
+                ))
                 .await
         })
     };
@@ -140,17 +143,17 @@ async fn start_node(console_api: &str, node_key: &str, access_token: &str) -> No
 /// Put a site with a rate limit into the node's database and reload
 /// the indexes, so the request path sees it.
 async fn add_site_with_a_limit(app: &Arc<App>, name: &str, req_limit: u32) {
-    let site = pangolin_core::types::Site {
+    let site = kyno_core::types::Site {
         name: name.to_string(),
         backend: "http://127.0.0.1:8080".to_string(),
         enabled: true,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
-        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_mode: kyno_core::types::HostMode::Passthrough,
         host_custom: None,
         domain_count: 0,
     };
-    let policy = pangolin_core::ratelimit::RateLimitPolicy {
+    let policy = kyno_core::ratelimit::RateLimitPolicy {
         enabled: true,
         req_limit,
         req_window_secs: 60,
@@ -164,15 +167,14 @@ async fn add_site_with_a_limit(app: &Arc<App>, name: &str, req_limit: u32) {
     };
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_site(&db, &site).expect("the site is written");
-        pangolin_core::db::upsert_site_rate_limit(&db, name, &policy)
-            .expect("the policy is written");
+        kyno_core::db::upsert_site(&db, &site).expect("the site is written");
+        kyno_core::db::upsert_site_rate_limit(&db, name, &policy).expect("the policy is written");
     }
     app.reload_indexes().await;
 }
 
 /// The limits of a site, as the request path sees them.
-fn site_limits(app: &Arc<App>, name: &str) -> Arc<pangolin_core::ratelimit::SiteLimitConfig> {
+fn site_limits(app: &Arc<App>, name: &str) -> Arc<kyno_core::ratelimit::SiteLimitConfig> {
     app.indexes
         .load()
         .limits
@@ -190,7 +192,7 @@ fn decode_body(report: &serde_json::Value) -> Vec<u8> {
 /// The SSE parser reads a command frame out of one chunk.
 #[test]
 fn the_sse_parser_reads_a_command_frame() {
-    let mut parser = ngx::sse_client::SseParser::new();
+    let mut parser = front::sse_client::SseParser::new();
     let frames = parser.push(b"data: {\"id\":\"c-1\"}\n\n");
     assert_eq!(frames.len(), 1, "{frames:?}");
     assert_eq!(frames[0].data, "{\"id\":\"c-1\"}");
@@ -234,7 +236,7 @@ async fn an_answer_that_does_not_fit_is_reported_as_an_error() {
     let dir = node.app.config.log.bot.dir.clone();
     std::fs::create_dir_all(&dir).expect("mkdir the bot log dir");
     let date = chrono::Utc::now().date_naive();
-    let path = pangolin_core::bot_log::file_path_for(&dir, date);
+    let path = kyno_core::bot_log::file_path_for(&dir, date);
     std::fs::write(&path, vec![b'x'; 2 * 1024 * 1024]).expect("write the log file");
 
     let path = format!("/api/v1/logs/bot/raw?date={}", date.format("%Y-%m-%d"));
@@ -261,9 +263,9 @@ async fn a_tun_read_carries_the_last_error_keys() {
     let node = start_node(dashboard.base_url(), "", ACCESS_TOKEN).await;
     {
         let db = node.app.db.lock().await;
-        pangolin_core::db::upsert_tun(
+        kyno_core::db::upsert_tun(
             &db,
-            &pangolin_core::types::Tun {
+            &kyno_core::types::Tun {
                 name: "office".into(),
                 token: Some("the-tun-token".into()),
                 token_hash: None,
@@ -280,10 +282,10 @@ async fn a_tun_read_carries_the_last_error_keys() {
         )
         .expect("seed the tun");
         assert!(
-            pangolin_core::db::set_tun_last_error(
+            kyno_core::db::set_tun_last_error(
                 &db,
                 "office",
-                pangolin_core::types::TunErrorKind::TokenMismatch,
+                kyno_core::types::TunErrorKind::TokenMismatch,
                 "the tunnel node presented a token that does not match the stored one",
                 "quic",
             )
@@ -399,7 +401,7 @@ async fn the_node_executes_a_write_command() {
     // The site is really in the database — the command ran against
     // the node's own state.
     let db = node.app.db.lock().await;
-    let sites = pangolin_core::db::list_sites(&db).expect("the sites");
+    let sites = kyno_core::db::list_sites(&db).expect("the sites");
     assert!(
         sites.iter().any(|s| s.name == "e2e-site"),
         "the site has to be in the database"
@@ -523,7 +525,7 @@ async fn the_node_enrols_itself_with_the_access_token() {
     // The node made a key and stored it.
     let key = {
         let db = node.app.db.lock().await;
-        pangolin_core::db::get_api_config(&db)
+        kyno_core::db::get_api_config(&db)
             .expect("the row")
             .expect("the row exists")
             .node_key
@@ -536,7 +538,7 @@ async fn the_node_enrols_itself_with_the_access_token() {
 
     // The connect request carried the access token and the node key.
     let headers = dashboard.connect_headers().await;
-    let node_id = pangolin_core::node_id();
+    let node_id = kyno_core::node_id();
     assert_eq!(
         headers.get("authorization").and_then(|v| v.to_str().ok()),
         Some(format!("Bearer {key}").as_str()),
@@ -544,20 +546,20 @@ async fn the_node_enrols_itself_with_the_access_token() {
     );
     assert_eq!(
         headers
-            .get("x-pangolin-access-token")
+            .get("kyno-access-token")
             .and_then(|v| v.to_str().ok()),
         Some(ACCESS_TOKEN),
         "the access token is presented on the connect request"
     );
     assert_eq!(
         headers
-            .get("x-pangolin-node-hostname")
+            .get("kyno-node-hostname")
             .and_then(|v| v.to_str().ok()),
         Some(node_id.as_str()),
         "the hostname travels as readable information"
     );
     assert!(
-        headers.get("x-pangolin-node-sig").is_none(),
+        headers.get("kyno-node-sig").is_none(),
         "the node signs nothing any more"
     );
 
@@ -589,15 +591,15 @@ async fn the_result_request_carries_no_access_token_and_no_hostname() {
 
     let headers = dashboard.result_headers().await;
     assert!(
-        headers.get("x-pangolin-access-token").is_none(),
+        headers.get("kyno-access-token").is_none(),
         "the access token must not ride along on a result: {headers:?}"
     );
     assert!(
-        headers.get("x-pangolin-node-hostname").is_none(),
+        headers.get("kyno-node-hostname").is_none(),
         "the hostname must not ride along on a result: {headers:?}"
     );
     assert!(
-        headers.get("x-pangolin-node-sig").is_none(),
+        headers.get("kyno-node-sig").is_none(),
         "the node signs nothing any more: {headers:?}"
     );
     assert!(
@@ -808,7 +810,7 @@ async fn the_node_reconnects_at_once_when_the_settings_change() {
     let dashboard = MockDashboard::start(ACCESS_TOKEN).await;
     {
         let db = node.app.db.lock().await;
-        pangolin_core::db::update_api_settings(&db, None, None, Some(dashboard.base_url()), None)
+        kyno_core::db::update_api_settings(&db, None, None, Some(dashboard.base_url()), None)
             .expect("the operator saves the new address");
     }
 
@@ -858,10 +860,10 @@ async fn the_channel_dials_with_the_rotated_node_key() {
     assert!(joined, "the node has to subscribe at least once");
 
     // The operator rotates the node key.
-    let rotated = pangolin_core::credential::generate_node_key();
+    let rotated = kyno_core::credential::generate_node_key();
     {
         let db = node.app.db.lock().await;
-        pangolin_core::db::update_api_settings(&db, Some(&rotated), None, None, None)
+        kyno_core::db::update_api_settings(&db, Some(&rotated), None, None, None)
             .expect("the operator rotates the key");
     }
     // The admin UI wakes the channel after it wrote the row.
@@ -918,7 +920,7 @@ async fn a_retried_create_overwrites_and_the_dashboard_treats_it_as_success() {
     // The write of the first attempt is still there — the retry did
     // not undo it.
     let db = node.app.db.lock().await;
-    let sites = pangolin_core::db::list_sites(&db).expect("the sites");
+    let sites = kyno_core::db::list_sites(&db).expect("the sites");
     assert!(
         sites.iter().any(|s| s.name == "retried-site"),
         "the site has to survive the retry"
@@ -933,14 +935,14 @@ async fn a_retried_create_overwrites_and_the_dashboard_treats_it_as_success() {
 #[tokio::test]
 async fn a_dashboard_outage_does_not_affect_forwarding() {
     use crate::harness::{
-        InspectingBackend, NgxProcess, init_pangolin_db, raw_request, wait_for_log,
+        FrontProcess, InspectingBackend, init_kynofront_db, raw_request, wait_for_log,
     };
 
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = rusqlite::Connection::open(db_path).expect("open the database");
         // A console API that points at a closed port: the channel fails
         // from the first attempt on.
@@ -968,7 +970,7 @@ async fn a_dashboard_outage_does_not_affect_forwarding() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_request(&addr, "direct.test", "GET", "/api/echo", b"").await;
     assert_eq!(
         status, 200,
@@ -983,13 +985,13 @@ async fn a_dashboard_outage_does_not_affect_forwarding() {
     // "console:" since issue #430 renamed the product.
     assert!(
         wait_for_log(
-            &ngx.log,
+            &front.log,
             "console: the channel failed",
             Duration::from_secs(30)
         )
         .await,
         "the dashboard channel has to report its failure:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 }
 
@@ -1049,7 +1051,7 @@ async fn the_outbound_client_refuses_an_invalid_certificate() {
         }
     });
 
-    let client = ngx::http_client::build_stream_client().expect("the outbound client builds");
+    let client = front::http_client::build_stream_client().expect("the outbound client builds");
     let error = client
         .get(format!("https://localhost:{port}/"))
         .send()
@@ -1168,7 +1170,7 @@ async fn cluster_node_with_a_certificate(
     domain: &str,
 ) -> (Arc<App>, std::path::PathBuf, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -1190,7 +1192,7 @@ async fn cluster_node_with_a_certificate(
     );
     let app = Arc::new(
         App::new(
-            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            dir.path().join("kynofront.db").to_str().expect("utf8"),
             config,
             cert_manager,
         )
@@ -1198,9 +1200,9 @@ async fn cluster_node_with_a_certificate(
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
@@ -1228,9 +1230,9 @@ async fn cluster_node_with_a_certificate(
     {
         let db = app.db.lock().await;
         let now = chrono::Utc::now();
-        pangolin_core::db::upsert_domain(
+        kyno_core::db::upsert_domain(
             &db,
-            &pangolin_core::types::Domain {
+            &kyno_core::types::Domain {
                 domain: domain.to_string(),
                 site_name: "the-site".into(),
                 enabled: true,
@@ -1241,9 +1243,9 @@ async fn cluster_node_with_a_certificate(
             },
         )
         .expect("the domain row");
-        pangolin_core::db::upsert_cert(
+        kyno_core::db::upsert_cert(
             &db,
-            &pangolin_core::types::Cert {
+            &kyno_core::types::Cert {
                 domain: domain.to_string(),
                 cert_file: path.to_string_lossy().into_owned(),
                 key_file: path.to_string_lossy().into_owned(),
@@ -1254,7 +1256,7 @@ async fn cluster_node_with_a_certificate(
                 acme_dns_provider: None,
                 acme_account_id: None,
                 issued_at: now.timestamp(),
-                status: pangolin_core::types::CertStatus::Issued,
+                status: kyno_core::types::CertStatus::Issued,
                 started_at: None,
                 last_error: None,
                 next_retry_at: None,
@@ -1281,7 +1283,7 @@ async fn cluster_node_with_a_domain(
     domain: &str,
 ) -> (Arc<App>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -1300,7 +1302,7 @@ async fn cluster_node_with_a_domain(
     );
     let app = Arc::new(
         App::new(
-            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            dir.path().join("kynofront.db").to_str().expect("utf8"),
             config,
             cert_manager,
         )
@@ -1308,9 +1310,9 @@ async fn cluster_node_with_a_domain(
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
@@ -1323,9 +1325,9 @@ async fn cluster_node_with_a_domain(
         )
         .expect("the row is seeded");
         let now = chrono::Utc::now();
-        pangolin_core::db::upsert_domain(
+        kyno_core::db::upsert_domain(
             &db,
-            &pangolin_core::types::Domain {
+            &kyno_core::types::Domain {
                 domain: domain.to_string(),
                 site_name: "the-site".into(),
                 enabled: true,
@@ -1351,7 +1353,7 @@ async fn cluster_node_without_the_identifiers_domain(
     dashboard: &MockDashboard,
 ) -> (Arc<App>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -1367,7 +1369,7 @@ async fn cluster_node_without_the_identifiers_domain(
     );
     let app = Arc::new(
         App::new(
-            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            dir.path().join("kynofront.db").to_str().expect("utf8"),
             config,
             cert_manager,
         )
@@ -1375,9 +1377,9 @@ async fn cluster_node_without_the_identifiers_domain(
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
@@ -1390,9 +1392,9 @@ async fn cluster_node_without_the_identifiers_domain(
         )
         .expect("the row is seeded");
         let now = chrono::Utc::now();
-        pangolin_core::db::upsert_domain(
+        kyno_core::db::upsert_domain(
             &db,
-            &pangolin_core::types::Domain {
+            &kyno_core::types::Domain {
                 domain: "www.example.com".to_string(),
                 site_name: "the-site".into(),
                 enabled: true,
@@ -1411,9 +1413,9 @@ async fn cluster_node_without_the_identifiers_domain(
         let blob = self_signed("*.example.com", false);
         let path = cert_dir.join("example.com");
         std::fs::write(&path, blob.as_bytes()).expect("the blob");
-        pangolin_core::db::upsert_cert(
+        kyno_core::db::upsert_cert(
             &db,
-            &pangolin_core::types::Cert {
+            &kyno_core::types::Cert {
                 domain: "example.com".to_string(),
                 cert_file: path.to_string_lossy().into_owned(),
                 key_file: path.to_string_lossy().into_owned(),
@@ -1424,7 +1426,7 @@ async fn cluster_node_without_the_identifiers_domain(
                 acme_dns_provider: None,
                 acme_account_id: None,
                 issued_at: now.timestamp(),
-                status: pangolin_core::types::CertStatus::Issued,
+                status: kyno_core::types::CertStatus::Issued,
                 started_at: None,
                 last_error: None,
                 next_retry_at: None,
@@ -1439,12 +1441,12 @@ async fn cluster_node_without_the_identifiers_domain(
 }
 
 /// The cluster provider of a node.
-fn cluster_provider(app: Arc<App>) -> Arc<ngx::cert_provider::NodeCertProvider> {
-    let parsed_certs = Arc::new(ngx::cert_cache::ParsedCertCache::new());
-    let acme = Arc::new(ngx::acme::AcmeState::empty(parsed_certs));
+fn cluster_provider(app: Arc<App>) -> Arc<front::cert_provider::NodeCertProvider> {
+    let parsed_certs = Arc::new(front::cert_cache::ParsedCertCache::new());
+    let acme = Arc::new(front::acme::AcmeState::empty(parsed_certs));
     let dash =
-        Arc::new(ngx::console_cert::ConsoleCert::new(app.clone()).expect("the dashboard client"));
-    ngx::cert_provider::NodeCertProvider::new(app, acme, dash)
+        Arc::new(front::console_cert::ConsoleCert::new(app.clone()).expect("the dashboard client"));
+    front::cert_provider::NodeCertProvider::new(app, acme, dash)
 }
 
 /// A granted permit lets the node finish and publish the certificate.
@@ -1562,7 +1564,7 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
     dashboard.enroll(KNOWN_NODE_KEY).await;
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -1579,7 +1581,7 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
     );
     let app = Arc::new(
         App::new(
-            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            dir.path().join("kynofront.db").to_str().expect("utf8"),
             config,
             cert_manager,
         )
@@ -1587,9 +1589,9 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
@@ -1604,7 +1606,7 @@ async fn a_standalone_node_does_not_dial_the_dashboard() {
         .expect("the row is seeded");
     }
 
-    let client = ngx::console_client::ConsoleClient::new(
+    let client = front::console_client::ConsoleClient::new(
         app.clone(),
         api::protocol::signature::dashboard_key(),
     )
@@ -1688,7 +1690,7 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
     // A node with the channel up and the certificate provider
     // installed — the peer of the issuer.
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -1703,7 +1705,7 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
     );
     let app = Arc::new(
         App::new(
-            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            dir.path().join("kynofront.db").to_str().expect("utf8"),
             config,
             cert_manager,
         )
@@ -1711,9 +1713,9 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
@@ -1759,11 +1761,11 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
     // The node holds the certificate, and it came from the central
     // store.
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_cert(db, "example.com").unwrap_or(None))
         .await
         .expect("the row is there");
     assert_eq!(row.source, "central", "the row must be filed as central");
-    assert_eq!(row.status, pangolin_core::types::CertStatus::Issued);
+    assert_eq!(row.status, kyno_core::types::CertStatus::Issued);
     assert_eq!(row.sans, vec!["example.com".to_string()]);
 
     // And the blob on disk is the one the dashboard sent.
@@ -1778,7 +1780,7 @@ async fn a_certificate_the_dashboard_hands_down_is_installed() {
 
 /// The permit request carries the material the node holds.
 ///
-/// The KynoCDN Console compares it with its own copy to tell a
+/// The KynoDash compares it with its own copy to tell a
 /// renewal from a first issuance: without it, the console refuses
 /// every renewal of a certificate the node signed itself (issue #433).
 #[tokio::test]
@@ -1861,13 +1863,13 @@ async fn a_refused_permit_writes_a_retryable_state() {
     assert!(outcome.reason().is_some(), "the attempt was skipped");
 
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_cert(db, "example.com").unwrap_or(None))
         .await
         .expect("the row is there");
-    assert_eq!(row.status, pangolin_core::types::CertStatus::Failed);
+    assert_eq!(row.status, kyno_core::types::CertStatus::Failed);
     assert_eq!(
         row.error_class,
-        Some(pangolin_core::types::CertErrorClass::Transient)
+        Some(kyno_core::types::CertErrorClass::Transient)
     );
     assert_eq!(row.attempt_count, 1);
 
@@ -1903,10 +1905,10 @@ async fn a_refused_permit_leaves_a_valid_certificate_alone() {
         .expect("the attempt finishes");
 
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_cert(db, "example.com").unwrap_or(None))
         .await
         .expect("the row is there");
-    assert_eq!(row.status, pangolin_core::types::CertStatus::Issued);
+    assert_eq!(row.status, kyno_core::types::CertStatus::Issued);
     assert!(row.next_retry_at.is_none(), "{row:?}");
     assert!(row.last_error.is_none(), "{row:?}");
     assert_eq!(row.attempt_count, 0);
@@ -1955,7 +1957,7 @@ async fn cluster_node_with_an_expired_covering_certificate(
     dashboard: &MockDashboard,
 ) -> (Arc<App>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = pangolin_core::Config::default();
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -1971,7 +1973,7 @@ async fn cluster_node_with_an_expired_covering_certificate(
     );
     let app = Arc::new(
         App::new(
-            dir.path().join("pangolin.db").to_str().expect("utf8"),
+            dir.path().join("kynofront.db").to_str().expect("utf8"),
             config,
             cert_manager,
         )
@@ -1979,9 +1981,9 @@ async fn cluster_node_with_an_expired_covering_certificate(
     );
     {
         let db = app.db.lock().await;
-        pangolin_core::db::upsert_api_config(
+        kyno_core::db::upsert_api_config(
             &db,
-            &pangolin_core::db::ApiConfigRow {
+            &kyno_core::db::ApiConfigRow {
                 id: 1,
                 node_key: KNOWN_NODE_KEY.into(),
                 access_token: ACCESS_TOKEN.into(),
@@ -1995,9 +1997,9 @@ async fn cluster_node_with_an_expired_covering_certificate(
         .expect("the row is seeded");
         let now = chrono::Utc::now();
         for domain in ["www.example.com", "example.com"] {
-            pangolin_core::db::upsert_domain(
+            kyno_core::db::upsert_domain(
                 &db,
-                &pangolin_core::types::Domain {
+                &kyno_core::types::Domain {
                     domain: domain.to_string(),
                     site_name: "the-site".into(),
                     enabled: true,
@@ -2017,9 +2019,9 @@ async fn cluster_node_with_an_expired_covering_certificate(
         let blob = self_signed("*.example.com", true);
         let path = cert_dir.join("example.com");
         std::fs::write(&path, blob.as_bytes()).expect("the blob");
-        pangolin_core::db::upsert_cert(
+        kyno_core::db::upsert_cert(
             &db,
-            &pangolin_core::types::Cert {
+            &kyno_core::types::Cert {
                 domain: "example.com".to_string(),
                 cert_file: path.to_string_lossy().into_owned(),
                 key_file: path.to_string_lossy().into_owned(),
@@ -2030,7 +2032,7 @@ async fn cluster_node_with_an_expired_covering_certificate(
                 acme_dns_provider: None,
                 acme_account_id: None,
                 issued_at: now.timestamp(),
-                status: pangolin_core::types::CertStatus::Issued,
+                status: kyno_core::types::CertStatus::Issued,
                 started_at: None,
                 last_error: None,
                 next_retry_at: None,
@@ -2077,13 +2079,13 @@ async fn a_refused_permit_writes_the_state_onto_the_row_the_loop_reads() {
 
     // The state is on the name's own row: the loop reads that one.
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_cert(db, "www.example.com").unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_cert(db, "www.example.com").unwrap_or(None))
         .await
         .expect("the row is there");
-    assert_eq!(row.status, pangolin_core::types::CertStatus::Failed);
+    assert_eq!(row.status, kyno_core::types::CertStatus::Failed);
     assert_eq!(
         row.error_class,
-        Some(pangolin_core::types::CertErrorClass::Transient)
+        Some(kyno_core::types::CertErrorClass::Transient)
     );
     assert_eq!(row.attempt_count, 1);
     let next_retry_at = row.next_retry_at.expect("the next attempt");
@@ -2096,10 +2098,10 @@ async fn a_refused_permit_writes_the_state_onto_the_row_the_loop_reads() {
     // The identifier's own row is untouched: the certificate still
     // resolves the identifier, and the node still serves it.
     let covering = app
-        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_cert(db, "example.com").unwrap_or(None))
         .await
         .expect("the row is there");
-    assert_eq!(covering.status, pangolin_core::types::CertStatus::Issued);
+    assert_eq!(covering.status, kyno_core::types::CertStatus::Issued);
     assert!(covering.next_retry_at.is_none(), "{covering:?}");
     assert_eq!(covering.attempt_count, 0);
 }
@@ -2131,17 +2133,17 @@ async fn a_refused_permit_keeps_the_status_of_the_certificate_it_holds() {
         .expect("the attempt finishes");
 
     let row = app
-        .with_db_or(|db| pangolin_core::db::get_cert(db, "example.com").unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_cert(db, "example.com").unwrap_or(None))
         .await
         .expect("the row is there");
     // The status is the ACME engine's: a refusal does not break the
     // certificate.
-    assert_eq!(row.status, pangolin_core::types::CertStatus::Issued);
+    assert_eq!(row.status, kyno_core::types::CertStatus::Issued);
     // The refusal is still visible, and the console's schedule is on
     // the row.
     assert_eq!(
         row.error_class,
-        Some(pangolin_core::types::CertErrorClass::Transient)
+        Some(kyno_core::types::CertErrorClass::Transient)
     );
     assert_eq!(row.attempt_count, 1);
     let next_retry_at = row.next_retry_at.expect("the next attempt");
@@ -2188,7 +2190,7 @@ async fn a_blocked_client_is_reported_to_the_console() {
         Some(client),
         None,
         Some("/"),
-        pangolin_core::ratelimit::ClientGeo::default(),
+        kyno_core::ratelimit::ClientGeo::default(),
     );
     for _ in 0..2 {
         let decision = node.app.rate_limiter.check(
@@ -2197,12 +2199,12 @@ async fn a_blocked_client_is_reported_to_the_console() {
             Some(client),
             None,
             Some("/"),
-            pangolin_core::ratelimit::ClientGeo::default(),
+            kyno_core::ratelimit::ClientGeo::default(),
         );
         assert!(
             matches!(
                 decision,
-                pangolin_core::ratelimit::LimitDecision::Throttled { .. }
+                kyno_core::ratelimit::LimitDecision::Throttled { .. }
             ),
             "the client trips the limit, got {decision:?}"
         );
@@ -2241,14 +2243,14 @@ async fn a_blocked_client_is_reported_to_the_console() {
         headers.get("authorization").is_some(),
         "the report carries the bearer credential: {headers:?}"
     );
-    assert!(headers.get("x-pangolin-node-ts").is_some());
-    assert!(headers.get("x-pangolin-node-nonce").is_some());
+    assert!(headers.get("kyno-node-ts").is_some());
+    assert!(headers.get("kyno-node-nonce").is_some());
     assert!(
-        headers.get("x-pangolin-access-token").is_none(),
+        headers.get("kyno-access-token").is_none(),
         "the report carries no access token: {headers:?}"
     );
     assert!(
-        headers.get("x-pangolin-node-hostname").is_none(),
+        headers.get("kyno-node-hostname").is_none(),
         "the report carries no hostname: {headers:?}"
     );
 }
@@ -2273,11 +2275,11 @@ async fn a_peer_block_the_console_pushes_is_enforced_and_released() {
         Some(client),
         None,
         Some("/"),
-        pangolin_core::ratelimit::ClientGeo::default(),
+        kyno_core::ratelimit::ClientGeo::default(),
     );
     assert_eq!(
         decision,
-        pangolin_core::ratelimit::LimitDecision::Allow,
+        kyno_core::ratelimit::LimitDecision::Allow,
         "the client is served before the peer block arrives"
     );
 
@@ -2313,10 +2315,10 @@ async fn a_peer_block_the_console_pushes_is_enforced_and_released() {
         Some(client),
         None,
         Some("/"),
-        pangolin_core::ratelimit::ClientGeo::default(),
+        kyno_core::ratelimit::ClientGeo::default(),
     );
     match decision {
-        pangolin_core::ratelimit::LimitDecision::PeerBlocked { retry_after } => {
+        kyno_core::ratelimit::LimitDecision::PeerBlocked { retry_after } => {
             assert!(
                 retry_after >= 1,
                 "the retry delay is at least a second, got {retry_after}"
@@ -2346,11 +2348,11 @@ async fn a_peer_block_the_console_pushes_is_enforced_and_released() {
         Some(client),
         None,
         Some("/"),
-        pangolin_core::ratelimit::ClientGeo::default(),
+        kyno_core::ratelimit::ClientGeo::default(),
     );
     assert_eq!(
         decision,
-        pangolin_core::ratelimit::LimitDecision::Allow,
+        kyno_core::ratelimit::LimitDecision::Allow,
         "the client is served again after the revoke"
     );
 }
@@ -2383,12 +2385,12 @@ async fn a_peer_block_the_console_pushes_is_reported_back_by_nobody() {
         Some(client),
         None,
         Some("/"),
-        pangolin_core::ratelimit::ClientGeo::default(),
+        kyno_core::ratelimit::ClientGeo::default(),
     );
     assert!(
         matches!(
             decision,
-            pangolin_core::ratelimit::LimitDecision::PeerBlocked { .. }
+            kyno_core::ratelimit::LimitDecision::PeerBlocked { .. }
         ),
         "the peer block applies, got {decision:?}"
     );

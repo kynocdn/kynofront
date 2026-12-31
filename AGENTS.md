@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Pangolin is a self-hosted reverse proxy. This repository builds the
-`pangolin-ngx` process, the `pangolin-tun` tunnel client and the admin
+KynoFront is a self-hosted reverse proxy. This repository builds the
+`kyno-front` process, the `kyno-tun` tunnel client and the admin
 UI. Every rule below binds the change you are making — check it before
 you edit. [README.md](./README.md) is the project overview;
 [docs/README.md](./docs/README.md) is the documentation index.
@@ -10,25 +10,25 @@ you edit. [README.md](./README.md) is the project overview;
 
 Use these terms consistently across code, documentation, and the admin UI.
 
-- **Pangolin** — a running gateway: the `pangolin-ngx` process. This
+- **KynoFront** — a running gateway: the `kyno-front` process. This
   is what an operator runs and what a fleet consists of. Lives in
-  `crates/ngx/`, `crates/pangolin-core/` and `crates/tun/`.
+  `crates/front/`, `crates/kyno-core/` and `crates/tun/`.
 - **admin UI** — the gateway's local browser interface, served on
   `admin.addr` and authenticated by a cookie session with CSRF protection.
   Lives in `crates/admin/`.
-- **KynoCDN Console** — the optional central fleet manager. The gateway
+- **KynoDash** — the optional central fleet manager. The gateway
   connects to it from `/settings`. The local admin UI's home page is
   **Overview**. It used to be called "Dashboard".
 - **management API** — the console-facing `/api/v1/` JSON interface on
-  the gateway-initiated channel. See [KynoCDN Console API](docs/apis/dash.md).
-- **tunnel client** — `pangolin-tun`, the process that connects to the
+  the gateway-initiated channel. See [KynoDash API](docs/apis/dash.md).
+- **tunnel client** — `kyno-tun`, the process that connects to the
   gateway. Lives in `crates/tun/`.
 - **tunnel node** — a client registration on a gateway, represented by
   a row in the `tun` table whether the client is online or offline.
-- **peer block** — a block the KynoCDN Console handed down: "this client
+- **peer block** — a block the KynoDash handed down: "this client
   address is blocked on this site until this moment". A fleet decision,
   not a local policy. Lives in
-  `crates/pangolin-core/src/peer_blocks.rs`; see
+  `crates/kyno-core/src/peer_blocks.rs`; see
   [peer blocks](docs/design/peer-blocks.md).
 
 ## Design principles
@@ -41,7 +41,7 @@ breaks a contract an operator already depends on.
 | 1 | **One forwarding path.** Direct and tunneled backends use the same Pingora forwarding path. The tunnel relays bytes without interpreting HTTP. | [tunnel](docs/design/tunnel.md), [reverse-proxy](docs/design/reverse-proxy.md) |
 | 2 | **One HTTP client on the data plane.** pingora carries every forwarded request; `reqwest` in the gateway is control plane (the DNS provider API, the provider range fetch), and the DNS-01 TXT check goes through hickory-resolver. | [reverse-proxy](docs/design/reverse-proxy.md) |
 | 3 | **Configuration in YAML, state in SQLite, only derived data in memory.** The indexes over domains, limits, providers, certs and tuns are rebuilt after the admin writes them; a new process-local cache has to say how it reconciles with the database. | [routing-and-index](docs/design/routing-and-index.md) |
-| 4 | **The admin UI and management API have separate authentication.** The admin UI uses a cookie session and CSRF protection. The gateway initiates the KynoCDN Console connection, which uses two-way signatures and needs no inbound management listener. The KynoCDN Console does not use or share a session with the admin UI. | [api](docs/apis/dash.md) |
+| 4 | **The admin UI and management API have separate authentication.** The admin UI uses a cookie session and CSRF protection. The gateway initiates the KynoDash connection, which uses two-way signatures and needs no inbound management listener. The KynoDash does not use or share a session with the admin UI. | [api](docs/apis/dash.md) |
 | 5 | **Observability does not control forwarding.** Failures in access logs, bot logs, referral logs, or traffic counters must not affect request forwarding. | [access-log](docs/design/access-log.md), [bot-log](docs/design/bot-log.md), [referer-log](docs/design/referer-log.md), [traffic](docs/design/traffic.md) |
 | 6 | **Failures stay local.** A tun going offline, a site that fails to resolve, a missing certificate, a provider list that fails to download — none of them may take the gateway down. | [rate-limit](docs/design/rate-limit.md), [cert-link](docs/design/cert-link.md), [provider](docs/design/provider.md) |
 | 7 | **What is published is a contract.** The tun wire protocol, the API contract, the configuration keys and the database schema are interfaces that have shipped; changing them is a breaking change that needs a version and a migration note. | [tunnel](docs/design/tunnel.md), [api](docs/apis/dash.md), [migrations](docs/migrations.md) |
@@ -84,15 +84,15 @@ breaks a contract an operator already depends on.
    gateway and the tunnel together. ([tunnel](docs/design/tunnel.md))
 
 9. **The `/api/v1/` signing protocol, error codes and resource shapes are
-   published to the KynoCDN Console**; changing them is a breaking change.
+   published to the KynoDash**; changing them is a breaking change.
    ([api](docs/apis/dash.md))
 
 10. **`.env` stays out of the repository; `.env.example` is committed.** The
-   tracked test material `crates/ngx/tests/pebble-root.pem` may look
-   secret; keep it. The KynoCDN Console's key pair is **not** in the
+   tracked test material `crates/front/tests/pebble-root.pem` may look
+   secret; keep it. The KynoDash's key pair is **not** in the
    repository: the public key is compiled into the binary
    (`crates/api/src/console.pub`) and the end-to-end suite verifies
-   the KynoCDN Console's signature with a **mock** verifier (issue #262) — no
+   the KynoDash's signature with a **mock** verifier (issue #262) — no
    test ever holds a real private key.
 
 11. **Generated artefacts are never edited by hand:** `assets/app.css` and the

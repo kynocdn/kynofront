@@ -1,9 +1,9 @@
-//! Pangolin admin UI — SSR templates (askama) + htmx.
+//! KynoFront admin UI — SSR templates (askama) + htmx.
 //! No JS framework. TailwindCSS compiled by npm run build.
 //!
-//! ## Integration with ngx
+//! ## Integration with front
 //!
-//! ngx `serve.rs` routes requests to `admin::handle()` for the three
+//! front `serve.rs` routes requests to `admin::handle()` for the three
 //! dashboard namespaces:
 //!   - `/...`          UI HTML pages (root + /sites, /domains, /tun, ...)
 //!   - `/api/...`      HTMX HTML fragments (partials for in-place updates)
@@ -19,7 +19,7 @@
 //! ## Routing
 //!
 //! All routes are registered in `routes/mod.rs`. This lib re-exports the
-//! `App` type from `pangolin-core` for convenience.
+//! `App` type from `kyno-core` for convenience.
 
 pub mod app;
 pub mod assets;
@@ -43,7 +43,7 @@ use i18n::Lang;
 use templates::NotFoundTemplate;
 
 /// Unified entry point for all admin HTTP requests.
-/// Called from ngx `serve.rs`.
+/// Called from front `serve.rs`.
 ///
 /// `accept_language` is the raw `Accept-Language` request header. It
 /// is only consulted when the request carries no language cookie — the
@@ -166,7 +166,7 @@ pub async fn handle(
     let path = path.trim_start_matches('/');
     // Percent-decode the path so URL-encoded path parameters (e.g.
     // `%2A.wildcard.com` for `*.wildcard.com`) reach the DB layer in
-    // their canonical form. pingora/ngx hands us the raw URI path
+    // their canonical form. pingora/front hands us the raw URI path
     // without decoding it.
     let path = percent_decode_path(path);
 
@@ -426,10 +426,10 @@ pub async fn handle(
                 .await?
         }
         // Issue #141: the IP reputation settings live in the database,
-        // not in `ngx.yml` — the only credential they carry is a
+        // not in `front.yml` — the only credential they carry is a
         // provider API key.
-        // Issue #185: the KynoCDN Console API's connection settings — the
-        // token, the switch and the KynoCDN Console's address. They live in
+        // Issue #185: the KynoDash API's connection settings — the
+        // token, the switch and the KynoDash's address. They live in
         // the database, so a change takes effect without a restart.
         ("settings/dashboard", "POST") => {
             routes::settings::handle_update_dashboard(&app, &csrf_token, &merged_params, lang)
@@ -916,7 +916,7 @@ fn query_param_opt(body: &[u8], key: &str) -> Option<String> {
 
 /// Percent-decode each `/`-separated segment of `path` so route params
 /// resolve to their canonical form (e.g. `%2A.wildcard.com` →
-/// `*.wildcard.com`). ngx/pingora passes the raw URI path without
+/// `*.wildcard.com`). front/pingora passes the raw URI path without
 /// decoding, so URL-encoded path params otherwise mismatch the DB.
 /// Decoding is per-segment to avoid treating `/` as decodable.
 fn percent_decode_path(path: &str) -> String {

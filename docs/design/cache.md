@@ -1,10 +1,10 @@
 # Edge cache
 
-The `pangolin-ngx` edge cache stores frequently requested static assets
+The `kyno-front` edge cache stores frequently requested static assets
 in memory or on disk. Pingora 0.9.1's cache engine (`pingora-cache`)
 handles the state machine, `Cache-Control` parsing, request coalescing,
 conditional requests, and stale windows. This document describes which
-responses Pangolin caches and how it chooses a storage tier.
+responses KynoFront caches and how it chooses a storage tier.
 
 ## Goals
 
@@ -21,7 +21,7 @@ responses Pangolin caches and how it chooses a storage tier.
 ## Non-goals
 
 - Exposing the catalog, the invalidation or the counters on
-  `/api/v1/` — the KynoCDN Console-facing API is a published contract, and
+  `/api/v1/` — the KynoDash-facing API is a published contract, and
   extending it is a change of its own.
 - Per-site cache policies (a database table, an admin page, an
   `/api/v1/` endpoint).
@@ -65,7 +65,7 @@ the cache at all: the engine's cache stays disabled and the request
 path pays nothing for it.
 
 `cache.types` defaults to the extension list the rate limiter already
-uses (`pangolin_core::static_asset::STATIC_ASSET_EXTENSIONS`) — one
+uses (`kyno_core::static_asset::STATIC_ASSET_EXTENSIONS`) — one
 list, two readers, so the two classifications cannot drift apart.
 
 ## The cacheability predictor
@@ -136,7 +136,7 @@ scheme + normalized host + path
   as the origin is concerned, and one cache entry is the right
   answer.
 - **normalized host** — the `Host` header, lower-cased and without
-  its port (`pangolin_core::normalize::normalize_host`), so it lives
+  its port (`kyno_core::normalize::normalize_host`), so it lives
   in the same key space as the routing index.
 - **path** — the path **without the query string**.
 
@@ -311,7 +311,7 @@ An entry is **two files**, both under
 The digest is derived from the cache key alone: no user input
 reaches a path, so there is no path-traversal surface.
 
-The `.meta` header is the magic `PGLN` (4 bytes), the version (u8),
+The `.meta` header is the magic `KYNF` (4 bytes), the version (u8),
 the flags (u8), the length of the label (u32), the length of the body
 (u64), the creation time (u64), the fresh-until time (u64), the
 length of the internal metadata (u32) and the length of the header
@@ -361,9 +361,9 @@ file. It is **discarded, not read**: the upgrade starts with a cold
 disk cache, and no request is answered from a file the gateway does
 not understand.
 
-The format before the label carried the magic `PGLM` and no address.
+The format before the label carried the magic `KYNM` and no address.
 Its entries are discarded the same way: the sweep reads the first
-four bytes of every `.meta` file, and a magic other than `PGLN`
+four bytes of every `.meta` file, and a magic other than `KYNF`
 means the pair belongs to a format this gateway does not understand.
 The disk cache starts cold on the upgrade — the same precedent as the
 change from the `.bin` format.
@@ -574,7 +574,7 @@ a single object cannot, because the variants live under the combined
 digest.
 
 The **site** scope is resolved with the router's own wildcard rule
-(`pangolin_core::index::host_matches_domains`), so a wildcard domain
+(`kyno_core::index::host_matches_domains`), so a wildcard domain
 covers the hosts under it. The admin resolves the site's name to its
 domain literals from the live routing index, the way the log pages'
 site selector does.
@@ -661,7 +661,7 @@ like a request for an unknown host.
   policy is a database table, an admin page and an `/api/v1/`
   endpoint of its own.
 - **A published API.** Neither the catalog nor the counters are on
-  `/api/v1/`: that API is a contract with the KynoCDN Console, and
+  `/api/v1/`: that API is a contract with the KynoDash, and
   extending it is a change of its own.
 
 ## Observability
@@ -740,13 +740,13 @@ for the keys and their defaults.
 
 | File | What it holds |
 | --- | --- |
-| `crates/ngx/src/cache/mod.rs` | the runtime handle, the extension whitelist and the `CacheAdmin` bridge |
-| `crates/ngx/src/cache/storage.rs` | the two tiers and the `Storage` implementation |
-| `crates/ngx/src/cache/admission.rs` | the hotness threshold and its decay |
-| `crates/ngx/src/cache/freshness.rs` | how a response's freshness is decided |
-| `crates/ngx/src/cache/key.rs` | the cache key, its variance and the label |
-| `crates/ngx/src/cache/catalog.rs` | the catalog: the merge, the filters, the sort and the page |
-| `crates/ngx/src/cache/stats.rs` | the counters |
-| `crates/pangolin-core/src/cache.rs` | the public counters, the catalog's types and the `CacheAdmin` trait |
-| `crates/ngx/src/proxy.rs` | the `ProxyHttp` hooks that wire the cache up, and the `PURGE` refusal |
+| `crates/front/src/cache/mod.rs` | the runtime handle, the extension whitelist and the `CacheAdmin` bridge |
+| `crates/front/src/cache/storage.rs` | the two tiers and the `Storage` implementation |
+| `crates/front/src/cache/admission.rs` | the hotness threshold and its decay |
+| `crates/front/src/cache/freshness.rs` | how a response's freshness is decided |
+| `crates/front/src/cache/key.rs` | the cache key, its variance and the label |
+| `crates/front/src/cache/catalog.rs` | the catalog: the merge, the filters, the sort and the page |
+| `crates/front/src/cache/stats.rs` | the counters |
+| `crates/kyno-core/src/cache.rs` | the public counters, the catalog's types and the `CacheAdmin` trait |
+| `crates/front/src/proxy.rs` | the `ProxyHttp` hooks that wire the cache up, and the `PURGE` refusal |
 | `crates/admin/src/routes/cache.rs` | the admin's cache card, the catalog page and the deletion |

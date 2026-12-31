@@ -6,7 +6,7 @@
 //! { "error": { "code": "site_not_found", "message": "…", "field": null } }
 //! ```
 //!
-//! `code` is stable and machine-readable — a KynoCDN Console branches on it,
+//! `code` is stable and machine-readable — a KynoDash branches on it,
 //! never on the message. `message` is for the operator's log. `field`
 //! names the offending input when there is one.
 
@@ -25,7 +25,7 @@ pub mod codes {
     /// The organisation's access token was refused.
     ///
     /// The access token is the **enrolment** token (issue #366): the
-    /// KynoCDN Console refuses to register a node with one it does not
+    /// KynoDash refuses to register a node with one it does not
     /// know, or one that was rotated or revoked.
     pub const INVALID_ACCESS_TOKEN: &str = "invalid_access_token";
     /// The nonce was already used inside the window.

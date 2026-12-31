@@ -23,12 +23,12 @@ use super::settings::LogRetentionView;
 use crate::i18n::Lang;
 use askama::Template;
 use chrono::{Duration, Utc};
-use pangolin_core::ChannelState;
-use pangolin_core::credential::Secret;
-use pangolin_core::ratelimit::RateLimitPolicy;
-use pangolin_core::types::Domain;
-use pangolin_core::types::HostMode;
-use pangolin_core::types::Site;
+use kyno_core::ChannelState;
+use kyno_core::credential::Secret;
+use kyno_core::ratelimit::RateLimitPolicy;
+use kyno_core::types::Domain;
+use kyno_core::types::HostMode;
+use kyno_core::types::Site;
 
 #[test]
 fn relative_time_buckets() {
@@ -733,7 +733,7 @@ fn the_activity_row_can_shrink_beside_a_long_url() {
         traffic_error_pct: "0.00%".to_string(),
         traffic_active: 0,
         blocked: vec![],
-        cache_stats: pangolin_core::CacheStats::default(),
+        cache_stats: kyno_core::CacheStats::default(),
         active_nav: "dashboard",
         lang: Lang::En,
     }
@@ -786,7 +786,7 @@ fn blocked_clients_sit_above_recent_acme_activity() {
         traffic_error_pct: "0.00%".to_string(),
         traffic_active: 0,
         blocked: vec![],
-        cache_stats: pangolin_core::CacheStats::default(),
+        cache_stats: kyno_core::CacheStats::default(),
         active_nav: "dashboard",
         lang: Lang::En,
     }
@@ -805,7 +805,7 @@ fn blocked_clients_sit_above_recent_acme_activity() {
     );
 }
 
-/// The brand lockup is the mark, Pangolin, and the smaller byline.
+/// The brand lockup is the mark, KynoFront, and the smaller byline.
 #[test]
 fn the_brand_lockup_carries_the_kynocdn_byline() {
     let html = CertsNewTemplate {
@@ -841,7 +841,7 @@ fn the_brand_lockup_carries_the_kynocdn_byline() {
         "the desktop sidebar still shows its labels by default: {rail}"
     );
     assert!(
-        html.contains("pangolin.nav.collapsed"),
+        html.contains("kynofront.nav.collapsed"),
         "the sidebar does not restore a stored collapse choice before paint: {html}"
     );
     assert!(
@@ -1224,7 +1224,7 @@ fn settings() -> String {
     SettingsTemplate {
         provider: "",
         providers: Vec::new(),
-        pgl_headers_enabled: true,
+        kyno_headers_enabled: true,
         client_ip_header: "",
         client_country_header: "",
         client_region_header: "",

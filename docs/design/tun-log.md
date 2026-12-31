@@ -3,7 +3,7 @@
 The gateway keeps an in-memory log of tunneled requests, tunnel-layer
 failures, and tunnel node connection events (issue #293). The admin UI
 streams the log live, and the management API exposes the entries to
-the KynoCDN Console.
+the KynoDash.
 
 For the corresponding config keys, see
 [`configuration.md`](../configuration.md#log).
@@ -33,7 +33,7 @@ For the corresponding config keys, see
 - **Filtering by tun name.** Neither the page nor the API takes a
   `?tun=` parameter.
 - **Tunnel client process logs.** This log records what the gateway observes,
-  not what the `pangolin-tun` process writes.
+  not what the `kyno-tun` process writes.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ For the corresponding config keys, see
                       /api/logs/tun/stream (replay → tail) ──▶ /logs/tun
                                         │
                                         ▼
-                      GET /api/v1/logs/tun (KynoCDN Console)
+                      GET /api/v1/logs/tun (KynoDash)
 
    tunnel.rs / tunnel/quic.rs ──▶ push_tun_log(kind=event)      ── connect / disconnect
    tunnel.rs::record_tun_error ──▶ push_tun_log(kind=error)     ── handshake failure
@@ -174,7 +174,7 @@ A lifecycle event:
 
 ### The `error_kind` set
 
-The set is closed: the admin page and the KynoCDN Console colour and
+The set is closed: the admin page and the KynoDash colour and
 aggregate by it.
 
 | `error_kind` | Meaning |
@@ -188,7 +188,7 @@ aggregate by it.
 | `upstream_error` | The request failed for a reason the gateway could not classify any further |
 
 The **handshake** failures keep the spellings of
-`pangolin_core::types::TunErrorKind` — `token_mismatch`, `expired`,
+`kyno_core::types::TunErrorKind` — `token_mismatch`, `expired`,
 `disabled`, `protocol_version`, `duplicate_name` — because the `tun`
 table's `last_error_kind` column already stores them.
 
@@ -283,19 +283,19 @@ works. `log.tun.capacity: 0` is taken as `max(1)`, because
 
 ## References
 
-- `crates/pangolin-core/src/tun_log.rs` — `TunLogEntry`,
+- `crates/kyno-core/src/tun_log.rs` — `TunLogEntry`,
   `TunLogKind`, `TunLogBuffer` and the `error_kind` set.
-- `crates/pangolin-core/src/app.rs::push_tun_log` — the single write
+- `crates/kyno-core/src/app.rs::push_tun_log` — the single write
   point; `recent_tun_log` is the snapshot.
-- `crates/ngx/src/tunnel/connector.rs` — `tun_error` (the classified
+- `crates/front/src/tunnel/connector.rs` — `tun_error` (the classified
   error), `tun_error_kind` (the mapping) and the bridge.
-- `crates/ngx/src/proxy.rs` — the three proxy write points.
-- `crates/ngx/src/tunnel.rs`, `crates/ngx/src/tunnel/quic.rs` — the
+- `crates/front/src/proxy.rs` — the three proxy write points.
+- `crates/front/src/tunnel.rs`, `crates/front/src/tunnel/quic.rs` — the
   lifecycle events and the handshake mirror.
-- `crates/ngx/src/sse.rs` — `handle_tun_log_stream`, a thin wrapper
+- `crates/front/src/sse.rs` — `handle_tun_log_stream`, a thin wrapper
   over the shared `handle_stream`.
 - `crates/admin/src/routes/logs.rs` — the `/logs/tun` page handler.
 - `crates/admin/templates/pages/logs_tun.html` — the browser-side
   `EventSource` consumer.
-- `crates/api/src/server/read.rs::tun_log` — the KynoCDN Console's snapshot.
+- `crates/api/src/server/read.rs::tun_log` — the KynoDash's snapshot.
 - `tests/src/tun_log_e2e.rs` — the end-to-end coverage.

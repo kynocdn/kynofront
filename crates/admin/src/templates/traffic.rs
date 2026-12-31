@@ -3,7 +3,7 @@
 use askama::Template;
 
 use crate::i18n::Lang;
-use pangolin_core::TrafficSnapshot;
+use kyno_core::TrafficSnapshot;
 
 /// Full page — KPI cards + tables, HTMX-refreshed after first paint.
 #[derive(Template)]

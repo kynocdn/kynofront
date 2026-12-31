@@ -16,7 +16,7 @@ use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::harness::{NgxProcess, gen_self_signed, init_pangolin_db};
+use crate::harness::{FrontProcess, gen_self_signed, init_kynofront_db};
 
 /// Insert a site row.
 fn seed_site(conn: &Connection, name: &str, backend: &str) {
@@ -69,8 +69,8 @@ async fn start_backend() -> String {
 /// One HTTPS request through the gateway, with `host` as the SNI.
 ///
 /// Returns the status code and the response body.
-async fn https_get(ngx: &NgxProcess, host: &str, path: &str) -> (u16, String) {
-    let url = format!("https://{host}:{}{}", ngx.tls_port, path);
+async fn https_get(front: &FrontProcess, host: &str, path: &str) -> (u16, String) {
+    let url = format!("https://{host}:{}{}", front.tls_port, path);
     let output = tokio::process::Command::new("curl")
         .arg("--insecure")
         .arg("--max-time")
@@ -82,7 +82,7 @@ async fn https_get(ngx: &NgxProcess, host: &str, path: &str) -> (u16, String) {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\n")
         .arg("--resolve")
-        .arg(format!("{host}:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("{host}:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -100,9 +100,9 @@ async fn https_get(ngx: &NgxProcess, host: &str, path: &str) -> (u16, String) {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let (body, meta) = stdout.split_once("HTTP_CODE:").unwrap_or_else(|| {
         panic!(
-            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
+            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
             output.status,
-            ngx.log_string()
+            front.log_string()
         )
     });
     let status: u16 = meta
@@ -132,10 +132,10 @@ async fn https_get(ngx: &NgxProcess, host: &str, path: &str) -> (u16, String) {
 async fn real_e2e_tls_handshake_serves_cached_cert_after_blob_removed() {
     let backend_addr = start_backend().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "cache-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "cache.test", "cache-site");
@@ -149,32 +149,32 @@ async fn real_e2e_tls_handshake_serves_cached_cert_after_blob_removed() {
 
     // The certificate blob, in the autocert layout the SNI callback
     // reads.
-    let blob = gen_self_signed(&["cache.test"], "cache.test", &ngx.cert_dir());
+    let blob = gen_self_signed(&["cache.test"], "cache.test", &front.cert_dir());
 
     // The first handshake reads the blob and fills the cache.
-    let (status, body) = https_get(&ngx, "cache.test", "/").await;
+    let (status, body) = https_get(&front, "cache.test", "/").await;
     assert_eq!(
         status,
         200,
         "the first handshake should serve the certificate from disk. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
     assert_eq!(body, "cached-cert", "the backend answered");
 
     // The blob is taken away. The fallback revalidation has not run
     // yet, so the cached certificate is still in the cache.
-    std::fs::rename(&blob, ngx.cert_dir().join("cache.test.away")).expect("rename the blob");
+    std::fs::rename(&blob, front.cert_dir().join("cache.test.away")).expect("rename the blob");
 
     // The second handshake is served from the cache: a callback that
     // read the disk would find nothing and the handshake would fail.
-    let (status, body) = https_get(&ngx, "cache.test", "/").await;
+    let (status, body) = https_get(&front, "cache.test", "/").await;
     assert_eq!(
         status,
         200,
         "the cached certificate should still serve the handshake. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
     assert_eq!(body, "cached-cert", "the backend answered");
 }

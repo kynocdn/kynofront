@@ -323,7 +323,7 @@ test('the collapse control expands the rail and remembers it', () => {
   assert.equal(collapse.classList.contains('left-64'), true);
   assert.equal(collapse.classList.contains('left-16'), false);
   assert.equal(icon.classList.contains('rotate-180'), true);
-  assert.equal(store['pangolin.nav.collapsed'], '0');
+  assert.equal(store['kynofront.nav.collapsed'], '0');
 
   click(app, collapse);
 
@@ -334,11 +334,11 @@ test('the collapse control expands the rail and remembers it', () => {
   assert.equal(collapse.classList.contains('left-16'), true);
   assert.equal(collapse.classList.contains('left-64'), false);
   assert.equal(icon.classList.contains('rotate-180'), false);
-  assert.equal(store['pangolin.nav.collapsed'], '1');
+  assert.equal(store['kynofront.nav.collapsed'], '1');
 });
 
 test('a stored expanded choice opens the rail expanded', () => {
-  const store = { 'pangolin.nav.collapsed': '0' };
+  const store = { 'kynofront.nav.collapsed': '0' };
   const label = makeEl({ classes: ['lg:hidden'], matches: ['data-nav-label'] });
   const app = loadApp({
     innerWidth: 1280,
@@ -351,7 +351,7 @@ test('a stored expanded choice opens the rail expanded', () => {
 });
 
 test('a narrow window keeps the drawer expanded even if collapse was stored', () => {
-  const store = { 'pangolin.nav.collapsed': '1' };
+  const store = { 'kynofront.nav.collapsed': '1' };
   const label = makeEl({ classes: ['lg:hidden'], matches: ['data-nav-label'] });
   const app = loadApp({
     innerWidth: 800,
@@ -379,7 +379,7 @@ test('opening one nav section closes the others', () => {
 
   const app = loadApp({
     innerWidth: 1280,
-    store: { 'pangolin.nav.collapsed': '0' },
+    store: { 'kynofront.nav.collapsed': '0' },
     extras: { sections: [resources, observability] },
   });
 

@@ -1,11 +1,11 @@
-//! Admin UI test harness — wraps NgxProcess with login/session helpers.
+//! Admin UI test harness — wraps FrontProcess with login/session helpers.
 
 use std::time::Duration;
 
 use reqwest::{Client, Response};
 use scraper::{Html, Selector};
 
-use crate::harness::NgxProcess;
+use crate::harness::FrontProcess;
 
 /// Per-request timeout for every AdminClient call. The local run completes
 /// in well under 1s per request; on contended CI runners we've seen
@@ -44,12 +44,12 @@ impl AdminClient {
             .expect("build reqwest client")
     }
 
-    /// Create a new admin client for the given ngx process.
-    pub fn new(ngx: &NgxProcess) -> Self {
+    /// Create a new admin client for the given front process.
+    pub fn new(front: &FrontProcess) -> Self {
         let client = Self::build_http_client();
         Self {
             client,
-            base_url: format!("http://127.0.0.1:{}", ngx.admin_port),
+            base_url: format!("http://127.0.0.1:{}", front.admin_port),
         }
     }
 

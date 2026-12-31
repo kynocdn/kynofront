@@ -15,7 +15,7 @@ use crate::App;
 use crate::i18n::Lang;
 use crate::redirect_response;
 use crate::routes::ratelimit::{merge_bot_list, renderable_bot_ids};
-use pangolin_core::types::Site;
+use kyno_core::types::Site;
 
 use super::helpers::{parse_site_form, site_prefill};
 use super::pages::{FormContext, render_create_page_with_error, render_edit_page_with_error};
@@ -64,9 +64,7 @@ pub async fn handle_create(
     // The read runs on the blocking pool (issue #254).
     let key = name.clone();
     let stored_bots: BTreeSet<String> = app
-        .with_db_or(move |db| {
-            pangolin_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default()
-        })
+        .with_db_or(move |db| kyno_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default())
         .await;
 
     let site = Site {
@@ -107,13 +105,13 @@ pub async fn handle_create(
     let stored_bots_for_db = stored_bots.clone();
     let written = app
         .with_db(move |db| {
-            let result = pangolin_core::db::upsert_site(db, &site);
+            let result = kyno_core::db::upsert_site(db, &site);
             // The policy is only written when the site itself was written —
             // a failed site write must not leave an orphaned policy row.
             let limit_result = match &result {
                 Ok(()) => rate_limit
                     .as_ref()
-                    .map(|p| pangolin_core::db::upsert_site_rate_limit(db, &name_for_db, p)),
+                    .map(|p| kyno_core::db::upsert_site_rate_limit(db, &name_for_db, p)),
                 Err(_) => None,
             };
             let provider_result = match &result {
@@ -206,10 +204,8 @@ pub async fn handle_update(
         // (issue #254).
         let key = name.clone();
         app.with_db_or(move |db| {
-            let policy = pangolin_core::db::get_site_rate_limit(db, &key)
-                .ok()
-                .flatten();
-            let bots = pangolin_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default();
+            let policy = kyno_core::db::get_site_rate_limit(db, &key).ok().flatten();
+            let bots = kyno_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default();
             (policy, bots)
         })
         .await
@@ -221,7 +217,7 @@ pub async fn handle_update(
         // The read runs on the blocking pool (issue #254).
         let key = name.clone();
         app.with_db_or(move |db| {
-            pangolin_core::db::get_site(db, &key)
+            kyno_core::db::get_site(db, &key)
                 .ok()
                 .flatten()
                 .map(|s| s.backend)
@@ -315,13 +311,13 @@ pub async fn handle_update(
     let stored_bots_for_db = stored_bots.clone();
     let written = app
         .with_db(move |db| {
-            let result = pangolin_core::db::upsert_site(db, &site);
+            let result = kyno_core::db::upsert_site(db, &site);
             // The policy is only written when the site itself was written —
             // a failed site write must not leave an orphaned policy row.
             let limit_result = match &result {
                 Ok(()) => rate_limit
                     .as_ref()
-                    .map(|p| pangolin_core::db::upsert_site_rate_limit(db, &name_for_db, p)),
+                    .map(|p| kyno_core::db::upsert_site_rate_limit(db, &name_for_db, p)),
                 Err(_) => None,
             };
             let provider_result = match &result {
@@ -400,8 +396,8 @@ fn save_provider(
         return None;
     }
     let result = match &parsed.over {
-        Some(over) => pangolin_core::db::upsert_site_provider(db, site_name, over),
-        None => pangolin_core::db::delete_site_provider(db, site_name).map(|_| ()),
+        Some(over) => kyno_core::db::upsert_site_provider(db, site_name, over),
+        None => kyno_core::db::delete_site_provider(db, site_name).map(|_| ()),
     };
     let result = match result {
         Ok(()) => {
@@ -412,7 +408,7 @@ fn save_provider(
             // a `custom_lb` site they are the only thing the guard
             // has).
             if parsed.origin_allow_present {
-                pangolin_core::db::replace_site_origin_allow(db, site_name, &parsed.manual_ranges)
+                kyno_core::db::replace_site_origin_allow(db, site_name, &parsed.manual_ranges)
             } else {
                 Ok(())
             }
@@ -445,7 +441,7 @@ fn save_bot_list(
     }
     let submitted = submitted?;
     let bots = merge_bot_list(submitted, stored, &renderable_bot_ids(app));
-    Some(pangolin_core::db::set_site_rate_limit_bots(
+    Some(kyno_core::db::set_site_rate_limit_bots(
         db, site_name, &bots,
     ))
 }
@@ -464,7 +460,7 @@ pub async fn handle_delete(
         && !n.is_empty()
     {
         let _ = app
-            .with_db_res(move |db| pangolin_core::db::delete_site(db, &n))
+            .with_db_res(move |db| kyno_core::db::delete_site(db, &n))
             .await;
         app.reload_indexes().await;
     }
@@ -487,7 +483,7 @@ pub async fn api_handle_delete(
         return Ok(crate::not_found(lang, csrf));
     }
     let _ = app
-        .with_db_res(move |db| pangolin_core::db::delete_site(db, &name))
+        .with_db_res(move |db| kyno_core::db::delete_site(db, &name))
         .await;
     app.reload_indexes().await;
     Ok(Response::builder()

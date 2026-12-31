@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Pangolin tunnel client: connects private backends to a Pangolin gateway"
+description = "KynoFront tunnel client: connects private backends to a KynoFront gateway"
 
 [[bin]]
 name = "tun"
@@ -34,7 +34,7 @@ sha2.workspace = true
 # configuration and the entry point, and the client itself lives
 # there.
 pangolin-tun.workspace = true
-pangolin-core = { path = "../pangolin-core" }
+kyno-core = { path = "../kyno-core" }
 
 # Unix only: the instance lock opens its lock file with `O_NOFOLLOW`
 # so that a symlink planted in a shared lock directory cannot send the

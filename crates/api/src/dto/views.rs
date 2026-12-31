@@ -1,12 +1,12 @@
 //! The read views — the JSON shapes the API answers with.
 //!
-//! A view is not the stored row but the row **as the KynoCDN Console may
+//! A view is not the stored row but the row **as the KynoDash may
 //! see it**: a credential is never echoed back, only whether one is
 //! configured (issue #185, R12).
 
 use chrono::{DateTime, Utc};
-use pangolin_core::ratelimit::RateLimitPolicy;
-use pangolin_core::types::DnsProviderKind;
+use kyno_core::ratelimit::RateLimitPolicy;
+use kyno_core::types::DnsProviderKind;
 use serde::Serialize;
 
 /// A DNS provider, without its credentials.
@@ -95,24 +95,24 @@ pub struct BadbotsSettingsView {
     ///
     /// It goes up by one when the content really changes.
     pub revision: i64,
-    /// The value `revision` had when the KynoCDN Console's last write
+    /// The value `revision` had when the KynoDash's last write
     /// landed.
     ///
     /// The two are equal if and only if the row still holds what the
-    /// KynoCDN Console pushed — for the fields the KynoCDN Console manages. The
-    /// credentials are the exception: the KynoCDN Console cannot read a key
+    /// KynoDash pushed — for the fields the KynoDash manages. The
+    /// credentials are the exception: the KynoDash cannot read a key
     /// back, so a key the operator rotated locally survives every
     /// sync. `0` means "never synchronised".
     pub synced_revision: i64,
 }
 
-impl From<&pangolin_core::types::BadbotsSettings> for BadbotsSettingsView {
+impl From<&kyno_core::types::BadbotsSettings> for BadbotsSettingsView {
     /// The view of a stored reputation row.
     ///
     /// The one place the view is built: the `GET` and the `PUT` answer
     /// the same shape, so a field added to the row is added to the
     /// answer once.
-    fn from(settings: &pangolin_core::types::BadbotsSettings) -> Self {
+    fn from(settings: &kyno_core::types::BadbotsSettings) -> Self {
         Self {
             enabled: settings.enabled,
             evidence_policy: settings.evidence_policy.as_str().to_string(),
@@ -125,7 +125,7 @@ impl From<&pangolin_core::types::BadbotsSettings> for BadbotsSettingsView {
     }
 }
 
-/// One peer block the KynoCDN Console handed down.
+/// One peer block the KynoDash handed down.
 ///
 /// The view is what the console reads back: the client address, the
 /// site the block applies to and the end of the lease. The node's
@@ -140,7 +140,7 @@ pub struct PeerBlockView {
     /// The end of the lease, RFC-3339.
     ///
     /// The node clamps every lease to
-    /// [`pangolin_core::peer_blocks::MAX_PEER_BLOCK_LEASE`], so this
+    /// [`kyno_core::peer_blocks::MAX_PEER_BLOCK_LEASE`], so this
     /// is never further out than an hour from the moment the node
     /// received the block.
     pub expires_at: DateTime<Utc>,
@@ -166,22 +166,22 @@ pub struct TunnelNodeView {
 /// What this node tells about itself.
 #[derive(Debug, Clone, Serialize)]
 pub struct InstanceView {
-    /// The id this node is known by in the KynoCDN Console: the machine's
+    /// The id this node is known by in the KynoDash: the machine's
     /// hostname, read at runtime (issue #364).
     pub node_id: String,
     /// The gateway's version.
     pub version: &'static str,
     /// How long the process has been running, in seconds.
     pub uptime_seconds: u64,
-    /// The SHA-256 hex digest of the KynoCDN Console key this node trusts.
+    /// The SHA-256 hex digest of the KynoDash key this node trusts.
     pub dashboard_key_fingerprint: String,
-    /// The KynoCDN Console's API base address this node dials out to.
+    /// The KynoDash's API base address this node dials out to.
     ///
-    /// The node connects **out** to the KynoCDN Console (issue #262), so the
-    /// address the KynoCDN Console has to know is the one the node dials —
-    /// not the address the KynoCDN Console happens to be reachable on.
+    /// The node connects **out** to the KynoDash (issue #262), so the
+    /// address the KynoDash has to know is the one the node dials —
+    /// not the address the KynoDash happens to be reachable on.
     pub console_api: String,
-    /// Whether the KynoCDN Console manages this node (issue #423).
+    /// Whether the KynoDash manages this node (issue #423).
     ///
     /// A managed node dials the console and shares its certificates
     /// with the rest of the fleet; a node the console does not manage
@@ -231,7 +231,7 @@ impl DnsProviderView {
     /// `has_api_token` reports whether the provider's secret is
     /// configured: the Cloudflare API token, the Aliyun access key
     /// secret or the Tencent secret key, depending on the kind.
-    pub fn of(provider: &pangolin_core::types::DnsProvider) -> Self {
+    pub fn of(provider: &kyno_core::types::DnsProvider) -> Self {
         let has_api_token = credential_configured(provider.kind, &provider.config);
         Self {
             name: provider.name.clone(),
@@ -262,7 +262,7 @@ fn credential_configured(kind: DnsProviderKind, config: &str) -> bool {
 
 impl TunView {
     /// Build the view of a stored tunnel node.
-    pub fn of(tun: &pangolin_core::types::Tun) -> Self {
+    pub fn of(tun: &kyno_core::types::Tun) -> Self {
         Self {
             name: tun.name.clone(),
             enabled: tun.enabled,
@@ -281,7 +281,7 @@ impl TunView {
 
 impl SiteProviderView {
     /// Build the view of a site's provider override.
-    pub fn of(site_name: &str, over: &pangolin_core::provider::SiteProviderOverride) -> Self {
+    pub fn of(site_name: &str, over: &kyno_core::provider::SiteProviderOverride) -> Self {
         Self {
             site_name: site_name.to_string(),
             provider: over.provider.map(|p| p.as_str().to_string()),

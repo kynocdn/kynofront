@@ -2,12 +2,12 @@
 //!
 //! Covers: tests/CHECKLIST.md → Backend Parsing (4 tests)
 //!
-//! Tests parse_backend() from pangolin_core::parse to verify:
+//! Tests parse_backend() from kyno_core::parse to verify:
 //!   - scheme detection (http/https/file)
 //!   - tunnel prefix extraction (tun_name:url)
 //!   - error handling (invalid scheme, invalid tun_name)
 
-use pangolin_core::parse::{BackendScheme, ParseError, parse_backend};
+use kyno_core::parse::{BackendScheme, ParseError, parse_backend};
 
 /// backend_http — `http://host:port` → direct path, correct addr:port
 #[test]

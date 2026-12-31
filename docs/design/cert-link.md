@@ -1,6 +1,6 @@
 # In-memory domain-to-certificate index
 
-> **Status:** implemented in `fix/cert_www`. The `pangolin-ngx` SNI
+> **Status:** implemented in `fix/cert_www`. The `kyno-front` SNI
 > callback uses a derived in-memory index with single-level wildcard
 > fallback instead of requiring an exact filename match.
 
@@ -94,7 +94,7 @@ the DB at any time with no information loss.
   not cover `api.v2.example.com`. The user must add a `*.v2.example.com`
   cert (or specific certs) to cover deeper subdomains. This matches
   Let's Encrypt's issuance rules and RFC 6125.
-- **Multi-process cache sharing.** The cache is per-process. Pangolin
+- **Multi-process cache sharing.** The cache is per-process. KynoFront
   runs as a single daemon, so this is fine. If we ever shard across
   processes, the cache needs a notification channel (e.g., file
   watch on the DB).
@@ -194,7 +194,7 @@ SQLite connection:
 
 - every relink site holds it across its DB write **and** its relink
   (`admin/src/routes/domains/mutate.rs`, `admin/src/routes/certs/mutate.rs`,
-  `ngx/src/acme.rs`), and
+  `front/src/acme.rs`), and
 - `App::reload_indexes` holds the same mutex across the snapshot and
   the swap.
 
@@ -232,7 +232,7 @@ rebuild from the DB and the cache is correct again. No special
 | `domains` row inserted | `crates/admin/src/routes/domains/mutate.rs` `insert_domain` | `relink_for_domain` |
 | `domains` row updated | `mutate.rs` `update_domain` | `relink_for_domain` |
 | `domains` row deleted | `mutate.rs` `delete_domain` | `remove_domain` |
-| `certs` row upserted (with `status = Issued`) | `crates/ngx/src/acme.rs` `ensure_one` + `scan_and_reconcile_blobs` | `relink_for_cert` |
+| `certs` row upserted (with `status = Issued`) | `crates/front/src/acme.rs` `ensure_one` + `scan_and_reconcile_blobs` | `relink_for_cert` |
 | `certs` row upserted (manual upload) | `crates/admin/src/routes/certs/mutate.rs` | `relink_for_cert` |
 | `certs` row deleted | `admin/certs/mutate.rs` + `acme.rs` (cleanup paths) | `relink_for_cert` |
 | `certs.status` changed via `set_cert_status_atomic` | `acme.rs` | (no cache action — see note below) |
@@ -278,7 +278,7 @@ process the affected set directly; the `_cert_domain` parameter on
 
 ## 7. The SNI callback (hot path)
 
-The callback in `crates/ngx/src/tls.rs` resolves the SNI to a
+The callback in `crates/front/src/tls.rs` resolves the SNI to a
 **parsed** certificate (§8). The two steps are:
 
 ```rust
@@ -345,7 +345,7 @@ I/O plus CPU-bound parsing on a pingora worker thread. A gateway with
 many short-lived connections was bounded by the disk, not by the
 network.
 
-The parsed-certificate cache (`crates/ngx/src/cert_cache.rs`) holds
+The parsed-certificate cache (`crates/front/src/cert_cache.rs`) holds
 the parsed result:
 
 ```
@@ -447,10 +447,10 @@ accepted deliberately.
 
 | What | Where |
 | --- | --- |
-| The cache itself | `crates/ngx/src/cert_cache.rs` |
-| The SNI callback | `crates/ngx/src/tls.rs` (`resolve`, `normalize_sni`) |
-| The invalidation on renewal | `crates/ngx/src/acme.rs` (the blob writes) and `crates/ngx/src/cert_cache.rs` (`ParsedCertCache::invalidate_blob`) |
-| The fallback round | `crates/ngx/src/cert_cache.rs` (`CertCacheService`) |
+| The cache itself | `crates/front/src/cert_cache.rs` |
+| The SNI callback | `crates/front/src/tls.rs` (`resolve`, `normalize_sni`) |
+| The invalidation on renewal | `crates/front/src/acme.rs` (the blob writes) and `crates/front/src/cert_cache.rs` (`ParsedCertCache::invalidate_blob`) |
+| The fallback round | `crates/front/src/cert_cache.rs` (`CertCacheService`) |
 
 ---
 

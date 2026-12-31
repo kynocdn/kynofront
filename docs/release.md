@@ -1,6 +1,6 @@
 # Release procedure
 
-Pangolin ships `pangolin-ngx` (the gateway) and `pangolin-tun` (the tunnel
+KynoFront ships `kyno-front` (the gateway) and `kyno-tun` (the tunnel
 client). Pushing a `v*` Git tag starts
 [`.github/workflows/release.yml`](../.github/workflows/release.yml), which
 builds the binaries and publishes them to the GitHub release for that tag.
@@ -13,13 +13,13 @@ version. No manual version bump is needed. Local builds report `v0.0.0`;
 release builds report the tagged version in `--version`, `/healthz`, and
 the User-Agent header. All three use `CARGO_PKG_VERSION`.
 
-0. **Check the KynoCDN Console key** (issue #185, reworked by issue #262).
-   The node verifies the KynoCDN Console's Ed25519 signature against the
+0. **Check the KynoDash key** (issue #185, reworked by issue #262).
+   The node verifies the KynoDash's Ed25519 signature against the
    public key compiled into the binary (`crates/api/src/console.pub`).
    The repository carries the **published** key, and the release
    workflow **refuses to build** while the retired development key is
    still in place. Rotating the key is a **breaking change**: the
-   KynoCDN Console has to sign with the new private key, and the change
+   KynoDash has to sign with the new private key, and the change
    needs a version and a migration note.
 
 1. **Merge to `main`.** Tag a commit that passed CI. The release workflow
@@ -42,7 +42,7 @@ the User-Agent header. All three use `CARGO_PKG_VERSION`.
 
    The push starts the release workflow. The version keeps its leading
    `v` everywhere it appears — in the tag, in the release title, in
-   the artifact filename (`pangolin_v0.3.0_linux_amd64.tar.gz`) and in
+   the artifact filename (`kynofront_v0.3.0_linux_amd64.tar.gz`) and in
    the binaries' own `--version` output.
 
 ## What gets published
@@ -53,23 +53,23 @@ six archives, eight packages, three repository files and
 `SHA256SUMS.txt`:
 
 ```
-pangolin_v0.3.0_linux_amd64.tar.gz
-pangolin_v0.3.0_linux_arm64.tar.gz
-pangolin_v0.3.0_macos_arm64.tar.gz
-pangolin_v0.3.0_macos_x64.tar.gz
-pangolin_v0.3.0_windows_amd64.zip
-pangolin_v0.3.0_windows_arm64.zip
-pangolin-ngx_0.3.0-1_amd64.deb
-pangolin-ngx_0.3.0-1_arm64.deb
-pangolin-ngx-0.3.0-1.x86_64.rpm
-pangolin-ngx-0.3.0-1.aarch64.rpm
-pangolin-tun_0.3.0-1_amd64.deb
-pangolin-tun_0.3.0-1_arm64.deb
-pangolin-tun-0.3.0-1.x86_64.rpm
-pangolin-tun-0.3.0-1.aarch64.rpm
+kynofront_v0.3.0_linux_amd64.tar.gz
+kynofront_v0.3.0_linux_arm64.tar.gz
+kynofront_v0.3.0_macos_arm64.tar.gz
+kynofront_v0.3.0_macos_x64.tar.gz
+kynofront_v0.3.0_windows_amd64.zip
+kynofront_v0.3.0_windows_arm64.zip
+kyno-front_0.3.0-1_amd64.deb
+kyno-front_0.3.0-1_arm64.deb
+kyno-front-0.3.0-1.x86_64.rpm
+kyno-front-0.3.0-1.aarch64.rpm
+kyno-tun_0.3.0-1_amd64.deb
+kyno-tun_0.3.0-1_arm64.deb
+kyno-tun-0.3.0-1.x86_64.rpm
+kyno-tun-0.3.0-1.aarch64.rpm
 install.sh
-pangolin-ngx.service
-pangolin-tun.service
+kyno-front.service
+kyno-tun.service
 SHA256SUMS.txt
 ```
 
@@ -87,15 +87,15 @@ and the rpm repository's `repodata` does the same for the `.rpm`.
 
 `install.sh` is the repository's root `install.sh`, byte for byte — it
 is the one-liner every operator starts with, and takes the component
-(`ngx` or `tun`) as its first argument:
+(`front` or `tun`) as its first argument:
 
 ```bash
-curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- ngx
-curl -fsSL https://github.com/kynocdn/pangolin/releases/latest/download/install.sh | sudo sh -s -- tun
+curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- front
+curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install.sh | sudo sh -s -- tun
 ```
 
-`pangolin-ngx.service` and `pangolin-tun.service` are copies of
-`deploy/playbooks/roles/ngx/files/ngx.service` and
+`kyno-front.service` and `kyno-tun.service` are copies of
+`deploy/playbooks/roles/front/files/front.service` and
 `deploy/playbooks/roles/tun/files/tun.service`. The repository's files
 are the single source: the publishing job copies them, it does not
 write a second copy that could drift apart.
@@ -109,33 +109,33 @@ mainstream list. The four `tar.gz` archives contain exactly four
 files, at their root:
 
 ```
-pangolin-ngx
-pangolin-tun
-ngx.yml
+kyno-front
+kyno-tun
+front.yml
 tun.yml
 ```
 
 The two Windows `.zip` archives contain exactly two files:
 
 ```
-pangolin-tun.exe
+kyno-tun.exe
 tun.yml
 ```
 
-There is no Windows `ngx`: pingora 0.9 depends on Unix-only APIs
-(Unix sockets, daemonize, systemd socket activation) and `crates/ngx` carries
-`#[cfg(unix)]` code of its own — a Windows ngx is a porting project,
+There is no Windows `front`: pingora 0.9 depends on Unix-only APIs
+(Unix sockets, daemonize, systemd socket activation) and `crates/front` carries
+`#[cfg(unix)]` code of its own — a Windows front is a porting project,
 not a build target. The Windows archives therefore also omit
-`ngx.yml`: it would be dead configuration next to a binary that
+`front.yml`: it would be dead configuration next to a binary that
 does not exist. Windows gets a `.zip` per platform convention; every
 other platform gets a `.tar.gz`.
 
-`ngx.yml` and `tun.yml` are the repository's own configuration files,
+`front.yml` and `tun.yml` are the repository's own configuration files,
 copied into the archive byte for byte — the same files
-`make start-ngx` and `make start-tun` read, so there is exactly one
+`make start-front` and `make start-tun` read, so there is exactly one
 copy of each in the world. They carry the non-privileged development
 ports (`8000` / `8443` / `9001` / `9081`); a production host either
-edits them or overrides the values with the matching `NGX_*` / `TUN_*`
+edits them or overrides the values with the matching `FRONT_*` / `TUN_*`
 environment variables. The Ansible deployment under `deploy/playbooks/`
 keeps consuming `build/output/` and generates its own configuration
 from its own templates.
@@ -145,7 +145,7 @@ already renders it, and a copy in the tarball would freeze a snapshot
 of prose the repository keeps moving.
 
 The two configuration files are stored with mode `0600`, not `0644`:
-`tun.yml` carries the tun's bearer token and `ngx.yml` the admin
+`tun.yml` carries the tun's bearer token and `front.yml` the admin
 password, and both say so themselves. The binaries are stored `0755`.
 (A `.zip` carries no Unix permission bits, so this applies to the
 `tar.gz` archives; the Windows files extract with the extractor's
@@ -168,7 +168,7 @@ produces binaries that refuse to start on the production hosts, which
 run Debian 12 (glibc 2.36):
 
 ```
-/opt/pangolin/bin/pangolin-ngx: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38 not found'
+/opt/kynofront/bin/kyno-front: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38 not found'
 ```
 
 The `openssl-sys` dependency is cgo, so those symbol versions are
@@ -216,7 +216,7 @@ nor `--target`), so the binary still embeds the minified
 fetched and verified by a step of its own, before it — see
 [The tailwindcss CLI](#the-tailwindcss-cli).
 
-Both Windows archives hold `pangolin-tun.exe` only and are built on
+Both Windows archives hold `kyno-tun.exe` only and are built on
 `windows-latest`: amd64 natively, arm64 as a
 `--target aarch64-pc-windows-msvc` cross compile — there is no
 public Windows-on-ARM runner. ring (via quinn/rustls) compiles its C
@@ -238,7 +238,7 @@ executable targets prove correct.
 
 The same four non-Linux targets are compiled on every pull request
 by the `smoke-cross` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
-(macos-15 × arm64/x64 for ngx + tun, windows-latest × amd64/arm64
+(macos-15 × arm64/x64 for front + tun, windows-latest × amd64/arm64
 for tun), so a PR that introduces a platform-incompatible dependency
 turns the PR checks red instead of the release run. The smoke job
 uses `cargo build`, not `cargo check`: under a cross `--target`,
@@ -282,7 +282,7 @@ What the script does:
   before the two agree**, so a failed download leaves no half-installed
   CLI behind and the step can simply be run again;
 - installs the CLI into the tier-1 UI cache
-  (`${PANGOLIN_UI_CACHE:-$HOME/.cache/pangolin-ui-tools}`) under the
+  (`${KYNO_FRONT_UI_CACHE:-$HOME/.cache/kynofront-ui-tools}`) under the
   name `tailwindcss-v<version>-<platform>` and links it into
   `bin/tailwindcss`.
 
@@ -326,7 +326,7 @@ only into the cache directory and the link directory.
 | Assert | The tag must match `v<semver>`, and the version must be one cargo can parse — `v1.2.3-01` (a numeric pre-release identifier with a leading zero) is rejected here rather than in the build. A tag that does not fails the job before anything is compiled. |
 | Assert | The tagged commit must be an ancestor of `origin/main`. |
 | Set | The tag's version is written into `[workspace.package].version` in `Cargo.toml` — the table-scoped rewrite touches that one line and nothing else. The workflow reads the value back and fails if it is not the tag's version. This happens *after* the cargo cache step, so the cache key is computed from the unmodified manifest and stays identical across releases. |
-| Build | Three jobs, one per build shape, each with its own matrix. `build` (linux/amd64, linux/arm64) runs `make build` on the runner (native deps: `cmake`, `libssl-dev`, `pkg-config`). `build-mac` (macos/arm64, macos/x64) runs `make build-css` plus `cargo build --release -p ngx -p tun --features openssl/vendored`. `build-tun` (windows/amd64, windows/arm64) runs `cargo build --release -p tun`. The two jobs that build the admin UI's CSS fetch the tailwindcss CLI first, from the official release and verified against its checksum file — see [The tailwindcss CLI](#the-tailwindcss-cli). All three regenerate or embed the minified `assets/app.css` that rust-embed snapshots into the binary, so the admin UI is styled — except the Windows build, whose tun binary serves no UI. |
+| Build | Three jobs, one per build shape, each with its own matrix. `build` (linux/amd64, linux/arm64) runs `make build` on the runner (native deps: `cmake`, `libssl-dev`, `pkg-config`). `build-mac` (macos/arm64, macos/x64) runs `make build-css` plus `cargo build --release -p front -p tun --features openssl/vendored`. `build-tun` (windows/amd64, windows/arm64) runs `cargo build --release -p tun`. The two jobs that build the admin UI's CSS fetch the tailwindcss CLI first, from the official release and verified against its checksum file — see [The tailwindcss CLI](#the-tailwindcss-cli). All three regenerate or embed the minified `assets/app.css` that rust-embed snapshots into the binary, so the admin UI is styled — except the Windows build, whose tun binary serves no UI. |
 | Assert | `--version` must report the tagged version on every binary the runner can execute — both Linux entries and macOS arm64 natively, macOS x64 under Rosetta 2, Windows amd64. A mismatched binary fails the job and is never uploaded. |
 | Package | One job per Linux architecture, on the runner of that architecture. It unpacks the binaries, measures the glibc floor, renders the nfpm configuration and builds the four packages of that architecture (a `.deb` and an `.rpm` for each of the two packages). nfpm names the files itself, so the name and the architecture inside the package cannot drift apart. Read-only permissions. |
 | Publish | The publishing job checks the repository out (it needs the installer and the two systemd units), copies them next to the archives, and attaches the six archives, the eight packages, `install.sh`, the two units and `SHA256SUMS.txt` to the GitHub Release of the tag, with GitHub-generated release notes (there is no `CHANGELOG.md` in the repository). |
@@ -345,8 +345,8 @@ Adding a build target later is one new entry in the matching job's
 
 Besides the six archives, a release publishes eight packages: a
 `.deb` and an `.rpm` for each of the two binaries, in the two Linux
-architectures. They install the gateway (`pangolin-ngx`) and the
-tunnel node (`pangolin-tun`) the way an operator expects — with a
+architectures. They install the gateway (`kyno-front`) and the
+tunnel node (`kyno-tun`) the way an operator expects — with a
 configuration file, a systemd unit, a system user and the runtime
 directories — and they live in a signed apt / yum repository the
 project hosts itself.
@@ -381,8 +381,8 @@ commit on it is overwritten by the next release:
 ```
 .nojekyll
 index.html
-pangolin-archive-keyring.asc
-pangolin-archive-keyring.gpg
+kynofront-archive-keyring.asc
+kynofront-archive-keyring.gpg
 dists/stable/Release
 dists/stable/Release.gpg
 dists/stable/InRelease
@@ -390,8 +390,8 @@ dists/stable/main/binary-amd64/Packages
 dists/stable/main/binary-amd64/Packages.gz
 dists/stable/main/binary-arm64/Packages
 dists/stable/main/binary-arm64/Packages.gz
-pool/main/p/pangolin-ngx/…
-pool/main/p/pangolin-tun/…
+pool/main/p/kyno-front/…
+pool/main/p/kyno-tun/…
 rpm/…
 rpm/repodata/…
 ```
@@ -425,9 +425,9 @@ personal key.
 
 | Half | Where it lives |
 | --- | --- |
-| Private | the repository secret `PANGOLIN_REPO_SIGNING_KEY`, base64-encoded armored text |
-| Passphrase | the repository secret `PANGOLIN_REPO_SIGNING_PASSPHRASE` |
-| Public | `packaging/keys/pangolin-archive-keyring.asc`, committed, and deployed to the site root in both the armored (`.asc`) and the dearmored (`.gpg`) form |
+| Private | the repository secret `KYNO_FRONT_REPO_SIGNING_KEY`, base64-encoded armored text |
+| Passphrase | the repository secret `KYNO_FRONT_REPO_SIGNING_PASSPHRASE` |
+| Public | `packaging/keys/kynofront-archive-keyring.asc`, committed, and deployed to the site root in both the armored (`.asc`) and the dearmored (`.gpg`) form |
 
 The fingerprint is **`8F203336C20190AAB01D4C362181D83D66108B18`** —
 it is written into [packaging.md](./packaging.md) so an operator can
@@ -471,8 +471,8 @@ container images on GitHub Container Registry:
 
 | Image | What it runs |
 | --- | --- |
-| `ghcr.io/kynocdn/pangolin-ngx` | the gateway |
-| `ghcr.io/kynocdn/pangolin-tun` | the tunnel node |
+| `ghcr.io/kynocdn/kyno-front` | the gateway |
+| `ghcr.io/kynocdn/kyno-tun` | the tunnel node |
 
 Each of them is a multi-architecture manifest list — `linux/amd64` and
 `linux/arm64` — under two tags: the release tag, verbatim
@@ -482,7 +482,7 @@ whose images were pushed successfully; a failed push leaves it where
 it was.
 
 ```bash
-docker pull ghcr.io/kynocdn/pangolin-ngx:v0.3.0
+docker pull ghcr.io/kynocdn/kyno-front:v0.3.0
 ```
 
 The operator-facing instructions are in
@@ -498,7 +498,7 @@ floor, and would produce "another binary" for another 26 minutes.
 
 The build context is a staging directory of four files — the two
 binaries and the two **packaged** configuration templates
-(`packaging/config/ngx.yml` and `packaging/config/tun.yml`, not the
+(`packaging/config/front.yml` and `packaging/config/tun.yml`, not the
 development ones the archives carry) — assembled by
 `packaging/container/stage.sh`. The repository root is not the
 context, so `.dockerignore` does not apply to this build and does
@@ -506,7 +506,7 @@ not have to change.
 
 The base image is `debian:bookworm-slim` with `ca-certificates`
 installed: the gateway talks HTTPS to the ACME directory and to the
-KynoCDN Console, and both need a CA bundle, which the slim image does not
+KynoDash, and both need a CA bundle, which the slim image does not
 ship. Before anything is pushed, the workflow measures the glibc
 floor of the binaries with `objdump -T` and compares it with the
 base image's own glibc — the same measurement the packages declare,
@@ -520,16 +520,16 @@ The layout is the package layout — the same paths, so an operator who
 migrates from the deb package to the container changes nothing in the
 configuration:
 
-| Path | `pangolin-ngx` | `pangolin-tun` |
+| Path | `kyno-front` | `kyno-tun` |
 | --- | --- | --- |
-| `/usr/bin/pangolin-ngx` | ✓ | |
-| `/usr/bin/pangolin-tun` | | ✓ |
-| `/etc/pangolin/ngx.yml` (0640) | ✓ | |
-| `/etc/pangolin/tun.yml` (0640) | | ✓ |
-| `/var/lib/pangolin` (WORKDIR + VOLUME) | ✓ | |
-| `/var/lib/pangolin-tun` (WORKDIR + VOLUME) | | ✓ |
-| `/var/log/pangolin/bots`, `/var/log/pangolin/referers`, `/var/log/pangolin/access` | ✓ | |
-| `/var/cache/pangolin/bots`, `/var/cache/pangolin/cache` | ✓ | |
+| `/usr/bin/kyno-front` | ✓ | |
+| `/usr/bin/kyno-tun` | | ✓ |
+| `/etc/kynofront/front.yml` (0640) | ✓ | |
+| `/etc/kynofront/tun.yml` (0640) | | ✓ |
+| `/var/lib/kynofront` (WORKDIR + VOLUME) | ✓ | |
+| `/var/lib/kyno-tun` (WORKDIR + VOLUME) | | ✓ |
+| `/var/log/kynofront/bots`, `/var/log/kynofront/referers`, `/var/log/kynofront/access` | ✓ | |
+| `/var/cache/kynofront/bots`, `/var/cache/kynofront/cache` | ✓ | |
 
 The directories are the ones the packages own, and no others. The
 gateway image declares `80/tcp`, `443/tcp`, `9081/tcp` and `9001/udp`
@@ -541,7 +541,7 @@ on 9001 itself, so its image needs no inbound port; the gateway is
 the side that binds it.
 
 The log and cache directories are declared through their **parent**
-directories (`/var/log/pangolin`, `/var/cache/pangolin`), because
+directories (`/var/log/kynofront`, `/var/cache/kynofront`), because
 those are the volumes an operator mounts. The subdirectories still
 have to exist in the image: Docker copies a volume's content out of
 the image when it creates the volume, and a subdirectory that is not
@@ -590,8 +590,8 @@ The first release therefore usually needs one manual step: open the
 package's settings on GitHub and flip **Visibility** to **Public**,
 once per package:
 
-- <https://github.com/orgs/kynocdn/packages/container/package/pangolin-ngx/settings>
-- <https://github.com/orgs/kynocdn/packages/container/package/pangolin-tun/settings>
+- <https://github.com/orgs/kynocdn/packages/container/package/kyno-front/settings>
+- <https://github.com/orgs/kynocdn/packages/container/package/kyno-tun/settings>
 
 The workflow's attempt is a convenience, not a guarantee: the token
 the workflow holds is a `GITHUB_TOKEN`, and it may not be allowed to
@@ -613,12 +613,12 @@ these requirements:
   *before* the install directory is touched. A failed checksum must
   leave nothing behind, so a failed install can simply be run again.
 - **Never overwrite the operator's configuration.** An existing
-  `ngx.yml` / `tun.yml` is kept byte for byte; an existing binary or
+  `front.yml` / `tun.yml` is kept byte for byte; an existing binary or
   systemd unit is renamed to `<name>.bak` first — the same
   rolling-backup convention the Ansible role uses.
-- **The `pangolin` user needs a group of its own.** The unit says
-  `Group=pangolin` and the install directory is handed over to
-  `pangolin:pangolin`, but `useradd` only creates a same-named group
+- **The `kynofront` user needs a group of its own.** The unit says
+  `Group=kynofront` and the install directory is handed over to
+  `kynofront:kynofront`, but `useradd` only creates a same-named group
   where `USERGROUPS_ENAB` is yes — on the RHEL family it is not, and
   the user lands in the default group. The installer passes
   `--user-group` for that reason.
@@ -628,12 +628,12 @@ these requirements:
   was already active, and waits for a freshly started one to come up
   before it claims success.
 
-The installer accepts environment variables (`PANGOLIN_VERSION`,
-`PANGOLIN_INSTALL_DIR`, `PANGOLIN_BASE_URL`, `PANGOLIN_LATEST_URL`,
-`PANGOLIN_NO_SERVICE`, `PANGOLIN_SYSTEMD_DIR`), so the regression test
+The installer accepts environment variables (`KYNO_FRONT_VERSION`,
+`KYNO_FRONT_INSTALL_DIR`, `KYNO_FRONT_BASE_URL`, `KYNO_FRONT_LATEST_URL`,
+`KYNO_FRONT_NO_SERVICE`, `KYNO_FRONT_SYSTEMD_DIR`), so the regression test
 in `tests/src/install_script.rs` can drive the whole thing against a
 local HTTP server that impersonates a GitHub Release.
-`PANGOLIN_SYSTEMD_DIR` exists for that test — it is where the units
+`KYNO_FRONT_SYSTEMD_DIR` exists for that test — it is where the units
 are installed, `/etc/systemd/system` in production.
 
 Only a release that ships the **packaged configuration and the systemd
@@ -664,8 +664,8 @@ repository. The rules the build obeys:
   (`tests/src/packaging.rs`) pins the file list of each package against
   the documented layout, so a file that sneaks in fails the build.
 - **The configuration templates are their own files.**
-  `packaging/config/ngx.yml` and `packaging/config/tun.yml` are *not*
-  the repository's root `ngx.yml` / `tun.yml`. The root files are
+  `packaging/config/front.yml` and `packaging/config/tun.yml` are *not*
+  the repository's root `front.yml` / `tun.yml`. The root files are
   development defaults — relative paths, the non-privileged ports, and
   a few retired keys — and the configuration loader does **not** refuse
   unknown keys, so a stale key in the template would be silently
@@ -689,15 +689,15 @@ repository. The rules the build obeys:
 
   A conffile also means that a **new key in the template only reaches
   a fresh install**. The `[pid]` section (issue #233) is the first
-  one: on a host that was installed before it, `/etc/pangolin/ngx.yml`
+  one: on a host that was installed before it, `/etc/kynofront/front.yml`
   keeps the operator's copy, the PID file path is derived from it
-  (`/etc/pangolin/ngx.pid` — a directory the service user cannot
+  (`/etc/kynofront/front.pid` — a directory the service user cannot
   write to), and the gateway logs `could not write the pid file` on
   every start. The operator adds the section by hand:
 
   ```yaml
   pid:
-    pid_file: /var/lib/pangolin/pangolin-ngx.pid
+    pid_file: /var/lib/kynofront/kyno-front.pid
   ```
 - **The packaging scripts are POSIX `sh`.** dpkg runs maintainer
   scripts with `/bin/sh`, and so does rpm's scriptlet interpreter — a
