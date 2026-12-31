@@ -33,7 +33,7 @@ use std::net::{IpAddr, SocketAddr};
 
 use knownbots::Validator;
 
-use crate::client_ip::{normalize_addr, resolve_authoritative};
+use crate::client_ip::{normalize_addr, resolve_authoritative_with_trust};
 use crate::provider::{
     HeaderTrust, ProviderKey, ProviderRanges, SiteProviderConfig, ranges_for, spec,
 };
@@ -185,7 +185,19 @@ pub fn resolve_headers<'a, F>(
 where
     F: Fn(&str) -> Option<&'a str>,
 {
-    let client_ip = resolve_authoritative(provider_cfg, peer, provider_ranges, &get_header);
+    let peer_ip = peer.map(|a| normalize_addr(a.ip()));
+    // Classify the peer once per request: `direct` reads no header and
+    // does not consult the trust classification (R6), while the three
+    // non-`direct` resolvers below share one `HeaderTrust` value.
+    let (client_ip, trust) = if provider_cfg.provider == ProviderKey::Direct {
+        (peer_ip, None)
+    } else {
+        let trust =
+            provider_cfg.header_trust(peer_ip, ranges_for(provider_ranges, provider_cfg.provider));
+        let client_ip = resolve_authoritative_with_trust(provider_cfg, peer, trust, &get_header);
+        (client_ip, Some(trust))
+    };
+    let geo_trusted = matches!(trust, Some(t) if t != HeaderTrust::Untrusted);
     let bot = match (verifier, user_agent, client_ip) {
         (Some(v), Some(ua), Some(ip)) => crate::bot::verify_bot(v, ua, ip),
         _ => None,
@@ -193,8 +205,8 @@ where
     GatewayHeaders {
         bot,
         client_ip,
-        country: resolve_country(provider_cfg, peer, provider_ranges, &get_header),
-        region: resolve_region(provider_cfg, peer, provider_ranges, &get_header),
+        country: resolve_country(provider_cfg, geo_trusted, &get_header),
+        region: resolve_region(provider_cfg, geo_trusted, &get_header),
     }
 }
 
@@ -301,38 +313,22 @@ pub fn resolve_headers_from_snapshot<'a>(
     )
 }
 
-/// Whether the provider's geo headers may be read from a connection
-/// with this peer: `direct` reads no header, and `Untrusted` reads
-/// none either (a verified or unverifiable provider does).
-fn geo_headers_trusted(
-    provider_cfg: &SiteProviderConfig,
-    peer: Option<SocketAddr>,
-    provider_ranges: &ProviderRanges,
-) -> bool {
-    if provider_cfg.provider == ProviderKey::Direct {
-        return false;
-    }
-    provider_cfg.header_trust(
-        peer.map(|a| normalize_addr(a.ip())),
-        ranges_for(provider_ranges, provider_cfg.provider),
-    ) != HeaderTrust::Untrusted
-}
-
 /// The country code, or `None` when there is none.
+///
+/// `geo_trusted` is false for `direct` mode and for an `Untrusted`
+/// peer; `resolve_headers` computes [`HeaderTrust`] once per request.
 fn resolve_country<'a, F>(
     provider_cfg: &SiteProviderConfig,
-    peer: Option<SocketAddr>,
-    provider_ranges: &ProviderRanges,
+    geo_trusted: bool,
     get_header: &F,
 ) -> Option<&'a str>
 where
     F: Fn(&str) -> Option<&'a str>,
 {
-    if !geo_headers_trusted(provider_cfg, peer, provider_ranges) {
+    if !geo_trusted {
         return None;
     }
     match provider_cfg.provider {
-        ProviderKey::Direct => None,
         ProviderKey::CustomLb => provider_cfg
             .country_header
             .as_deref()
@@ -352,18 +348,16 @@ where
 /// primary wins when both are present.
 fn resolve_region<'a, F>(
     provider_cfg: &SiteProviderConfig,
-    peer: Option<SocketAddr>,
-    provider_ranges: &ProviderRanges,
+    geo_trusted: bool,
     get_header: &F,
 ) -> Option<&'a str>
 where
     F: Fn(&str) -> Option<&'a str>,
 {
-    if !geo_headers_trusted(provider_cfg, peer, provider_ranges) {
+    if !geo_trusted {
         return None;
     }
     match provider_cfg.provider {
-        ProviderKey::Direct => None,
         ProviderKey::CustomLb => provider_cfg
             .region_header
             .as_deref()

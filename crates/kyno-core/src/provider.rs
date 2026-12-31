@@ -942,6 +942,10 @@ impl SiteProviderConfig {
 
     /// The trust classification of a provider header sent from `peer`.
     ///
+    /// `peer` must already be normalized with
+    /// [`crate::client_ip::normalize_addr`] — an IPv4-mapped IPv6 peer
+    /// would otherwise miss an IPv4-only range set.
+    ///
     /// Unlike [`Self::allows_peer`] this never fails open on an
     /// *existing* source: `allows_peer` decides whether to reject a
     /// request, this decides whether to believe what a header claims.
@@ -949,7 +953,7 @@ impl SiteProviderConfig {
     /// `Untrusted` (fail closed); only a provider with no list and a
     /// site with no manual ranges is `Unverifiable` (fail open).
     pub fn header_trust(&self, peer: Option<IpAddr>, provider_ranges: &CidrSet) -> HeaderTrust {
-        if !self.has_verifiable_source(provider_ranges) && self.spec().ranges.is_none() {
+        if self.manual_ranges.is_empty() && self.spec().ranges.is_none() {
             return HeaderTrust::Unverifiable;
         }
         match peer {

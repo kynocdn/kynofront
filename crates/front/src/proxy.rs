@@ -678,30 +678,33 @@ impl ProxyHttp for AppProxy {
         );
         // The two operator-actionable conditions of the header-trust gate:
         // a peer outside a verifiable allowlist, and a provider with no
-        // verifiable source at all. Each is a static configuration error,
-        // so each is written once per routing revision per site (`WarnOnce`
-        // is cleared by `reload_indexes`). `direct` reads no header and is
-        // never classified.
+        // verifiable source at all. Both are logged once per routing
+        // revision per site (`WarnOnce` is cleared by `reload_indexes`),
+        // even though the untrusted-peer condition is observed per
+        // request — the access log records the address each request used.
+        // `direct` reads no header and is never classified.
         if provider_cfg.provider != kyno_core::provider::ProviderKey::Direct {
-            match provider_cfg.header_trust(
-                peer_ip,
-                kyno_core::provider::ranges_for(&provider_ranges, provider_cfg.provider),
-            ) {
+            let ranges = kyno_core::provider::ranges_for(&provider_ranges, provider_cfg.provider);
+            match provider_cfg.header_trust(peer_ip, ranges) {
                 kyno_core::provider::HeaderTrust::Untrusted => {
                     if self
                         .app
                         .warn_once
                         .should_warn(&site.name, "provider-headers/untrusted-peer")
                     {
+                        let condition = match peer_ip {
+                            None => "no peer address is available to verify".to_string(),
+                            Some(ip) if !provider_cfg.has_verifiable_source(ranges) => format!(
+                                "peer {ip} is untrusted because the provider's published range \
+                                 list has not been fetched yet"
+                            ),
+                            Some(ip) => format!("peer {ip} is outside the allowlist"),
+                        };
                         warn!(
                             "provider headers: provider-headers/untrusted-peer for site {} \
-                             (provider {}): peer {} is outside the allowlist — provider \
-                             headers are ignored and the TCP peer is used",
-                            site.name,
-                            provider_cfg.provider,
-                            peer_ip
-                                .map(|ip| ip.to_string())
-                                .unwrap_or_else(|| "unknown".to_string())
+                             (provider {}): {} — provider headers are ignored and the TCP peer \
+                             is used",
+                            site.name, provider_cfg.provider, condition
                         );
                     }
                 }

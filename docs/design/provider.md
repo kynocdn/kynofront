@@ -90,9 +90,10 @@ the provider hop's address: the per-IP rate limits, the penalty box and
 the peer-block lookup count the whole site as one client, and a real
 crawler behind the provider loses the knownbots exemption. The gateway
 warns once per routing revision per site — `provider-headers/untrusted-peer`
-for a peer outside a verifiable allowlist and
-`provider-headers/unverified-provider` for a provider with nothing to
-verify against — and the site form shows the same state. For the five
+for a peer outside a verifiable allowlist or a published list that has
+not been fetched yet, and `provider-headers/unverified-provider` for a
+provider with nothing to verify against — and the site form shows the
+same state. For the five
 providers with no published list the forgery surface remains: the
 origin guard and the operator's firewall, not this gate, are what
 protect such a site.

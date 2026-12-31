@@ -158,31 +158,51 @@ where
     F: Fn(&str) -> Option<&'a str>,
 {
     match provider_cfg.provider {
-        // The TCP peer *is* the visitor in direct mode.
+        // The TCP peer *is* the visitor in direct mode; the trust
+        // classification is not consulted either (R6).
         ProviderKey::Direct => peer.map(|a| normalize_addr(a.ip())),
-        _ => {
+        provider => {
             let trust = provider_cfg.header_trust(
                 peer.map(|a| normalize_addr(a.ip())),
-                ranges_for(provider_ranges, provider_cfg.provider),
+                ranges_for(provider_ranges, provider),
             );
-            if trust == HeaderTrust::Untrusted {
-                // No verified provider in front: the connection's
-                // peer is the visitor, exactly as in `direct` mode.
-                return peer.map(|a| normalize_addr(a.ip()));
-            }
-            match provider_cfg.provider {
-                ProviderKey::CustomLb => match provider_cfg.client_ip_header.as_deref() {
-                    Some(name) => get_header(name).and_then(normalize_ip),
-                    None => None,
-                },
-                // Every other provider names its header and the shape
-                // of its value in the registry — the resolver has no
-                // per-provider branch.
-                provider => {
-                    let headers = spec(provider).headers;
-                    provider_client_ip(&get_header, headers)
-                }
-            }
+            resolve_authoritative_with_trust(provider_cfg, peer, trust, get_header)
+        }
+    }
+}
+
+/// Resolve the authoritative client IP from an already-computed
+/// [`HeaderTrust`] (crate-internal so `gateway_headers::resolve_headers`
+/// classifies the peer once per request instead of once per resolver).
+///
+/// The caller must not pass `ProviderKey::Direct` here: `direct` is
+/// resolved directly from the peer without consulting the trust
+/// classification (R6).
+pub(crate) fn resolve_authoritative_with_trust<'a, F>(
+    provider_cfg: &SiteProviderConfig,
+    peer: Option<SocketAddr>,
+    trust: HeaderTrust,
+    get_header: F,
+) -> Option<IpAddr>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
+    if trust == HeaderTrust::Untrusted {
+        // No verified provider in front: the connection's peer is the
+        // visitor, exactly as in `direct` mode.
+        return peer.map(|a| normalize_addr(a.ip()));
+    }
+    match provider_cfg.provider {
+        ProviderKey::CustomLb => match provider_cfg.client_ip_header.as_deref() {
+            Some(name) => get_header(name).and_then(normalize_ip),
+            None => None,
+        },
+        // Every other provider names its header and the shape of its
+        // value in the registry — the resolver has no per-provider
+        // branch.
+        provider => {
+            let headers = spec(provider).headers;
+            provider_client_ip(&get_header, headers)
         }
     }
 }
