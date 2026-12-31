@@ -1,18 +1,31 @@
 use super::*;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
-/// The lock directory this process takes its lock in.
+/// The lock directory one test takes its lock in.
 ///
 /// The lock file lives in a temporary directory, and the environment
 /// decides where those directories are created — so two tests, or a
 /// test and an unrelated process, can end up with the **same** lock
-/// file and fight over it (issue #338's CI run). The process id in
-/// the path settles it: the id of a live process is unique, so no
-/// other process can hold the lock this one takes.
+/// file and fight over it (issue #338's CI run).
+///
+/// The process id alone does not settle that: every test in a process
+/// shares it, and a temporary directory's name is free again once its
+/// owner has deleted it — so two tests can end up with the same one.
+/// A counter settles it: every call names a directory of its own, so
+/// no two tests share a lock file however their directories fall. A
+/// test therefore computes its directory **once** and keeps it — the
+/// "the same name is one lock" tests have to name the same directory
+/// twice.
 fn process_lock_dir(dir: &Path) -> PathBuf {
-    dir.join(format!("lock-{}", std::process::id()))
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    dir.join(format!(
+        "lock-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 /// The lock file is named after the tun, so an operator can tell
@@ -30,12 +43,12 @@ fn the_lock_file_is_named_after_the_tun() {
 #[test]
 fn the_same_name_can_only_be_locked_once() {
     let dir = tempdir().expect("a temporary directory");
-    let first =
-        acquire(&process_lock_dir(dir.path()), "office").expect("the first acquisition wins");
-    match acquire(&process_lock_dir(dir.path()), "office") {
+    let lock_dir = process_lock_dir(dir.path());
+    let first = acquire(&lock_dir, "office").expect("the first acquisition wins");
+    match acquire(&lock_dir, "office") {
         Err(LockError::Contended { key, path, .. }) => {
             assert_eq!(key, "office");
-            assert_eq!(path, lock_path(&process_lock_dir(dir.path()), "office"));
+            assert_eq!(path, lock_path(&lock_dir, "office"));
         }
         other => panic!("the second acquisition must be refused, got {other:?}"),
     }
@@ -47,21 +60,16 @@ fn the_same_name_can_only_be_locked_once() {
 #[test]
 fn the_refusal_names_the_tun_and_the_lock_file() {
     let dir = tempdir().expect("a temporary directory");
-    let _first =
-        acquire(&process_lock_dir(dir.path()), "office").expect("the first acquisition wins");
-    let err = acquire(&process_lock_dir(dir.path()), "office")
-        .expect_err("the second acquisition is refused");
+    let lock_dir = process_lock_dir(dir.path());
+    let _first = acquire(&lock_dir, "office").expect("the first acquisition wins");
+    let err = acquire(&lock_dir, "office").expect_err("the second acquisition is refused");
     let message = err.to_string();
     assert!(
         message.contains("office"),
         "the message must name the tun: {message}"
     );
     assert!(
-        message.contains(
-            &lock_path(&process_lock_dir(dir.path()), "office")
-                .display()
-                .to_string()
-        ),
+        message.contains(&lock_path(&lock_dir, "office").display().to_string()),
         "the message must name the lock file: {message}"
     );
 }
@@ -70,10 +78,30 @@ fn the_refusal_names_the_tun_and_the_lock_file() {
 #[test]
 fn different_names_do_not_contend() {
     let dir = tempdir().expect("a temporary directory");
-    let _office =
-        acquire(&process_lock_dir(dir.path()), "office").expect("the first acquisition wins");
-    let _warehouse = acquire(&process_lock_dir(dir.path()), "warehouse")
-        .expect("a different name is a different lock");
+    let lock_dir = process_lock_dir(dir.path());
+    let _office = acquire(&lock_dir, "office").expect("the first acquisition wins");
+    let _warehouse = acquire(&lock_dir, "warehouse").expect("a different name is a different lock");
+}
+
+/// Two tests that end up with the same temporary directory still do
+/// not share a lock file.
+///
+/// The process id alone did not settle it: every test in a process
+/// shares it, and a temporary directory's name is free again once its
+/// owner has deleted it — so a test that only separated its lock
+/// directory by the process id could end up on another test's lock,
+/// and the refusal it then got would name a holder that is the test
+/// itself.
+#[test]
+fn two_lock_directories_in_one_temporary_directory_differ() {
+    let dir = tempdir().expect("a temporary directory");
+    let first = process_lock_dir(dir.path());
+    let second = process_lock_dir(dir.path());
+    assert_ne!(first, second, "two tests must not share a lock directory");
+    // And the locks they hold are different ones: the guard in the
+    // first directory cannot refuse the acquisition in the second.
+    let _held = acquire(&first, "office").expect("the first acquisition wins");
+    acquire(&second, "office").expect("a different directory is a different lock");
 }
 
 /// The refusal names the process that holds the lock, so the
@@ -87,10 +115,9 @@ fn different_names_do_not_contend() {
 #[cfg(unix)]
 fn the_refusal_names_the_holder_pid() {
     let dir = tempdir().expect("a temporary directory");
-    let _holder =
-        acquire(&process_lock_dir(dir.path()), "office").expect("the first acquisition wins");
-    let err = acquire(&process_lock_dir(dir.path()), "office")
-        .expect_err("the second acquisition is refused");
+    let lock_dir = process_lock_dir(dir.path());
+    let _holder = acquire(&lock_dir, "office").expect("the first acquisition wins");
+    let err = acquire(&lock_dir, "office").expect_err("the second acquisition is refused");
     let message = err.to_string();
     assert!(
         message.contains(&std::process::id().to_string()),
@@ -103,8 +130,9 @@ fn the_refusal_names_the_holder_pid() {
 #[test]
 fn the_lock_is_released_when_the_guard_is_dropped() {
     let dir = tempdir().expect("a temporary directory");
-    drop(acquire(&process_lock_dir(dir.path()), "office").expect("the first acquisition wins"));
-    acquire(&process_lock_dir(dir.path()), "office").expect("the lock is free again");
+    let lock_dir = process_lock_dir(dir.path());
+    drop(acquire(&lock_dir, "office").expect("the first acquisition wins"));
+    acquire(&lock_dir, "office").expect("the lock is free again");
 }
 
 /// A key that would escape the lock directory is refused: the
@@ -113,8 +141,9 @@ fn the_lock_is_released_when_the_guard_is_dropped() {
 #[test]
 fn a_key_that_would_escape_the_lock_directory_is_refused() {
     let dir = tempdir().expect("a temporary directory");
+    let lock_dir = process_lock_dir(dir.path());
     for key in ["../escape", "office/../escape", "", "Office", "a key"] {
-        match acquire(&process_lock_dir(dir.path()), key) {
+        match acquire(&lock_dir, key) {
             Err(LockError::InvalidName { key: refused }) => assert_eq!(refused, key),
             other => panic!("the key {key:?} must be refused, got {other:?}"),
         }
@@ -127,8 +156,9 @@ fn a_key_that_would_escape_the_lock_directory_is_refused() {
 #[test]
 fn an_over_long_key_is_refused() {
     let dir = tempdir().expect("a temporary directory");
+    let lock_dir = process_lock_dir(dir.path());
     let key = "a".repeat(MAX_LOCK_KEY + 1);
-    match acquire(&process_lock_dir(dir.path()), &key) {
+    match acquire(&lock_dir, &key) {
         Err(LockError::InvalidName { key: refused }) => assert_eq!(refused, key),
         other => panic!("an over-long key must be refused, got {other:?}"),
     }
@@ -140,11 +170,12 @@ fn an_over_long_key_is_refused() {
 #[test]
 fn a_derived_composite_key_is_usable() {
     let dir = tempdir().expect("a temporary directory");
+    let lock_dir = process_lock_dir(dir.path());
     let key = "office-gw1-example-com-9001-1a2b3c4d";
-    let lock = acquire(&process_lock_dir(dir.path()), key).expect("a derived key is usable");
+    let lock = acquire(&lock_dir, key).expect("a derived key is usable");
     assert_eq!(
         lock.path(),
-        lock_path(&process_lock_dir(dir.path()), key).as_path(),
+        lock_path(&lock_dir, key).as_path(),
         "the lock file must live in the lock directory"
     );
 }
@@ -164,7 +195,7 @@ fn a_symlink_under_the_lock_file_name_is_not_followed() {
     let path = lock_path(&lock_dir, "office");
     std::os::unix::fs::symlink(&victim, &path).expect("the symlink is planted");
 
-    match acquire(&process_lock_dir(dir.path()), "office") {
+    match acquire(&lock_dir, "office") {
         Err(LockError::System { .. }) => {}
         other => panic!("a symlink must not be locked, got {other:?}"),
     }
@@ -184,7 +215,8 @@ fn a_symlink_under_the_lock_file_name_is_not_followed() {
 #[test]
 fn the_holder_records_its_pid_in_the_lock_file() {
     let dir = tempdir().expect("a temporary directory");
-    let lock = acquire(&process_lock_dir(dir.path()), "office").expect("the acquisition wins");
+    let lock_dir = process_lock_dir(dir.path());
+    let lock = acquire(&lock_dir, "office").expect("the acquisition wins");
     let mut file = &lock.file;
     file.seek(SeekFrom::Start(0))
         .expect("the record is at the start");
@@ -213,8 +245,7 @@ fn a_stale_lock_file_does_not_block_the_lock() {
     fs::create_dir_all(&lock_dir).expect("the lock directory is created");
     let path = lock_path(&lock_dir, "office");
     fs::write(&path, "999999\n").expect("the stale record is written");
-    let lock =
-        acquire(&process_lock_dir(dir.path()), "office").expect("a stale record is not a lock");
+    let lock = acquire(&lock_dir, "office").expect("a stale record is not a lock");
     let mut file = &lock.file;
     file.seek(SeekFrom::Start(0))
         .expect("the record is at the start");
@@ -322,11 +353,12 @@ fn an_unusable_lock_directory_is_a_system_error() {
 #[test]
 fn the_lock_is_released_when_the_holder_is_killed() {
     let dir = tempdir().expect("a temporary directory");
+    let lock_dir = process_lock_dir(dir.path());
     let marker = dir.path().join("held");
-    let mut child = HolderChild::spawn(dir.path(), &marker);
+    let mut child = HolderChild::spawn(&lock_dir, &marker);
 
     wait_for_the_holder(&marker, child.process_mut());
-    match acquire(&process_lock_dir(dir.path()), "killed") {
+    match acquire(&lock_dir, "killed") {
         Err(LockError::Contended { .. }) => {}
         other => panic!("the running holder must keep the lock, got {other:?}"),
     }
@@ -337,8 +369,7 @@ fn the_lock_is_released_when_the_holder_is_killed() {
     child.process_mut().kill().expect("the helper is killed");
     child.process_mut().wait().expect("the helper is reaped");
 
-    acquire(&process_lock_dir(dir.path()), "killed")
-        .expect("the lock is free after the holder died");
+    acquire(&lock_dir, "killed").expect("the lock is free after the holder died");
 }
 
 /// The helper process of
@@ -351,10 +382,10 @@ fn the_lock_is_released_when_the_holder_is_killed() {
 struct HolderChild(std::process::Child);
 
 impl HolderChild {
-    fn spawn(dir: &Path, marker: &Path) -> Self {
+    fn spawn(lock_dir: &Path, marker: &Path) -> Self {
         let child = Command::new(std::env::current_exe().expect("the test binary"))
             .args(["--exact", "instance_lock::tests::lock_holder_child"])
-            .env("KYNO_FRONT_TUN_LOCK_DIR", process_lock_dir(dir))
+            .env("KYNO_FRONT_TUN_LOCK_DIR", lock_dir)
             .env("KYNO_FRONT_TUN_LOCK_NAME", "killed")
             .env("KYNO_FRONT_TUN_LOCK_MARKER", marker)
             .stdout(Stdio::null())
