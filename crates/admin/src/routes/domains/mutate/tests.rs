@@ -79,7 +79,11 @@ async fn update_refuses_a_non_filename_safe_domain() {
     let body = resp.into_body().collect().await.expect("body").to_bytes();
     let body = String::from_utf8_lossy(&body);
     assert!(
-        body.contains("Enter a domain such as example.com, without a URL scheme."),
-        "the invalid-format message must be on the page: {body}"
+        body.contains("This stored domain is invalid. Delete it and create it again."),
+        "the stored-domain message must be on the page: {body}"
+    );
+    assert!(
+        !body.contains("Enter a domain such as example.com, without a URL scheme."),
+        "the create-form wording must not be shown on an update: {body}"
     );
 }

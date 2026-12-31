@@ -462,8 +462,34 @@ impl KeyType {
     }
 }
 
+/// Refuse a domain that is not filename-safe.
+///
+/// A domain names a certificate blob under `cert_dir`; every issuance
+/// entry point refuses a non-safe value before any network, database
+/// or filesystem access, so the writer stays safe even on a legacy
+/// `domains` row created before the domain validation existed.
+fn require_filename_safe_domain(domain: &str) -> Result<()> {
+    if kyno_core::is_filename_safe_domain(domain) {
+        Ok(())
+    } else {
+        anyhow::bail!("'{domain}' is not a filename-safe domain")
+    }
+}
+
+/// Refuse an issuance whose SAN list contains a non-filename-safe domain.
+fn require_filename_safe_domains(domains: &[String]) -> Result<()> {
+    for domain in domains {
+        require_filename_safe_domain(domain)?;
+    }
+    Ok(())
+}
+
 /// Build the blob filename for a given domain and key type.
 fn blob_filename(domain: &str, key_type: KeyType) -> String {
+    debug_assert!(
+        kyno_core::is_filename_safe_domain(domain),
+        "blob_filename called with a non-filename-safe domain: {domain:?}"
+    );
     match key_type {
         KeyType::Rsa => format!("{}+rsa", domain),
         KeyType::Ecdsa => domain.to_string(),
@@ -767,6 +793,7 @@ impl AcmeClient {
     /// path (`issue_with_plan` + `plan_issuance`) already does
     /// that.
     pub async fn issue_cert(&self, domains: &[String]) -> Result<Vec<(PathBuf, PathBuf)>> {
+        require_filename_safe_domains(domains)?;
         log::info!("ACME: requesting certificate for domains: {:?}", domains);
 
         let is_wildcard = domains.iter().any(|d| d.starts_with("*."));
@@ -1538,6 +1565,7 @@ impl AcmeClient {
         dns_providers: &std::collections::HashMap<String, Arc<dyn DnsProvider>>,
         trace: Option<&IssueTrace>,
     ) -> Result<Vec<(PathBuf, PathBuf)>> {
+        require_filename_safe_domains(domains)?;
         if plan.challenges.is_empty() {
             anyhow::bail!("issue_with_plan called with empty plan (auto_issue=false?)");
         }
@@ -1918,6 +1946,7 @@ impl AcmeClient {
         &self,
         domains: &[String],
     ) -> Result<Option<Vec<(PathBuf, PathBuf)>>> {
+        require_filename_safe_domains(domains)?;
         // For blob format, check for any existing blob file for this domain
         let filename = blob_filename(&domains[0], self.key_type);
         let blob_path = self.cert_dir.join(&filename);
@@ -2826,6 +2855,7 @@ impl AcmeState {
     /// row cannot be signed — the planner needs the row's challenge
     /// kind and its DNS provider.
     pub async fn ensure_domain(&self, app: &App, domain: &str) -> anyhow::Result<()> {
+        require_filename_safe_domain(domain)?;
         // The read runs on the blocking pool (issue #254).
         let name = domain.to_string();
         let row = app
@@ -2848,6 +2878,7 @@ impl AcmeState {
         domain: &Domain,
         dns_index: &kyno_core::DnsIndex,
     ) -> anyhow::Result<()> {
+        require_filename_safe_domain(&domain.domain)?;
         // Per-stage trace helper: log to stdout AND push to the
         // EventBuffer so the dashboard's activity feed surfaces the
         // same trace operators see in the log. Keeping the two emit

@@ -1245,6 +1245,10 @@ is not filename-safe — empty, containing `/`, `\`, a control character,
 whitespace or `..`, or a malformed wildcard — is refused with
 `400 malformed_request` before any lookup or file access.
 
+A certificate row stored before this rule can still be removed from the
+admin UI's certificates page — that delete path removes the database row
+directly — so the operator can clean up an unsafe legacy name.
+
 `GET /api/v1/instance` reports the capability `"certs"` and the
 node's `console_enabled` mode.
 

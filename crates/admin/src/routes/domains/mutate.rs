@@ -69,7 +69,15 @@ pub fn parse_domain_form(
         return Err(lang.t("domains.error.select_site").into_owned());
     }
     if !kyno_core::is_filename_safe_domain(domain) {
-        return Err(lang.t("domains.error.invalid_format").into_owned());
+        // On update the domain is the immutable primary key and the
+        // edit form has no field for it; the operator has to delete
+        // and recreate the row instead of editing a name.
+        let message = if existing.is_some() {
+            lang.t("domains.error.invalid_stored_domain")
+        } else {
+            lang.t("domains.error.invalid_format")
+        };
+        return Err(message.into_owned());
     }
     let dns_provider = params
         .get("dns_provider")

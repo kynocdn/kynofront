@@ -402,3 +402,28 @@ async fn install_blob_refuses_a_traversal_domain() {
         .await;
     assert!(row.is_none(), "no row may be written");
 }
+
+/// Issuance refuses a traversal domain before any row or file is touched.
+#[tokio::test]
+async fn ensure_cert_refuses_a_traversal_domain() {
+    use kyno_core::cert_provider::CertProvider as _;
+
+    let (app, dir) = gateway().await;
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+    let acme = Arc::new(AcmeState::empty(parsed_certs));
+    let provider = LocalCertProvider::new(app.clone(), acme);
+
+    let err = provider
+        .ensure_cert("../outside-probe")
+        .await
+        .expect_err("the traversal domain is refused");
+    assert!(err.to_string().contains("filename-safe"), "{err}");
+    assert!(
+        !dir.path().join("outside-probe").exists(),
+        "no blob may be written outside the certificate directory"
+    );
+    let row = app
+        .with_db_or(|db| kyno_core::db::get_cert(db, "../outside-probe").unwrap_or(None))
+        .await;
+    assert!(row.is_none(), "no certificate row may be written");
+}

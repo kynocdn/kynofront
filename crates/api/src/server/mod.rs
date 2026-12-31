@@ -191,7 +191,7 @@ impl Ctx<'_> {
 /// a certificate blob under `acme.cert_dir`. The refusal is
 /// `400 malformed_request` and runs before any database or filesystem
 /// access.
-pub fn require_filename_safe_domain(domain: &str) -> Result<(), ApiError> {
+fn require_filename_safe_domain(domain: &str) -> Result<(), ApiError> {
     if kyno_core::is_filename_safe_domain(domain) {
         Ok(())
     } else {

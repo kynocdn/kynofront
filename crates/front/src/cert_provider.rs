@@ -339,6 +339,7 @@ impl LocalCertProvider {
 #[async_trait::async_trait]
 impl CertProvider for LocalCertProvider {
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome> {
+        require_filename_safe_domain(domain)?;
         let before = stored_cert(&self.app, domain).await;
         self.acme.ensure_domain(&self.app, domain).await?;
         let after = stored_cert(&self.app, domain).await;
@@ -595,6 +596,7 @@ impl ConsoleCertProvider {
 #[async_trait::async_trait]
 impl CertProvider for ConsoleCertProvider {
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome> {
+        require_filename_safe_domain(domain)?;
         // 0 — the identifier, and whether the node can sign it at all.
         //     The check comes **before** the permit: a permit the node
         //     will never use blocks the identifier for the console's
