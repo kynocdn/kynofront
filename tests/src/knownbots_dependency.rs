@@ -74,10 +74,10 @@ fn the_in_tree_knownbots_crate_is_gone() {
 ///
 /// The version and the feature set are workspace-managed — one place
 /// names them, so a second consumer cannot pick a different pair.
-/// `pangolin-core` therefore inherits them (`knownbots.workspace =
+/// `kyno-core` therefore inherits them (`knownbots.workspace =
 /// true`), and a `path` key would mean the in-tree copy crept back.
 #[test]
-fn pangolin_core_depends_on_the_published_crate() {
+fn kyno_core_depends_on_the_published_crate() {
     let manifest = parse_toml("Cargo.toml");
     let dependency = manifest
         .get("workspace")
@@ -100,20 +100,20 @@ fn pangolin_core_depends_on_the_published_crate() {
     );
 
     // The consumer inherits it — it does not declare its own.
-    let consumer = parse_toml("crates/pangolin-core/Cargo.toml");
+    let consumer = parse_toml("crates/kyno-core/Cargo.toml");
     let declared = consumer
         .get("dependencies")
         .and_then(|d| d.get(CRATE))
         .and_then(|d| d.as_table())
-        .unwrap_or_else(|| panic!("pangolin-core must depend on {CRATE}"));
+        .unwrap_or_else(|| panic!("kyno-core must depend on {CRATE}"));
     assert_eq!(
         declared.get("workspace").and_then(|w| w.as_bool()),
         Some(true),
-        "pangolin-core must inherit the workspace dependency: {declared:?}"
+        "kyno-core must inherit the workspace dependency: {declared:?}"
     );
     assert!(
         !declared.contains_key("path"),
-        "pangolin-core must not point at a path — the crate is published"
+        "kyno-core must not point at a path — the crate is published"
     );
 }
 
@@ -209,7 +209,7 @@ fn the_published_crate_is_the_one_on_the_registry() {
 /// is no longer written.
 #[test]
 fn the_adapter_consumes_the_crate_category_vocabulary() {
-    let adapter = repo_root().join("crates/pangolin-core/src/bot.rs");
+    let adapter = repo_root().join("crates/kyno-core/src/bot.rs");
     let source = std::fs::read_to_string(&adapter)
         .unwrap_or_else(|e| panic!("read {}: {e}", adapter.display()));
 

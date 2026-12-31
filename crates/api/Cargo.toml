@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Pangolin dashboard-facing management API (issue #185)"
+description = "KynoDash-facing management API (issue #185)"
 
 [lib]
 name = "api"
@@ -25,7 +25,7 @@ default = []
 test-dashboard-key = []
 
 [dependencies]
-pangolin-core = { path = "../pangolin-core" }
+kyno-core = { path = "../kyno-core" }
 # The admin UI's form parsers. The API validates through the very same
 # functions the HTML forms use, so a submission the form rejects is
 # rejected by the API too — with the same message (issue #185, R11).

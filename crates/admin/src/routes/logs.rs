@@ -67,7 +67,7 @@ use crate::templates::{
     RefererLogsHistoryTemplate, RefererLogsStatsTemplate, RefererLogsSummaryView,
     RefererLogsTemplate, TunLogsTemplate,
 };
-use pangolin_core::bot_log::list_dates;
+use kyno_core::bot_log::list_dates;
 
 /// How many top bot rows to render server-side. Picked to match
 /// the typical viewport — fewer rows make the card feel sparse,
@@ -174,7 +174,7 @@ pub async fn render_bots(
     // HTTP request happens on the page path. A bot whose IP list was
     // never downloaded fails closed, so its traffic never reaches
     // this page; the panel is what makes that visible.
-    let health = pangolin_core::bot::verification_health(app.bot_verifier.as_deref());
+    let health = kyno_core::bot::verification_health(app.bot_verifier.as_deref());
 
     // The writer's health is read from the supervisor's state — the
     // panel has to be able to say "the JSONL writer is dead", which
@@ -189,7 +189,7 @@ pub async fn render_bots(
         top_rows,
         health,
         writer,
-        stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::bot_stats::MAX_UNIQUE_PAIRS,
         // The retention of the bot log, so the page can state it and
         // link to the log settings (issue #424).
         retention_days: app.system_config.load_full().log_bot_retention_days,
@@ -221,8 +221,8 @@ pub async fn render_bots(
 fn bots_summary(
     app: &App,
 ) -> (
-    Vec<pangolin_core::bot_stats::BotStatsRow>,
-    pangolin_core::bot_stats::BotStatsSummary,
+    Vec<kyno_core::bot_stats::BotStatsRow>,
+    kyno_core::bot_stats::BotStatsSummary,
 ) {
     app.bot_stats_top_n(BOT_TOP_N)
 }
@@ -240,7 +240,7 @@ fn bots_summary(
 /// than a stale counter: the admin redirects an unauthenticated
 /// request to `/login`, the browser's XHR follows that redirect, and
 /// htmx would swap the *login page* into the counters region.
-const FRAGMENT_MARKER_HEADER: &str = "X-Pangolin-Fragment";
+const FRAGMENT_MARKER_HEADER: &str = "Kyno-Fragment";
 
 /// The value of [`FRAGMENT_MARKER_HEADER`] for the bots fragment.
 const BOTS_FRAGMENT_MARKER_VALUE: &str = "bots-summary";
@@ -260,7 +260,7 @@ pub async fn api_bots_summary(app: &Arc<App>, lang: Lang) -> http::Result<Respon
     let tmpl = BotLogsSummaryView {
         summary,
         top_rows,
-        stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::bot_stats::MAX_UNIQUE_PAIRS,
         lang,
     };
     let html = match tmpl.render() {
@@ -318,7 +318,7 @@ const BOT_STATS_URL_LIMIT: usize = 200;
 /// host field should show "no results", not a 400.
 ///
 /// `exact=1` is a private channel between the stats page and
-/// [`pangolin_core::bot_log::query_history`] — the stats rows
+/// [`kyno_core::bot_log::query_history`] — the stats rows
 /// are exact host+path groups, so substring matching would
 /// list `/xyz` under `/x` and inflate the row count past what
 /// the operator clicked. The History form does **not** set
@@ -495,7 +495,7 @@ async fn build_history_page(dir: &std::path::Path, merged_params: &[u8]) -> Hist
     // we expose it via config / URL).
     let page_size = BOT_HISTORY_PAGE_SIZE;
 
-    let query = pangolin_core::bot_log::BotHistoryQuery {
+    let query = kyno_core::bot_log::BotHistoryQuery {
         date,
         bot_name: (!filter.bot_name.is_empty()).then(|| filter.bot_name.clone()),
         host: (!filter.host.is_empty()).then(|| filter.host.clone()),
@@ -509,10 +509,9 @@ async fn build_history_page(dir: &std::path::Path, merged_params: &[u8]) -> Hist
     };
 
     let dir_owned = dir.to_path_buf();
-    let result = tokio::task::spawn_blocking(move || {
-        pangolin_core::bot_log::query_history(&dir_owned, &query)
-    })
-    .await;
+    let result =
+        tokio::task::spawn_blocking(move || kyno_core::bot_log::query_history(&dir_owned, &query))
+            .await;
 
     // Track query errors separately from "no matches" so the UI
     // can surface them via a red banner instead of an empty table.
@@ -669,7 +668,7 @@ async fn build_stats_page(
     let from = parse_stats_from(merged_params);
     let date_links = stats_date_links(&available, &filter, &from);
 
-    let query = pangolin_core::bot_log::BotHistoryStatsQuery {
+    let query = kyno_core::bot_log::BotHistoryStatsQuery {
         date,
         host: (!filter.host.is_empty()).then(|| filter.host.clone()),
         bot_name: (!filter.bot_name.is_empty()).then(|| filter.bot_name.clone()),
@@ -679,7 +678,7 @@ async fn build_stats_page(
 
     let dir_owned = dir.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
-        pangolin_core::bot_log::query_history_stats(&dir_owned, &query)
+        kyno_core::bot_log::query_history_stats(&dir_owned, &query)
     })
     .await;
 
@@ -710,8 +709,8 @@ async fn build_stats_page(
     }
 }
 
-fn empty_bot_history_stats() -> pangolin_core::bot_log::BotHistoryStats {
-    pangolin_core::bot_log::BotHistoryStats {
+fn empty_bot_history_stats() -> kyno_core::bot_log::BotHistoryStats {
+    kyno_core::bot_log::BotHistoryStats {
         hosts: Vec::new(),
         bots: Vec::new(),
         urls: Vec::new(),
@@ -726,7 +725,7 @@ fn empty_bot_history_stats() -> pangolin_core::bot_log::BotHistoryStats {
 
 fn present_stats(
     filter: &crate::templates::logs::BotHistoryFilter,
-    raw: pangolin_core::bot_log::BotHistoryStats,
+    raw: kyno_core::bot_log::BotHistoryStats,
     from: &str,
     lang: Lang,
 ) -> BotHistoryStatsPage {
@@ -868,14 +867,14 @@ fn stats_back_target(
 }
 
 fn is_stats_crawl_path(path: &str) -> bool {
-    // Same predicate as [`pangolin_core::bot_log::is_seo_crawl_path`].
+    // Same predicate as [`kyno_core::bot_log::is_seo_crawl_path`].
     // Re-exported here so the template only depends on what the
     // route module already pulls in.
-    pangolin_core::bot_log::is_seo_crawl_path(path)
+    kyno_core::bot_log::is_seo_crawl_path(path)
 }
 
 fn seo_file_row(
-    urls: &[pangolin_core::bot_log::BotDayUrlRow],
+    urls: &[kyno_core::bot_log::BotDayUrlRow],
     filter: &crate::templates::logs::BotHistoryFilter,
     path: &str,
 ) -> crate::templates::logs::BotStatsSeoFile {
@@ -1082,7 +1081,7 @@ fn build_history_url(
 struct HistoryPageView {
     filter: crate::templates::logs::BotHistoryFilter,
     summary: crate::templates::logs::BotHistorySummary,
-    entries: Vec<pangolin_core::bot_log::BotLogEntry>,
+    entries: Vec<kyno_core::bot_log::BotLogEntry>,
     date_links: Vec<BotHistoryDateLink>,
 }
 
@@ -1123,9 +1122,9 @@ struct RefererLiveScope {
     /// The selected site's domain literals.
     site_domains: Vec<String>,
     /// The scoped counters.
-    summary: pangolin_core::referer_stats::RefererStatsSummary,
+    summary: kyno_core::referer_stats::RefererStatsSummary,
     /// The scoped top-N rows, hits descending.
-    top_rows: Vec<pangolin_core::referer_stats::RefererStatsRow>,
+    top_rows: Vec<kyno_core::referer_stats::RefererStatsRow>,
 }
 
 /// Resolve the site scope of the live referer view and the counters
@@ -1203,7 +1202,7 @@ pub async fn render_referers(
         site_domains: scope.site_domains,
         site_scoped: scope.site_scoped,
         writer,
-        stats_cap: pangolin_core::referer_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::referer_stats::MAX_UNIQUE_PAIRS,
         // The retention of the referer log, so the page can state it
         // and link to the log settings (issue #424).
         retention_days: app.system_config.load_full().log_referer_retention_days,
@@ -1250,7 +1249,7 @@ pub async fn api_referers_summary(
     let tmpl = RefererLogsSummaryView {
         summary: scope.summary,
         top_rows: scope.top_rows,
-        stats_cap: pangolin_core::referer_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::referer_stats::MAX_UNIQUE_PAIRS,
         lang,
     };
     let html = match tmpl.render() {
@@ -1463,13 +1462,13 @@ fn site_options(app: &Arc<App>, selected: &str) -> Vec<SiteOption> {
 /// `site_of_host` rule the router uses — one resolution rule for
 /// detection and for grouping, so the two cannot drift.
 fn site_scope(
-    domain: &std::collections::HashMap<String, Arc<pangolin_core::Site>>,
+    domain: &std::collections::HashMap<String, Arc<kyno_core::Site>>,
     site: &str,
-) -> Option<pangolin_core::RefererSiteFilter> {
+) -> Option<kyno_core::RefererSiteFilter> {
     if site.is_empty() {
         return None;
     }
-    Some(pangolin_core::RefererSiteFilter::from_index(site, domain))
+    Some(kyno_core::RefererSiteFilter::from_index(site, domain))
 }
 
 /// The scope predicate for the referer stats query.
@@ -1493,7 +1492,7 @@ fn stats_scope_predicate(site_scoped: bool, site_domains: &[String]) -> impl Fn(
         if let Some(in_scope) = cached {
             return in_scope;
         }
-        let in_scope = pangolin_core::host_matches_domains(site_domains, host);
+        let in_scope = kyno_core::host_matches_domains(site_domains, host);
         cache.borrow_mut().insert(host.to_string(), in_scope);
         in_scope
     }
@@ -1503,7 +1502,7 @@ fn stats_scope_predicate(site_scoped: bool, site_domains: &[String]) -> impl Fn(
 struct RefererHistoryPageView {
     filter: RefererHistoryFilter,
     summary: RefererHistorySummary,
-    entries: Vec<pangolin_core::RefererLogEntry>,
+    entries: Vec<kyno_core::RefererLogEntry>,
     date_links: Vec<RefererHistoryDateLink>,
     sites: Vec<SiteOption>,
 }
@@ -1546,7 +1545,7 @@ async fn build_referer_history_page(
         site_scope(&indexes.domain, &filter.site)
     };
 
-    let query = pangolin_core::referer_log::RefererHistoryQuery {
+    let query = kyno_core::referer_log::RefererHistoryQuery {
         date,
         site: scope,
         referer_host: (!filter.referer_host.is_empty()).then(|| filter.referer_host.clone()),
@@ -1561,7 +1560,7 @@ async fn build_referer_history_page(
 
     let dir_owned = dir.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
-        pangolin_core::referer_log::query_history(&dir_owned, &query)
+        kyno_core::referer_log::query_history(&dir_owned, &query)
     })
     .await;
 
@@ -1657,7 +1656,7 @@ async fn build_referer_stats_page(
         site_scope(&indexes.domain, &filter.site)
     };
 
-    let query = pangolin_core::referer_log::RefererStatsQuery {
+    let query = kyno_core::referer_log::RefererStatsQuery {
         date,
         site: scope,
         referer_host: (!filter.referer_host.is_empty()).then(|| filter.referer_host.clone()),
@@ -1671,7 +1670,7 @@ async fn build_referer_stats_page(
 
     let dir_owned = dir.to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
-        pangolin_core::referer_log::query_history_stats(&dir_owned, &query)
+        kyno_core::referer_log::query_history_stats(&dir_owned, &query)
     })
     .await;
 
@@ -1706,8 +1705,8 @@ async fn build_referer_stats_page(
 
 /// An empty stats rollup — used when the query failed, so the page
 /// still renders its shell with an error banner.
-fn empty_referer_history_stats() -> pangolin_core::referer_log::RefererHistoryStats {
-    pangolin_core::referer_log::RefererHistoryStats {
+fn empty_referer_history_stats() -> kyno_core::referer_log::RefererHistoryStats {
+    kyno_core::referer_log::RefererHistoryStats {
         hosts: Vec::new(),
         paths: Vec::new(),
         path_total: 0,
@@ -1721,7 +1720,7 @@ fn empty_referer_history_stats() -> pangolin_core::referer_log::RefererHistorySt
 
 /// Convert the core rollup into the template's row structs.
 fn present_referer_stats(
-    raw: pangolin_core::referer_log::RefererHistoryStats,
+    raw: kyno_core::referer_log::RefererHistoryStats,
     error: Option<String>,
 ) -> RefererHistoryStatsPage {
     let hosts = raw
@@ -1767,7 +1766,7 @@ fn present_referer_stats(
 
 /// The UTC dates that have a `referer-YYYY-MM-DD.jsonl` file.
 fn referer_list_dates(dir: &std::path::Path) -> Vec<chrono::NaiveDate> {
-    pangolin_core::referer_log::list_dates(dir).unwrap_or_default()
+    kyno_core::referer_log::list_dates(dir).unwrap_or_default()
 }
 
 /// Which page a date-sidebar link belongs to.
@@ -2041,7 +2040,7 @@ fn parse_access_params(merged_params: &[u8]) -> AccessHistoryParams {
 struct AccessHistoryPageView {
     filter: AccessHistoryFilter,
     summary: AccessHistorySummary,
-    entries: Vec<pangolin_core::AccessLogEntry>,
+    entries: Vec<kyno_core::AccessLogEntry>,
     date_links: Vec<AccessHistoryDateLink>,
     sites: Vec<SiteOption>,
 }
@@ -2102,7 +2101,7 @@ async fn build_access_history_page(
         site_scope(&indexes.domain, &filter.site)
     };
 
-    let query = pangolin_core::access_log::AccessHistoryQuery {
+    let query = kyno_core::access_log::AccessHistoryQuery {
         date,
         site: scope,
         host: (!filter.host.is_empty()).then(|| filter.host.clone()),
@@ -2119,16 +2118,16 @@ async fn build_access_history_page(
     let dir_owned = dir.to_path_buf();
     let result = if status_filter_is_valid(&filter) {
         tokio::task::spawn_blocking(move || {
-            pangolin_core::access_log::query_history(&dir_owned, &query)
+            kyno_core::access_log::query_history(&dir_owned, &query)
         })
         .await
     } else {
         // A status that is not a number matches no row: the day is
         // not read at all, and the page shows the "no results" state.
-        Ok(Ok(pangolin_core::access_log::AccessHistoryPage {
+        Ok(Ok(kyno_core::access_log::AccessHistoryPage {
             entries: Vec::new(),
             total_after_filter: 0,
-            file_bytes: pangolin_core::access_log::file_size_for(&dir_owned, date).unwrap_or(0),
+            file_bytes: kyno_core::access_log::file_size_for(&dir_owned, date).unwrap_or(0),
         }))
     };
 
@@ -2221,7 +2220,7 @@ async fn build_access_stats_page(
         site_scope(&indexes.domain, &filter.site)
     };
 
-    let query = pangolin_core::access_log::AccessStatsQuery {
+    let query = kyno_core::access_log::AccessStatsQuery {
         date,
         site: scope,
         host: (!filter.host.is_empty()).then(|| filter.host.clone()),
@@ -2237,13 +2236,13 @@ async fn build_access_stats_page(
     let dir_owned = dir.to_path_buf();
     let result = if status_filter_is_valid(&filter) {
         tokio::task::spawn_blocking(move || {
-            pangolin_core::access_log::query_history_stats(&dir_owned, &query)
+            kyno_core::access_log::query_history_stats(&dir_owned, &query)
         })
         .await
     } else {
         // A status that is not a number matches no row: the day is
         // not read at all, and the page shows the empty rollup.
-        Ok(Ok(pangolin_core::access_log::AccessHistoryStats::default()))
+        Ok(Ok(kyno_core::access_log::AccessHistoryStats::default()))
     };
 
     let (raw, error_detail, error_internal) = match result {
@@ -2251,7 +2250,7 @@ async fn build_access_stats_page(
         Ok(Err(e)) => {
             log::warn!("access_history stats: query failed: {e}");
             (
-                pangolin_core::access_log::AccessHistoryStats::default(),
+                kyno_core::access_log::AccessHistoryStats::default(),
                 Some(e.to_string()),
                 false,
             )
@@ -2259,7 +2258,7 @@ async fn build_access_stats_page(
         Err(e) => {
             log::warn!("access_history stats: blocking task panicked: {e}");
             (
-                pangolin_core::access_log::AccessHistoryStats::default(),
+                kyno_core::access_log::AccessHistoryStats::default(),
                 None,
                 true,
             )
@@ -2279,7 +2278,7 @@ async fn build_access_stats_page(
 
 /// Convert the core rollup into the template's row structs.
 fn present_access_stats(
-    raw: pangolin_core::access_log::AccessHistoryStats,
+    raw: kyno_core::access_log::AccessHistoryStats,
     filter: &AccessHistoryFilter,
     error_detail: Option<String>,
     error_internal: bool,
@@ -2352,7 +2351,7 @@ fn present_access_stats(
 
 /// The UTC dates that have an `access-YYYY-MM-DD.jsonl` file.
 fn access_list_dates(dir: &std::path::Path) -> Vec<chrono::NaiveDate> {
-    pangolin_core::access_log::list_dates(dir).unwrap_or_default()
+    kyno_core::access_log::list_dates(dir).unwrap_or_default()
 }
 
 /// Which page a date-sidebar link belongs to.

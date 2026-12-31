@@ -36,8 +36,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MIRROR_FILE="${SCRIPT_DIR}/cargo-mirror.toml"
-MARK_START="# >>> pangolin cargo mirror >>>"
-MARK_END="# <<< pangolin cargo mirror <<<"
+MARK_START="# >>> kynofront cargo mirror >>>"
+MARK_END="# <<< kynofront cargo mirror <<<"
+# A host that ran the previous release still has the old marker pair.
+# `strip_block` / `cmd_status` accept it so `off` / `status` / `install`
+# keep working; `install` rewrites the block under the new markers.
+MARK_START_LEGACY="# >>> pangolin cargo mirror >>>"
+MARK_END_LEGACY="# <<< pangolin cargo mirror <<<"
 
 CARGO_HOME_DIR="${CARGO_HOME:-${HOME}/.cargo}"
 
@@ -178,13 +183,15 @@ strip_block() {
         last="$(tail -c 1 -- "${src}" | od -An -tx1 | tr -d '[:space:]')"
         if [ "$last" = "0a" ]; then trailing=1; fi
     fi
-    awk -v start="${MARK_START}" -v end="${MARK_END}" -v trailing="${trailing}" '
-        $0 == start {
+    awk -v start="${MARK_START}" -v end="${MARK_END}" \
+        -v start_legacy="${MARK_START_LEGACY}" -v end_legacy="${MARK_END_LEGACY}" \
+        -v trailing="${trailing}" '
+        $0 == start || $0 == start_legacy {
             if (inblock && malformed == "") malformed = "a second start marker"
             inblock = 1
             next
         }
-        $0 == end {
+        $0 == end || $0 == end_legacy {
             if (!inblock) {
                 if (malformed == "") malformed = "an end marker without a start marker"
                 next
@@ -228,7 +235,7 @@ strip_block() {
 write_config() {
     local src="$1" tmp
     mkdir -p -- "$(dirname -- "${CONFIG_FILE}")"
-    tmp="$(mktemp "$(dirname -- "${CONFIG_FILE}")/.config.toml.pangolin.XXXXXX")"
+    tmp="$(mktemp "$(dirname -- "${CONFIG_FILE}")/.config.toml.kynofront.XXXXXX")"
     if [ -f "${CONFIG_FILE}" ]; then
         cp -p -- "${CONFIG_FILE}" "$tmp" 2>/dev/null || true
     else
@@ -375,7 +382,10 @@ cmd_status() {
     name="${info%% *}"
     host="${info#* }"
 
-    if [ -f "${CONFIG_FILE}" ] && grep -qxF "${MARK_START}" "${CONFIG_FILE}"; then
+    if [ -f "${CONFIG_FILE}" ] && {
+        grep -qxF "${MARK_START}" "${CONFIG_FILE}" ||
+            grep -qxF "${MARK_START_LEGACY}" "${CONFIG_FILE}"
+    }; then
         present="yes"
     fi
     printf 'cargo config  : %s\n' "${CONFIG_FILE}"

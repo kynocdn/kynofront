@@ -10,9 +10,9 @@ use chrono::Utc;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::index::Indexes;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::index::Indexes;
+use kyno_core::types::{Domain, HostMode, Site};
 
 // ---------------------------------------------------------------------------
 // Helper
@@ -106,7 +106,7 @@ fn admin_reload_domain() {
     let sites = db::list_sites(&conn).unwrap();
     let indexes = Indexes::build(sites, domains);
 
-    let result = pangolin_core::index::lookup_site(&indexes, "new.example.com");
+    let result = kyno_core::index::lookup_site(&indexes, "new.example.com");
     assert!(result.is_some());
     assert_eq!(result.unwrap().name, "domain-site");
 }
@@ -142,7 +142,7 @@ fn admin_reload_tun() {
     db::upsert_domain(&conn, &domain).unwrap();
 
     // Insert tun
-    let tun = pangolin_core::types::Tun {
+    let tun = kyno_core::types::Tun {
         name: "office".into(),
         token: None,
         token_hash: None,

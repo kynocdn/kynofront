@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}{{ lang.t("referers.page_title") }} — Pangolin{% endblock %}
+{% block title %}{{ lang.t("referers.page_title") }} — KynoFront{% endblock %}
 
 {% block content %}
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
@@ -108,7 +108,7 @@
     {{ lang.t("referers.footnote_1") }} <code>Referer</code> {{ lang.t("referers.footnote_2") }}<code>log.referer.recent</code>{{ lang.t("referers.footnote_3") }}
     (<code>log.referer.capacity</code>{{ lang.t("referers.footnote_4") }} <code>log.referer.dir</code> {{ lang.t("referers.footnote_5") }}
     <code>referer-YYYY-MM-DD.jsonl</code> {{ lang.t("referers.footnote_6") }} <code>jq</code> {{ lang.t("referers.footnote_7") }}
-    <code>DuckDB</code>{{ lang.t("referers.footnote_8") }} <code>pangolin-ngx</code> {{ lang.t("referers.footnote_9") }}
+    <code>DuckDB</code>{{ lang.t("referers.footnote_8") }} <code>kyno-front</code> {{ lang.t("referers.footnote_9") }}
   </p>
   {# ── The retention (issue #424) ─────────────────────────────────── #}
   {# The page states the retention of its own stream and links to   #}
@@ -123,7 +123,7 @@
 <script>
 (function() {
   "use strict";
-  const I18N = window.__PANGOLIN_I18N || {};
+  const I18N = window.__KYNO_FRONT_I18N || {};
   // ── Status pill (status: connecting → replay → live → error/closed) ─
   const statusDot = document.getElementById("referers-status-dot");
   const statusText = document.getElementById("referers-status-text");
@@ -277,7 +277,7 @@
     // would replace the counters with a login form. The fragment
     // marks its own response — without the marker, keep the markup
     // the operator is reading.
-    if (!xhr || xhr.getResponseHeader("X-Pangolin-Fragment") !== "referers-summary") {
+    if (!xhr || xhr.getResponseHeader("Kyno-Fragment") !== "referers-summary") {
       detail.shouldSwap = false;
       return;
     }

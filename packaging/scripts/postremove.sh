@@ -13,7 +13,7 @@
 # rpm's `%postun` with `1`), and on an upgrade there is nothing to
 # report.
 #
-# `PANGOLIN_ROOT` prefixes every path the script touches — see
+# `KYNO_FRONT_ROOT` prefixes every path the script touches — see
 # `postinstall.sh`.
 #
 # POSIX `sh`: dpkg runs maintainer scripts with `/bin/sh`, and so does
@@ -21,7 +21,7 @@
 
 set -e
 
-root="${PANGOLIN_ROOT:-}"
+root="${KYNO_FRONT_ROOT:-}"
 
 case "${1:-}" in
     upgrade | failed-upgrade | 1)
@@ -30,7 +30,7 @@ case "${1:-}" in
 esac
 
 say() {
-    echo "pangolin: $*"
+    echo "kynofront: $*"
 }
 
 # dpkg's `purge` is the "remove everything, including the
@@ -39,7 +39,7 @@ say() {
 # reinstall.  The configuration carries the admin password and the
 # ACME account, so it goes only when the operator asks for it.
 if [ "${1:-}" = "purge" ]; then
-    for config in "$root/etc/pangolin/ngx.yml" "$root/etc/pangolin/tun.yml"; do
+    for config in "$root/etc/kynofront/front.yml" "$root/etc/kynofront/tun.yml"; do
         if [ -f "$config" ]; then
             rm -f "$config" 2>/dev/null || true
             say "removed ${config#"$root"}"
@@ -70,22 +70,22 @@ stop_and_disable() {
     fi
 }
 
-stop_and_disable pangolin-ngx.service
-stop_and_disable pangolin-tun.service
+stop_and_disable kyno-front.service
+stop_and_disable kyno-tun.service
 
 # The two state directories hold different things, and the operator
 # has to be told which is which: the gateway's holds the database and
 # the ACME certificates, the tunnel node's holds the trust-on-first-use
 # pin file and the record of the last failed QUIC attempt.  The tunnel
 # node writes no logs to disk at all.
-if [ -d "$root/var/lib/pangolin" ]; then
-    say "/var/lib/pangolin was left in place — it holds the database and the"
+if [ -d "$root/var/lib/kynofront" ]; then
+    say "/var/lib/kynofront was left in place — it holds the database and the"
     say "ACME certificates.  Remove it by hand once you are sure you do not"
     say "need them any more."
 fi
 
-if [ -d "$root/var/lib/pangolin-tun" ]; then
-    say "/var/lib/pangolin-tun was left in place — it holds the trust-on-first-use"
+if [ -d "$root/var/lib/kyno-tun" ]; then
+    say "/var/lib/kyno-tun was left in place — it holds the trust-on-first-use"
     say "pin file and the record of the last failed QUIC attempt.  Remove it by"
     say "hand once you are sure you do not need them any more."
 fi

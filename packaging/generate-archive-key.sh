@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Generate the Pangolin archive signing key pair.
+# Generate the KynoFront archive signing key pair.
 #
-# The public half is committed at packaging/keys/pangolin-archive-keyring.asc
+# The public half is committed at packaging/keys/kynofront-archive-keyring.asc
 # (and deployed to the apt/rpm repository site).  The private half must never
 # enter the repository: it goes into the repository secrets
-# PANGOLIN_REPO_SIGNING_KEY (base64 of the armored private key) and
-# PANGOLIN_REPO_SIGNING_PASSPHRASE.
+# KYNO_FRONT_REPO_SIGNING_KEY (base64 of the armored private key) and
+# KYNO_FRONT_REPO_SIGNING_PASSPHRASE.
 #
 # Usage:
 #   packaging/generate-archive-key.sh [--out-dir DIR] [--install-key]
@@ -13,16 +13,16 @@
 #
 # Options:
 #   --out-dir DIR    Where to write the generated files
-#                    (default: ~/.config/pangolin/archive-key).
+#                    (default: ~/.config/kynofront/archive-key).
 #   --install-key    Copy the new public key over
-#                    packaging/keys/pangolin-archive-keyring.asc.
+#                    packaging/keys/kynofront-archive-keyring.asc.
 #   --set-secrets    Upload the private key and passphrase with `gh secret set`.
 #   --repo OWNER/REPO
-#                    Repository used by --set-secrets (default: kynocdn/pangolin).
+#                    Repository used by --set-secrets (default: kynocdn/kynofront).
 #   --force          Overwrite an existing output directory.
 #   --no-passphrase  Generate an unprotected key (not recommended).
 #
-# The passphrase is taken from PANGOLIN_REPO_SIGNING_PASSPHRASE when set;
+# The passphrase is taken from KYNO_FRONT_REPO_SIGNING_PASSPHRASE when set;
 # otherwise a random one is generated and saved next to the key.
 
 set -euo pipefail
@@ -31,9 +31,9 @@ umask 077
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
-uid="Pangolin Archive Key <noreply@github.com>"
-out_dir="${HOME}/.config/pangolin/archive-key"
-repo="kynocdn/pangolin"
+uid="KynoFront Archive Key <noreply@github.com>"
+out_dir="${HOME}/.config/kynofront/archive-key"
+repo="kynocdn/kynofront"
 install_key=0
 set_secrets=0
 force=0
@@ -95,8 +95,8 @@ pass_file="$tmp/passphrase"
 generated_passphrase=0
 if [ "$no_passphrase" -eq 1 ]; then
     : > "$pass_file"
-elif [ -n "${PANGOLIN_REPO_SIGNING_PASSPHRASE:-}" ]; then
-    printf '%s' "$PANGOLIN_REPO_SIGNING_PASSPHRASE" > "$pass_file"
+elif [ -n "${KYNO_FRONT_REPO_SIGNING_PASSPHRASE:-}" ]; then
+    printf '%s' "$KYNO_FRONT_REPO_SIGNING_PASSPHRASE" > "$pass_file"
 else
     # 32 random bytes as hex: no quoting or newline surprises in a secret.
     od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$pass_file"
@@ -111,7 +111,7 @@ fpr=$(gpg --batch --with-colons --list-secret-keys \
     | awk -F: '$1 == "fpr" { print $10; exit }')
 [ -n "$fpr" ] || { echo "could not read the new key fingerprint" >&2; exit 1; }
 
-pub_out="$out_dir/pangolin-archive-keyring.asc"
+pub_out="$out_dir/kynofront-archive-keyring.asc"
 priv_out="$out_dir/archive-private-key.asc"
 b64_out="$out_dir/archive-private-key.b64"
 pass_out="$out_dir/passphrase"
@@ -138,13 +138,13 @@ if [ -f "$GNUPGHOME/openpgp-revocs.d/$fpr.rev" ]; then
 fi
 
 if [ "$install_key" -eq 1 ]; then
-    cp "$pub_out" "$repo_root/packaging/keys/pangolin-archive-keyring.asc"
-    chmod 644 "$repo_root/packaging/keys/pangolin-archive-keyring.asc"
+    cp "$pub_out" "$repo_root/packaging/keys/kynofront-archive-keyring.asc"
+    chmod 644 "$repo_root/packaging/keys/kynofront-archive-keyring.asc"
 fi
 
 if [ "$set_secrets" -eq 1 ]; then
-    gh secret set PANGOLIN_REPO_SIGNING_KEY --repo "$repo" < "$b64_out"
-    gh secret set PANGOLIN_REPO_SIGNING_PASSPHRASE --repo "$repo" < "$pass_out"
+    gh secret set KYNO_FRONT_REPO_SIGNING_KEY --repo "$repo" < "$b64_out"
+    gh secret set KYNO_FRONT_REPO_SIGNING_PASSPHRASE --repo "$repo" < "$pass_out"
 fi
 
 echo
@@ -154,18 +154,18 @@ if [ "$generated_passphrase" -eq 1 ]; then
 fi
 echo "public key : $pub_out"
 echo "private key: $priv_out  (keep out of the repository)"
-echo "base64 key : $b64_out    -> PANGOLIN_REPO_SIGNING_KEY"
-echo "passphrase : $pass_out   -> PANGOLIN_REPO_SIGNING_PASSPHRASE"
+echo "base64 key : $b64_out    -> KYNO_FRONT_REPO_SIGNING_KEY"
+echo "passphrase : $pass_out   -> KYNO_FRONT_REPO_SIGNING_PASSPHRASE"
 if [ "$install_key" -eq 1 ]; then
-    echo "public key installed into packaging/keys/pangolin-archive-keyring.asc"
+    echo "public key installed into packaging/keys/kynofront-archive-keyring.asc"
 fi
 if [ "$set_secrets" -eq 1 ]; then
     echo "secrets uploaded to $repo"
 else
     echo
     echo "next steps:"
-    echo "  gh secret set PANGOLIN_REPO_SIGNING_KEY --repo $repo < $b64_out"
-    echo "  gh secret set PANGOLIN_REPO_SIGNING_PASSPHRASE --repo $repo < $pass_out"
+    echo "  gh secret set KYNO_FRONT_REPO_SIGNING_KEY --repo $repo < $b64_out"
+    echo "  gh secret set KYNO_FRONT_REPO_SIGNING_PASSPHRASE --repo $repo < $pass_out"
     echo "  packaging/generate-archive-key.sh --install-key ...  (or copy $pub_out)"
     echo "  update the fingerprint in docs/packaging.md, docs/packaging.en-US.md, docs/release.md"
 fi

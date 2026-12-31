@@ -19,7 +19,7 @@ use rusqlite::Connection;
 use rustls::pki_types::CertificateDer;
 
 use crate::harness::{
-    InspectingBackend, NgxProcess, TunProcess, init_pangolin_db, raw_request_raw,
+    FrontProcess, InspectingBackend, TunProcess, init_kynofront_db, raw_request_raw,
 };
 
 /// Insert a site row.
@@ -204,8 +204,8 @@ async fn real_e2e_http3_request_through_direct_backend() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "direct.test", "direct-site");
@@ -213,20 +213,20 @@ async fn real_e2e_http3_request_through_direct_backend() {
     })
     .await;
 
-    let der = write_self_signed(&ngx.cert_dir(), "direct.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "direct.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
     wait_for_h3(addr, "direct.test", der.clone())
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
     // The readiness probe is a request too: clear it before the
     // backend's request count is asserted.
     backend.reset().await;
 
     let response = h3_request(addr, "direct.test", "GET", "/api/profile?id=42", der, &[])
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
 
     assert_eq!(
         response.status,
@@ -258,7 +258,7 @@ async fn real_e2e_http3_request_through_direct_backend() {
 /// gateway the same way: the same status code, the same body and the
 /// same gateway headers.
 ///
-/// The `P-*` family is the gateway's own contract with the operator
+/// The `Kyno-*` family is the gateway's own contract with the operator
 /// (see `docs/design/gateway-headers.md`); it has to be identical on
 /// both paths. The transport headers (`Content-Length` against
 /// `Transfer-Encoding`, `Date`) are the transport's business and are
@@ -268,8 +268,8 @@ async fn real_e2e_http3_matches_the_h1_response() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "direct.test", "direct-site");
@@ -277,20 +277,20 @@ async fn real_e2e_http3_matches_the_h1_response() {
     })
     .await;
 
-    let der = write_self_signed(&ngx.cert_dir(), "direct.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "direct.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
     wait_for_h3(addr, "direct.test", der.clone())
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
 
     let h3_response = h3_request(addr, "direct.test", "GET", "/api/profile?id=42", der, &[])
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
 
     let h1 = raw_request_raw(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "direct.test",
         "GET",
         "/api/profile?id=42",
@@ -308,11 +308,11 @@ async fn real_e2e_http3_matches_the_h1_response() {
         "the body is the same on both paths"
     );
     for name in [
-        "P-Client-Ip",
-        "P-Client-Ip-Source",
-        "P-Forwarded-For",
-        "P-Forwarded-Proto",
-        "P-Host",
+        "Kyno-Client-Ip",
+        "Kyno-Client-Ip-Source",
+        "Kyno-Forwarded-For",
+        "Kyno-Forwarded-Proto",
+        "Kyno-Host",
     ] {
         assert_eq!(
             h3_response.header(name),
@@ -331,8 +331,8 @@ async fn real_e2e_http3_front_cdn_site_is_refused() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "cdn-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "cdn.test", "cdn-site");
@@ -342,8 +342,8 @@ async fn real_e2e_http3_front_cdn_site_is_refused() {
     })
     .await;
 
-    let der = write_self_signed(&ngx.cert_dir(), "cdn.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "cdn.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
 
@@ -355,7 +355,7 @@ async fn real_e2e_http3_front_cdn_site_is_refused() {
 
     // The same host over TCP still works.
     let h1 = raw_request_raw(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "cdn.test",
         "GET",
         "/api/profile",
@@ -374,8 +374,8 @@ async fn real_e2e_http3_websocket_upgrade_is_refused() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "direct.test", "direct-site");
@@ -383,13 +383,13 @@ async fn real_e2e_http3_websocket_upgrade_is_refused() {
     })
     .await;
 
-    let der = write_self_signed(&ngx.cert_dir(), "direct.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "direct.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
     wait_for_h3(addr, "direct.test", der.clone())
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
 
     let response = h3_request(
         addr,
@@ -405,7 +405,7 @@ async fn real_e2e_http3_websocket_upgrade_is_refused() {
         ],
     )
     .await
-    .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+    .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
 
     assert_eq!(
         response.status, 400,
@@ -426,8 +426,8 @@ async fn real_e2e_http3_request_through_tunnel() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office");
         seed_site(
@@ -440,10 +440,10 @@ async fn real_e2e_http3_request_through_tunnel() {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "quic").await;
+    let tun = TunProcess::start_with_transport(&front, "office", "test-token", "quic").await;
 
-    let der = write_self_signed(&ngx.cert_dir(), "office.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "office.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
     wait_for_h3(addr, "office.test", der.clone())
@@ -451,7 +451,7 @@ async fn real_e2e_http3_request_through_tunnel() {
         .unwrap_or_else(|e| {
             panic!(
                 "{e}\ngateway log:\n{}\ntun log:\n{}",
-                ngx.log_string(),
+                front.log_string(),
                 tun.log_string()
             )
         });
@@ -464,7 +464,7 @@ async fn real_e2e_http3_request_through_tunnel() {
         .unwrap_or_else(|e| {
             panic!(
                 "{e}\ngateway log:\n{}\ntun log:\n{}",
-                ngx.log_string(),
+                front.log_string(),
                 tun.log_string()
             )
         });
@@ -496,7 +496,7 @@ fn seed_tun(conn: &Connection, name: &str) {
     let now = Utc::now().to_rfc3339();
     // The bearer is stored as a hash: the tunnel hashes the inbound
     // token and matches against the hash.
-    let hash = pangolin_core::db::sha256_hex("test-token");
+    let hash = kyno_core::db::sha256_hex("test-token");
     conn.execute(
         "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at, expires_at)
          VALUES (?1, 'test-token', ?2, 1, 0, ?3, ?3, NULL)",
@@ -516,9 +516,9 @@ async fn real_e2e_http3_alt_svc_is_advertised_when_the_port_is_set() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start_with_config(
+    let front = FrontProcess::start_with_config(
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "direct.test", "direct-site");
@@ -529,7 +529,7 @@ async fn real_e2e_http3_alt_svc_is_advertised_when_the_port_is_set() {
     .await;
 
     let response = raw_request_raw(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "direct.test",
         "GET",
         "/api/profile",
@@ -554,8 +554,8 @@ async fn real_e2e_http3_alt_svc_is_absent_by_default() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "direct.test", "direct-site");
@@ -564,7 +564,7 @@ async fn real_e2e_http3_alt_svc_is_absent_by_default() {
     .await;
 
     let response = raw_request_raw(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "direct.test",
         "GET",
         "/api/profile",
@@ -589,9 +589,9 @@ async fn real_e2e_http3_is_off_when_the_operator_turns_it_off() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start_with_config(
+    let front = FrontProcess::start_with_config(
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "direct.test", "direct-site");
@@ -601,15 +601,15 @@ async fn real_e2e_http3_is_off_when_the_operator_turns_it_off() {
     )
     .await;
 
-    let log = ngx.log_string();
+    let log = front.log_string();
     assert!(
         log.contains("h3: HTTP/3 is off"),
         "the gateway says that the endpoint is off:\n{log}"
     );
 
     // The handshake finds nobody: the UDP socket was never bound.
-    let der = write_self_signed(&ngx.cert_dir(), "direct.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "direct.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
     let result = h3_request(addr, "direct.test", "GET", "/", der, &[]).await;
@@ -777,8 +777,8 @@ async fn start_raw_backend() -> (String, Arc<tokio::sync::Mutex<Vec<u8>>>) {
 async fn real_e2e_http3_streams_a_request_body_without_a_content_length() {
     let (backend_addr, seen) = start_raw_backend().await;
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "direct.test", "direct-site");
@@ -786,18 +786,18 @@ async fn real_e2e_http3_streams_a_request_body_without_a_content_length() {
     })
     .await;
 
-    let der = write_self_signed(&ngx.cert_dir(), "direct.test");
-    let addr: SocketAddr = format!("127.0.0.1:{}", ngx.tls_port)
+    let der = write_self_signed(&front.cert_dir(), "direct.test");
+    let addr: SocketAddr = format!("127.0.0.1:{}", front.tls_port)
         .parse()
         .expect("the address");
     wait_for_h3(addr, "direct.test", der.clone())
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
     seen.lock().await.clear();
 
     let response = h3_post_streamed(addr, "direct.test", "/upload", b"streamed-payload", der)
         .await
-        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("{e}\ngateway log:\n{}", front.log_string()));
 
     assert_eq!(
         response.status,

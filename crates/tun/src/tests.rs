@@ -34,7 +34,7 @@ fn a_held_lock_skips_only_that_gateway() {
         let _holder = instance_lock::acquire(dir.path(), &config.gateways[0].lock_key())
             .expect("the other tun takes the lock");
 
-        let prepared = prepare_gateways(&config, Path::new("/etc/pangolin/tun.yml"), dir.path())
+        let prepared = prepare_gateways(&config, Path::new("/etc/kynofront/tun.yml"), dir.path())
             .expect("the free gateway still runs");
         let settings = prepared.settings;
         let locks = prepared.locks;
@@ -63,7 +63,7 @@ fn every_gateway_held_stops_the_process() {
         let _second =
             instance_lock::acquire(dir.path(), &config.gateways[1].lock_key()).expect("held");
 
-        let err = prepare_gateways(&config, Path::new("/etc/pangolin/tun.yml"), dir.path())
+        let err = prepare_gateways(&config, Path::new("/etc/kynofront/tun.yml"), dir.path())
             .expect_err("a process with nothing to run must fail");
         assert!(
             err.to_string().contains("gateway"),
@@ -88,7 +88,7 @@ fn a_system_failure_does_not_stop_the_gateway() {
 
         let prepared = prepare_gateways(
             &config,
-            Path::new("/etc/pangolin/tun.yml"),
+            Path::new("/etc/kynofront/tun.yml"),
             &blocker.join("locks"),
         )
         .expect("a system failure must not stop the tunnel");
@@ -111,7 +111,7 @@ fn a_system_failure_does_not_stop_the_gateway() {
 fn two_gateways_may_not_share_one_pin_file() {
     with_clean_env(|_jail| {
         let dir = tempdir().expect("a temporary directory");
-        let config_path = Path::new("/etc/pangolin/tun.yml");
+        let config_path = Path::new("/etc/kynofront/tun.yml");
         let mut config = TunConfig::from_str(TWO_GATEWAYS).expect("the configuration loads");
         // Point the second gateway's pin file at the first one's
         // *derived* path. The loader cannot see that collision —
@@ -138,7 +138,7 @@ fn every_gateway_gets_its_own_settings() {
         let dir = tempdir().expect("a temporary directory");
         let config = TunConfig::from_str(TWO_GATEWAYS).expect("the configuration loads");
 
-        let prepared = prepare_gateways(&config, Path::new("/etc/pangolin/tun.yml"), dir.path())
+        let prepared = prepare_gateways(&config, Path::new("/etc/kynofront/tun.yml"), dir.path())
             .expect("both gateways run");
         let settings = prepared.settings;
 
@@ -158,7 +158,7 @@ fn every_gateway_gets_its_own_settings() {
 /// the tagged version (issue #128), so the `v` prefix and the
 /// workspace version must stay in lockstep. See
 /// `cli_version_is_workspace_version_with_v_prefix` in
-/// crates/ngx/src/main.rs — both binaries answer the same way.
+/// crates/front/src/main.rs — both binaries answer the same way.
 #[test]
 fn cli_version_is_workspace_version_with_v_prefix() {
     let cmd = Args::command();

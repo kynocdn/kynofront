@@ -5,7 +5,7 @@
 //! * **`SO_REUSEPORT` on every listener** — two generations of the
 //!   gateway hold the same ports at the same time, and both of them
 //!   answer on the shared HTTP port.
-//! * **`pangolin-ngx --check`** — the exit-code matrix: a valid
+//! * **`kyno-front --check`** — the exit-code matrix: a valid
 //!   configuration says nothing at all and exits 0, a broken one
 //!   exits non-zero and names the problem on stderr.
 //! * **the PID file** — the gateway writes it before it binds any
@@ -41,7 +41,7 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 
 use crate::harness::{
-    CapturedLog, NgxProcess, free_port, init_pangolin_db, ngx_binary, raw_request,
+    CapturedLog, FrontProcess, free_port, front_binary, init_kynofront_db, raw_request,
     spawn_with_log_capture, terminate_child,
 };
 
@@ -49,7 +49,7 @@ use crate::harness::{
 /// ports.
 const BIND_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A second `pangolin-ngx` that shares the configuration, the working
+/// A second `kyno-front` that shares the configuration, the working
 /// directory and the ports of an existing one.
 ///
 /// The handover case (issue #233): the incoming generation binds the
@@ -61,7 +61,7 @@ struct PeerGateway {
     log: CapturedLog,
     log_tasks: Vec<JoinHandle<()>>,
     // The peer's own working directory: it holds its **own**
-    // `pangolin.db`, so the two generations never write to the same
+    // `kynofront.db`, so the two generations never write to the same
     // SQLite file (the database is opened for writing, and
     // `db::open` sets no busy timeout — a concurrent write from the
     // other generation would fail with `SQLITE_BUSY`).
@@ -73,11 +73,11 @@ impl PeerGateway {
     ///
     /// Same configuration file, same working directory, same ports —
     /// only the process is new.
-    async fn start(first: &NgxProcess) -> Self {
-        let bin = ngx_binary();
+    async fn start(first: &FrontProcess) -> Self {
+        let bin = front_binary();
         assert!(
             bin.exists(),
-            "pangolin-ngx binary not found at {}. Run `make build` first.",
+            "kyno-front binary not found at {}. Run `make build` first.",
             bin.display()
         );
 
@@ -94,7 +94,7 @@ impl PeerGateway {
         // per-request line is what tells the two generations apart,
         // and the debug noise of the background refreshes would keep
         // the log reader busy for no gain.
-        cmd.env("RUST_LOG", "info,ngx::proxy=debug");
+        cmd.env("RUST_LOG", "info,front::proxy=debug");
         cmd.kill_on_drop(true);
         // Strip the proxy variables — the same reason the harness
         // strips them: an ambient SOCKS proxy would break the
@@ -173,7 +173,7 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(30);
 /// the ports (`EADDRINUSE`) and never serves a request.
 #[tokio::test]
 async fn two_gateways_hold_the_same_ports_and_both_serve() {
-    let first = NgxProcess::start(|_| {}).await;
+    let first = FrontProcess::start(|_| {}).await;
 
     // The challenge files the ACME HTTP-01 path answers from. That
     // path is the one that returns 200 without a backend — and both
@@ -297,8 +297,8 @@ async fn try_probe(addr: &str, path: &str) -> Option<(u16, String)> {
 /// The gateway logs every request it takes in, and the probe paths
 /// are unique — so a path in the log is a request this process
 /// answered.
-fn first_served(ngx: &NgxProcess, tokens: &[String]) -> bool {
-    let log = ngx.log_string();
+fn first_served(front: &FrontProcess, tokens: &[String]) -> bool {
+    let log = front.log_string();
     tokens.iter().any(|t| log.contains(t.as_str()))
 }
 
@@ -308,13 +308,13 @@ fn second_served(peer: &PeerGateway, tokens: &[String]) -> bool {
     tokens.iter().any(|t| log.contains(t.as_str()))
 }
 
-/// Run `pangolin-ngx --check` and return its exit code, stdout and
+/// Run `kyno-front --check` and return its exit code, stdout and
 /// stderr.
 async fn run_check(config_path: &Path, work_dir: &Path) -> (i32, Vec<u8>, Vec<u8>) {
-    let bin = ngx_binary();
+    let bin = front_binary();
     assert!(
         bin.exists(),
-        "pangolin-ngx binary not found at {}. Run `make build` first.",
+        "kyno-front binary not found at {}. Run `make build` first.",
         bin.display()
     );
     let output = Command::new(&bin)
@@ -324,7 +324,7 @@ async fn run_check(config_path: &Path, work_dir: &Path) -> (i32, Vec<u8>, Vec<u8
         .current_dir(work_dir)
         .output()
         .await
-        .expect("run pangolin-ngx --check");
+        .expect("run kyno-front --check");
     (
         output.status.code().unwrap_or(-1),
         output.stdout,
@@ -342,8 +342,8 @@ fn write_valid_config(dir: &Path, cert_dir: &Path) -> PathBuf {
         "addr:\n  http: \"127.0.0.1:0\"\n  https: \"127.0.0.1:0\"\n\nacme:\n  cert_dir: \"{}\"\n",
         cert_dir.display()
     );
-    let path = dir.join("ngx.yml");
-    std::fs::write(&path, config).expect("write ngx.yml");
+    let path = dir.join("front.yml");
+    std::fs::write(&path, config).expect("write front.yml");
     path
 }
 
@@ -378,10 +378,10 @@ async fn the_check_exits_zero_and_says_nothing_on_a_valid_configuration() {
 #[tokio::test]
 async fn the_check_exits_non_zero_on_a_configuration_that_does_not_parse() {
     let dir = tempfile::TempDir::new().expect("tempdir");
-    let config_path = dir.path().join("ngx.yml");
+    let config_path = dir.path().join("front.yml");
     // An unclosed flow sequence — a YAML syntax error, not a
     // configuration mistake.
-    std::fs::write(&config_path, "addr: [unterminated\n").expect("write the broken ngx.yml");
+    std::fs::write(&config_path, "addr: [unterminated\n").expect("write the broken front.yml");
 
     let (code, _stdout, stderr) = run_check(&config_path, dir.path()).await;
 
@@ -432,7 +432,7 @@ async fn the_check_exits_non_zero_when_the_worker_count_is_zero() {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let cert_dir = dir.path().join("certs");
     std::fs::create_dir_all(&cert_dir).expect("create the cert dir");
-    let config_path = dir.path().join("ngx.yml");
+    let config_path = dir.path().join("front.yml");
     std::fs::write(
         &config_path,
         format!(
@@ -440,7 +440,7 @@ async fn the_check_exits_non_zero_when_the_worker_count_is_zero() {
             cert_dir.display()
         ),
     )
-    .expect("write ngx.yml");
+    .expect("write front.yml");
 
     let (code, _stdout, stderr) = run_check(&config_path, dir.path()).await;
 
@@ -459,15 +459,15 @@ async fn the_check_exits_non_zero_when_the_worker_count_is_zero() {
 /// gateway by its process number.
 #[tokio::test]
 async fn the_gateway_writes_the_pid_file_and_removes_it_on_exit() {
-    let mut ngx = NgxProcess::start(|_| {}).await;
+    let mut front = FrontProcess::start(|_| {}).await;
 
     // The path is derived from the configuration file's own path:
-    // `<work dir>/ngx.yml` → `<work dir>/ngx.pid`.
-    let pid_file = ngx.work_dir().join("ngx.pid");
+    // `<work dir>/front.yml` → `<work dir>/front.pid`.
+    let pid_file = front.work_dir().join("front.pid");
     assert!(
         pid_file.exists(),
         "the gateway did not write the pid file:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     let content = std::fs::read_to_string(&pid_file).expect("read the pid file");
@@ -477,7 +477,8 @@ async fn the_gateway_writes_the_pid_file_and_removes_it_on_exit() {
         .unwrap_or_else(|e| panic!("the pid file does not hold a number: {content:?} ({e})"));
     assert_eq!(
         pid,
-        ngx.child
+        front
+            .child
             .as_ref()
             .expect("the child")
             .id()
@@ -486,7 +487,7 @@ async fn the_gateway_writes_the_pid_file_and_removes_it_on_exit() {
     );
 
     // A graceful exit takes the file with it.
-    let child_pid = ngx
+    let child_pid = front
         .child
         .as_ref()
         .expect("the child")
@@ -497,7 +498,7 @@ async fn the_gateway_writes_the_pid_file_and_removes_it_on_exit() {
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     while std::time::Instant::now() < deadline {
-        if ngx
+        if front
             .child
             .as_mut()
             .and_then(|c| c.try_wait().ok().flatten())
@@ -572,8 +573,9 @@ fn install_challenge(cert_dir: &Path, token: &str) -> String {
 }
 
 /// The supervisor's process number — the process the harness spawned.
-fn supervisor_pid(ngx: &NgxProcess) -> u32 {
-    ngx.child
+fn supervisor_pid(front: &FrontProcess) -> u32 {
+    front
+        .child
         .as_ref()
         .expect("the child")
         .id()
@@ -602,9 +604,9 @@ fn request_handover(supervisor: u32) {
 /// answered — by the incoming generation.
 #[tokio::test]
 async fn a_handover_replaces_the_generation_without_a_gap() {
-    let ngx = NgxProcess::start(|_| {}).await;
-    let supervisor = supervisor_pid(&ngx);
-    let before = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start(|_| {}).await;
+    let supervisor = supervisor_pid(&front);
+    let before = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
     assert_ne!(
@@ -612,8 +614,8 @@ async fn a_handover_replaces_the_generation_without_a_gap() {
         "the supervisor and the generation are two processes"
     );
 
-    let path = install_challenge(&ngx.cert_dir(), "handover");
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let path = install_challenge(&front.cert_dir(), "handover");
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The prober: a request every 20 ms, recording every answer
     // that is not a 200.
@@ -649,7 +651,7 @@ async fn a_handover_replaces_the_generation_without_a_gap() {
 
     request_handover(supervisor);
 
-    let after = wait_for_a_new_generation(ngx.admin_port, before).await;
+    let after = wait_for_a_new_generation(front.admin_port, before).await;
     assert_ne!(after, before, "the generation must be replaced");
 
     // Let the prober run a while into the new generation.
@@ -660,8 +662,8 @@ async fn a_handover_replaces_the_generation_without_a_gap() {
     let failures = failures.lock().expect("the failure log");
     assert!(
         failures.is_empty(),
-        "no request may fail during the handover: {failures:?}\nngx log:\n{}",
-        ngx.log_string()
+        "no request may fail during the handover: {failures:?}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -671,20 +673,20 @@ async fn a_handover_replaces_the_generation_without_a_gap() {
 /// change to it takes effect. Here: the admin moves to another port.
 #[tokio::test]
 async fn a_handover_picks_up_the_new_configuration() {
-    let ngx = NgxProcess::start(|_| {}).await;
-    let supervisor = supervisor_pid(&ngx);
-    let before = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start(|_| {}).await;
+    let supervisor = supervisor_pid(&front);
+    let before = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
 
     // Move the admin to another port.
     let new_admin_port = free_port();
-    let config = std::fs::read_to_string(&ngx.config_path).expect("read the config");
+    let config = std::fs::read_to_string(&front.config_path).expect("read the config");
     let config = config.replace(
-        &format!("addr: 127.0.0.1:{}", ngx.admin_port),
+        &format!("addr: 127.0.0.1:{}", front.admin_port),
         &format!("addr: 127.0.0.1:{new_admin_port}"),
     );
-    std::fs::write(&ngx.config_path, config).expect("write the config");
+    std::fs::write(&front.config_path, config).expect("write the config");
 
     request_handover(supervisor);
 
@@ -712,16 +714,16 @@ async fn a_handover_picks_up_the_new_configuration() {
 /// accepting: its pid is unchanged and it keeps answering.
 #[tokio::test]
 async fn a_failed_handover_leaves_the_running_gateway_alone() {
-    let ngx = NgxProcess::start(|_| {}).await;
-    let supervisor = supervisor_pid(&ngx);
-    let before = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start(|_| {}).await;
+    let supervisor = supervisor_pid(&front);
+    let before = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
-    let path = install_challenge(&ngx.cert_dir(), "failed-handover");
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let path = install_challenge(&front.cert_dir(), "failed-handover");
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Break the configuration.
-    std::fs::write(&ngx.config_path, "addr: [unterminated\n").expect("break the config");
+    std::fs::write(&front.config_path, "addr: [unterminated\n").expect("break the config");
 
     request_handover(supervisor);
 
@@ -732,24 +734,24 @@ async fn a_failed_handover_leaves_the_running_gateway_alone() {
     // otherwise the end of the file never comes and the failure is
     // only noticed when the ready timeout runs out.
     assert!(
-        crate::harness::wait_for_log(&ngx.log, "the handover failed", Duration::from_secs(30))
+        crate::harness::wait_for_log(&front.log, "the handover failed", Duration::from_secs(30))
             .await,
         "the supervisor must report the failed handover:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
     assert!(
         crate::harness::wait_for_log(
-            &ngx.log,
+            &front.log,
             "exited before it was ready",
             Duration::from_secs(5)
         )
         .await,
         "the supervisor must see the generation die:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     // The generation is untouched and still serving.
-    let after = generation_pid(ngx.admin_port)
+    let after = generation_pid(front.admin_port)
         .await
         .expect("the generation still answers");
     assert_eq!(after, before, "the running generation must not be replaced");
@@ -759,8 +761,8 @@ async fn a_failed_handover_leaves_the_running_gateway_alone() {
     assert_eq!(
         status,
         200,
-        "the running gateway must keep serving: {body}\nngx log:\n{}",
-        ngx.log_string()
+        "the running gateway must keep serving: {body}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -785,25 +787,25 @@ async fn a_handover_fails_when_the_quic_endpoint_cannot_bind() {
     // degrades to the WebSocket/TCP fallback (that is what the
     // blocked-QUIC test covers), and the generation of the handover
     // may not degrade at all.
-    let ngx = NgxProcess::start_with_quic_blocked(|_| {}).await;
-    let supervisor = supervisor_pid(&ngx);
-    let before = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start_with_quic_blocked(|_| {}).await;
+    let supervisor = supervisor_pid(&front);
+    let before = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
-    let path = install_challenge(&ngx.cert_dir(), "quic-handover");
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let path = install_challenge(&front.cert_dir(), "quic-handover");
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     request_handover(supervisor);
 
     assert!(
-        crate::harness::wait_for_log(&ngx.log, "the handover failed", Duration::from_secs(30))
+        crate::harness::wait_for_log(&front.log, "the handover failed", Duration::from_secs(30))
             .await,
         "the supervisor must report the failed handover:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     // The running generation is untouched and still serving.
-    let after = generation_pid(ngx.admin_port)
+    let after = generation_pid(front.admin_port)
         .await
         .expect("the generation still answers");
     assert_eq!(after, before, "the running generation must not be replaced");
@@ -813,8 +815,8 @@ async fn a_handover_fails_when_the_quic_endpoint_cannot_bind() {
     assert_eq!(
         status,
         200,
-        "the running gateway must keep serving: {body}\nngx log:\n{}",
-        ngx.log_string()
+        "the running gateway must keep serving: {body}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -870,15 +872,15 @@ async fn an_in_flight_request_survives_the_handover() {
     let backend = SlowBackend::start(Duration::from_millis(1500)).await;
     let backend_addr = backend.addr.clone();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open the database");
         seed_site(&conn, "slow-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "slow.test", "slow-site");
     })
     .await;
-    let supervisor = supervisor_pid(&ngx);
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let supervisor = supervisor_pid(&front);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The request goes out and the backend takes its time.
     let request = tokio::spawn({
@@ -894,8 +896,8 @@ async fn an_in_flight_request_survives_the_handover() {
     assert_eq!(
         status,
         200,
-        "the in-flight request must be finished, got {status}: {body}\nngx log:\n{}",
-        ngx.log_string()
+        "the in-flight request must be finished, got {status}: {body}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -938,15 +940,15 @@ struct ReplaceableGateway {
 impl ReplaceableGateway {
     /// Start a gateway from a copy of the binary.
     async fn start() -> Self {
-        let bin = ngx_binary();
+        let bin = front_binary();
         assert!(
             bin.exists(),
-            "pangolin-ngx binary not found at {}. Run `make build` first.",
+            "kyno-front binary not found at {}. Run `make build` first.",
             bin.display()
         );
 
         let work_dir = tempfile::TempDir::new().expect("tempdir");
-        let binary = work_dir.path().join("pangolin-ngx");
+        let binary = work_dir.path().join("kyno-front");
         std::fs::copy(&bin, &binary).expect("copy the binary");
 
         let http_port = free_port();
@@ -987,7 +989,7 @@ acme:
             admin = admin_port,
             cert_dir = cert_dir.display().to_string().replace('\\', "\\\\"),
         );
-        let config_path = work_dir.path().join("ngx.yml");
+        let config_path = work_dir.path().join("front.yml");
         std::fs::write(&config_path, config).expect("write the config");
 
         let mut cmd = Command::new(&binary);
@@ -1083,7 +1085,7 @@ async fn a_handover_picks_up_the_replaced_binary() {
 
     // The operator replaces the binary — an atomic `mv`, the way a
     // package upgrade does it.
-    let replacement = gateway.work_dir().join("pangolin-ngx.new");
+    let replacement = gateway.work_dir().join("kyno-front.new");
     std::fs::copy(&gateway.binary, &replacement).expect("copy the new binary");
     std::fs::rename(&replacement, &gateway.binary).expect("replace the binary");
 
@@ -1148,20 +1150,20 @@ async fn a_ctrl_c_stops_the_supervisor_and_the_generation() {
     }
 }
 
-/// Run `pangolin-ngx <flag>` against the running gateway and return
+/// Run `kyno-front <flag>` against the running gateway and return
 /// its exit code, stdout and stderr.
-async fn run_operator_command(ngx: &NgxProcess, flag: &str) -> (i32, String, String) {
-    let bin = ngx_binary();
+async fn run_operator_command(front: &FrontProcess, flag: &str) -> (i32, String, String) {
+    let bin = front_binary();
     assert!(
         bin.exists(),
-        "pangolin-ngx binary not found at {}. Run `make build` first.",
+        "kyno-front binary not found at {}. Run `make build` first.",
         bin.display()
     );
     let output = Command::new(&bin)
         .arg("--config")
-        .arg(&ngx.config_path)
+        .arg(&front.config_path)
         .arg(flag)
-        .current_dir(ngx.work_dir())
+        .current_dir(front.work_dir())
         .output()
         .await
         .expect("run the operator command");
@@ -1172,38 +1174,38 @@ async fn run_operator_command(ngx: &NgxProcess, flag: &str) -> (i32, String, Str
     )
 }
 
-/// `pangolin-ngx --reload` asks the running gateway to hand over.
+/// `kyno-front --reload` asks the running gateway to hand over.
 ///
 /// The command is asynchronous: it sends the signal and exits, and
 /// the handover happens behind it.
 #[tokio::test]
 async fn the_reload_command_hands_the_gateway_over() {
-    let ngx = NgxProcess::start(|_| {}).await;
-    let before = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start(|_| {}).await;
+    let before = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
 
-    let (code, stdout, stderr) = run_operator_command(&ngx, "--reload").await;
+    let (code, stdout, stderr) = run_operator_command(&front, "--reload").await;
     assert_eq!(code, 0, "the reload command must succeed: {stderr}");
     assert!(
         stdout.contains("SIGUSR2"),
         "the command has to say what it did: {stdout}"
     );
 
-    let after = wait_for_a_new_generation(ngx.admin_port, before).await;
+    let after = wait_for_a_new_generation(front.admin_port, before).await;
     assert_ne!(after, before, "the generation must be replaced");
 }
 
-/// `pangolin-ngx --status` reports the supervisor and the generation.
+/// `kyno-front --status` reports the supervisor and the generation.
 #[tokio::test]
 async fn the_status_command_reports_the_two_processes() {
-    let ngx = NgxProcess::start(|_| {}).await;
-    let supervisor = supervisor_pid(&ngx);
-    let generation = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start(|_| {}).await;
+    let supervisor = supervisor_pid(&front);
+    let generation = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
 
-    let (code, stdout, stderr) = run_operator_command(&ngx, "--status").await;
+    let (code, stdout, stderr) = run_operator_command(&front, "--status").await;
     assert_eq!(code, 0, "the status command must succeed: {stderr}");
     assert!(
         stdout.contains(&supervisor.to_string()),
@@ -1223,12 +1225,12 @@ async fn the_status_command_reports_the_two_processes() {
 #[tokio::test]
 async fn the_reload_command_fails_when_the_gateway_is_not_running() {
     let dir = tempfile::TempDir::new().expect("tempdir");
-    let config_path = dir.path().join("ngx.yml");
+    let config_path = dir.path().join("front.yml");
     // The PID file is derived from the configuration file's own path
     // — and there is none.
     std::fs::write(&config_path, "addr:\n  http: \"127.0.0.1:0\"\n").expect("write the config");
 
-    let bin = ngx_binary();
+    let bin = front_binary();
     let output = Command::new(&bin)
         .arg("--config")
         .arg(&config_path)
@@ -1236,7 +1238,7 @@ async fn the_reload_command_fails_when_the_gateway_is_not_running() {
         .current_dir(dir.path())
         .output()
         .await
-        .expect("run pangolin-ngx --reload");
+        .expect("run kyno-front --reload");
 
     assert_ne!(
         output.status.code().unwrap_or(-1),
@@ -1262,37 +1264,37 @@ async fn the_reload_command_fails_when_the_gateway_is_not_running() {
 /// not degrade at all.
 #[tokio::test]
 async fn a_handover_fails_when_the_http3_endpoint_cannot_bind() {
-    let ngx = NgxProcess::start_with_h3_blocked(|_| {}).await;
-    let supervisor = supervisor_pid(&ngx);
-    let before = generation_pid(ngx.admin_port)
+    let front = FrontProcess::start_with_h3_blocked(|_| {}).await;
+    let supervisor = supervisor_pid(&front);
+    let before = generation_pid(front.admin_port)
         .await
         .expect("the gateway reports the generation's pid");
-    let path = install_challenge(&ngx.cert_dir(), "h3-handover");
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let path = install_challenge(&front.cert_dir(), "h3-handover");
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The first generation degraded: it says so.
     assert!(
         crate::harness::wait_for_log(
-            &ngx.log,
+            &front.log,
             "h3: could not bind the HTTP/3 listener",
             Duration::from_secs(30)
         )
         .await,
         "the first generation must say that the endpoint is off:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     request_handover(supervisor);
 
     assert!(
-        crate::harness::wait_for_log(&ngx.log, "the handover failed", Duration::from_secs(30))
+        crate::harness::wait_for_log(&front.log, "the handover failed", Duration::from_secs(30))
             .await,
         "the supervisor must report the failed handover:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     // The running generation is untouched and still serving.
-    let after = generation_pid(ngx.admin_port)
+    let after = generation_pid(front.admin_port)
         .await
         .expect("the generation still answers");
     assert_eq!(after, before, "the running generation must not be replaced");
@@ -1302,7 +1304,7 @@ async fn a_handover_fails_when_the_http3_endpoint_cannot_bind() {
     assert_eq!(
         status,
         200,
-        "the running gateway must keep serving: {body}\nngx log:\n{}",
-        ngx.log_string()
+        "the running gateway must keep serving: {body}\nfront log:\n{}",
+        front.log_string()
     );
 }

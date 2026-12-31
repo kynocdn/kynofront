@@ -10,18 +10,18 @@
 # and the unit would restart-loop.
 #
 # The script is package-agnostic on purpose — the same four scripts
-# serve `pangolin-ngx` and `pangolin-tun`.  It tells the two apart by
+# serve `kyno-front` and `kyno-tun`.  It tells the two apart by
 # the unit files the package just laid down:
 #
-#   * `/usr/lib/systemd/system/pangolin-ngx.service` present → the
+#   * `/usr/lib/systemd/system/kyno-front.service` present → the
 #     gateway's directories are prepared and the gateway is enabled;
-#   * `/usr/lib/systemd/system/pangolin-tun.service` present → the
+#   * `/usr/lib/systemd/system/kyno-tun.service` present → the
 #     tunnel node's directory is prepared and nothing is enabled.
 #
 # Installing both packages therefore works: each script prepares its
 # own directories and the gateway ends up enabled exactly once.
 #
-# `PANGOLIN_ROOT` prefixes every path the script touches.  It is empty
+# `KYNO_FRONT_ROOT` prefixes every path the script touches.  It is empty
 # in production — dpkg and rpm run the scriptlets against the real
 # filesystem — and it exists so the regression test can drive the
 # script against a throwaway directory without root.
@@ -29,13 +29,13 @@
 # POSIX `sh`: dpkg runs maintainer scripts with `/bin/sh`, and so does
 # rpm's scriptlet interpreter.
 
-root="${PANGOLIN_ROOT:-}"
+root="${KYNO_FRONT_ROOT:-}"
 
-PANGOLIN_USER=pangolin
-PANGOLIN_GROUP=pangolin
+KYNO_FRONT_USER=kynofront
+KYNO_FRONT_GROUP=kynofront
 
-NGX_UNIT=pangolin-ngx.service
-TUN_UNIT=pangolin-tun.service
+FRONT_UNIT=kyno-front.service
+TUN_UNIT=kyno-tun.service
 
 # Is this an upgrade rather than a first install?
 #
@@ -52,11 +52,11 @@ is_upgrade() {
 }
 
 say() {
-    echo "pangolin: $*"
+    echo "kynofront: $*"
 }
 
 warn() {
-    echo "pangolin: WARNING: $*" >&2
+    echo "kynofront: WARNING: $*" >&2
 }
 
 # The path of an installed unit file, or nothing.
@@ -73,7 +73,7 @@ unit_path() {
 # Create a state directory owned by the service user.
 #
 # The package ships the directory as well, but the ownership is set
-# here too: a directory that dpkg created while the `pangolin` group
+# here too: a directory that dpkg created while the `kynofront` group
 # did not exist yet, or one the operator replaced, ends up with the
 # wrong owner otherwise — and the service would then fail to write
 # its database.
@@ -85,8 +85,8 @@ ensure_dir() {
             return 1
         }
     fi
-    chown "$PANGOLIN_USER:$PANGOLIN_GROUP" "$dir" 2>/dev/null || \
-        warn "could not hand $dir over to $PANGOLIN_USER:$PANGOLIN_GROUP"
+    chown "$KYNO_FRONT_USER:$KYNO_FRONT_GROUP" "$dir" 2>/dev/null || \
+        warn "could not hand $dir over to $KYNO_FRONT_USER:$KYNO_FRONT_GROUP"
     chmod 0750 "$dir" 2>/dev/null || true
     return 0
 }
@@ -132,17 +132,17 @@ enable_unit() {
 
 # ── the state directories ───────────────────────────────────────────────────
 
-if unit_path "$NGX_UNIT" >/dev/null 2>&1; then
-    ensure_dir "$root/var/lib/pangolin"
-    ensure_dir "$root/var/log/pangolin/bots"
-    ensure_dir "$root/var/log/pangolin/referers"
-    ensure_dir "$root/var/log/pangolin/access"
-    ensure_dir "$root/var/cache/pangolin/bots"
-    ensure_dir "$root/var/cache/pangolin/cache"
+if unit_path "$FRONT_UNIT" >/dev/null 2>&1; then
+    ensure_dir "$root/var/lib/kynofront"
+    ensure_dir "$root/var/log/kynofront/bots"
+    ensure_dir "$root/var/log/kynofront/referers"
+    ensure_dir "$root/var/log/kynofront/access"
+    ensure_dir "$root/var/cache/kynofront/bots"
+    ensure_dir "$root/var/cache/kynofront/cache"
 fi
 
 if unit_path "$TUN_UNIT" >/dev/null 2>&1; then
-    ensure_dir "$root/var/lib/pangolin-tun"
+    ensure_dir "$root/var/lib/kyno-tun"
 fi
 
 # Is the tunnel node's configuration still in the flat format?
@@ -158,7 +158,7 @@ fi
 # `grep`: the lifecycle scripts run with a minimal PATH, and the
 # answer has to be the same everywhere.
 tun_config_is_flat() {
-    file="$root/etc/pangolin/tun.yml"
+    file="$root/etc/kynofront/tun.yml"
     [ -f "$file" ] || return 1
     while IFS= read -r line; do
         case "$line" in
@@ -185,7 +185,7 @@ fi
 # package never starts the service" contract holds.
 if is_upgrade "$@"; then
     if command -v systemctl >/dev/null 2>&1; then
-        for unit in "$NGX_UNIT" "$TUN_UNIT"; do
+        for unit in "$FRONT_UNIT" "$TUN_UNIT"; do
             unit_path "$unit" >/dev/null 2>&1 || continue
             if [ "$unit" = "$TUN_UNIT" ] && tun_config_is_flat; then
                 # The new binary cannot read the old configuration.
@@ -207,42 +207,59 @@ fi
 # An upgrade does not re-enable: an operator who deliberately ran
 # `systemctl disable` must not find the unit enabled again after the
 # next package upgrade.
-if unit_path "$NGX_UNIT" >/dev/null 2>&1; then
+if unit_path "$FRONT_UNIT" >/dev/null 2>&1; then
     if is_upgrade "$@"; then
-        say "upgrade: leaving $NGX_UNIT's enable state alone"
+        say "upgrade: leaving $FRONT_UNIT's enable state alone"
     else
-        enable_unit "$NGX_UNIT"
+        enable_unit "$FRONT_UNIT"
     fi
 fi
 
 # ── an older installation on the same host ─────────────────────────────────
 
-for legacy in "$root/usr/local/pangolin/pangolin-ngx" "$root/usr/local/pangolin/pangolin-tun"; do
+# The one-line installer of this release writes `/usr/local/kynofront`.
+# The previous release wrote `/usr/local/pangolin`. Either layout is
+# invisible to the package, which installs into `/usr/bin`.
+for legacy in \
+    "$root/usr/local/kynofront/kyno-front" \
+    "$root/usr/local/kynofront/kyno-tun" \
+    "$root/usr/local/pangolin/pangolin-ngx" \
+    "$root/usr/local/pangolin/pangolin-tun"
+do
     if [ -e "$legacy" ]; then
-        warn "an older Pangolin installation was found at /usr/local/pangolin"
-        warn "the package installs into /usr/bin, /etc/pangolin and /var/lib —"
+        case "$legacy" in
+            */pangolin/*)
+                warn "an older Pangolin installation was found at /usr/local/pangolin"
+                warn "stop the old service before starting the packaged one:"
+                warn "  systemctl stop pangolin-ngx   (or 'pangolin-tun')"
+                ;;
+            *)
+                warn "an older KynoFront installation was found at /usr/local/kynofront"
+                warn "stop the old service before starting the packaged one:"
+                warn "  systemctl stop kyno-front   (or 'kyno-tun')"
+                ;;
+        esac
+        warn "the package installs into /usr/bin, /etc/kynofront and /var/lib —"
         warn "the two layouts do not share any path, and nothing was migrated."
-        warn "stop the old service before starting the packaged one:"
-        warn "  systemctl stop pangolin-ngx   (or 'pangolin-tun')"
         warn "move the old data over by hand — see docs/packaging.md"
     fi
 done
 
 # ── what is left to do ──────────────────────────────────────────────────────
 
-if unit_path "$NGX_UNIT" >/dev/null 2>&1; then
-    say "edit /etc/pangolin/ngx.yml before the first start:"
+if unit_path "$FRONT_UNIT" >/dev/null 2>&1; then
+    say "edit /etc/kynofront/front.yml before the first start:"
     say "  - admin.password is still the public default 'admin'"
     say "  - acme.email is empty — put a real mailbox in"
     say "  - admin.addr is 0.0.0.0:9081 — narrow it down"
     say "then start the gateway:"
-    say "  systemctl start pangolin-ngx"
+    say "  systemctl start kyno-front"
 fi
 
 if unit_path "$TUN_UNIT" >/dev/null 2>&1; then
     if tun_config_is_flat; then
         warn "the tunnel node's configuration is still in the old flat format"
-        warn "  /etc/pangolin/tun.yml carries server:/token:/name: at the top"
+        warn "  /etc/kynofront/tun.yml carries server:/token:/name: at the top"
         warn "  level.  The new binary reads a 'gateways:' list instead and"
         warn "  refuses the old file ('missing field gateways'), so the tunnel"
         warn "  node was NOT started.  Move the three keys under the list:"
@@ -251,20 +268,20 @@ if unit_path "$TUN_UNIT" >/dev/null 2>&1; then
         warn "        token: <the token>"
         warn "        name: <the node's name>"
         warn "  then start the tunnel node:"
-        warn "  systemctl start pangolin-tun"
+        warn "  systemctl start kyno-tun"
     else
-        say "edit /etc/pangolin/tun.yml before the first start:"
+        say "edit /etc/kynofront/tun.yml before the first start:"
         say "  - the token of the gateway entry is empty — it must match a"
         say "    (name, token) row in the gateway's admin UI, or the"
         say "    handshake is rejected"
         say "  - the server of the gateway entry must point at the gateway's"
         say "    tunnel.addr"
         say "  - every further gateway entry needs its own pin_path and"
-        say "    quic_failure_path under /var/lib/pangolin-tun/ — the"
-        say "    derived ones land in /etc/pangolin/, which the service"
+        say "    quic_failure_path under /var/lib/kyno-tun/ — the"
+        say "    derived ones land in /etc/kynofront/, which the service"
         say "    user cannot write to"
         say "then start the tunnel node:"
-        say "  systemctl start pangolin-tun"
+        say "  systemctl start kyno-tun"
     fi
 fi
 

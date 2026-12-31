@@ -17,7 +17,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::Response;
 use http_body_util::Full;
-use pangolin_core::CertStatus;
+use kyno_core::CertStatus;
 
 use crate::App;
 
@@ -26,7 +26,7 @@ type Resp = Response<Full<Bytes>>;
 pub async fn handle_summary(app: &Arc<App>) -> http::Result<Resp> {
     // The read runs on the blocking pool (issue #254).
     let counts = app
-        .with_db_or(|db| pangolin_core::db::count_certs_by_status(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::count_certs_by_status(db).unwrap_or_default())
         .await;
 
     let total: usize = counts.values().sum();

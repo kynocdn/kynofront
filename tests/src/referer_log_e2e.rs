@@ -2,7 +2,7 @@
 //!
 //! ## What we exercise
 //!
-//! A real `pangolin-ngx` receives proxied requests; the referer log
+//! A real `kyno-front` receives proxied requests; the referer log
 //! must record **only** the ones that are external document
 //! navigations. Four cases, all against the same running gateway:
 //!
@@ -32,21 +32,21 @@
 //! `EventSource` consumer — the admin UI's own wiring is covered by
 //! the admin crate's unit tests.
 //!
-//! Prerequisite: `make build` (the tests spawn `pangolin-ngx` from
+//! Prerequisite: `make build` (the tests spawn `kyno-front` from
 //! `target/release/` or `bin/`).
 
 use std::time::Duration;
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site};
 use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use crate::harness::{
-    NgxProcess, admin_session_cookie, init_pangolin_db, raw_request_with_headers,
+    FrontProcess, admin_session_cookie, init_kynofront_db, raw_request_with_headers,
     read_sse_data_frames, wait_for_log,
 };
 
@@ -158,9 +158,10 @@ impl MockHttpBackend {
 /// *relative* path — and the harness spawns the binary with its CWD
 /// set to the per-test tempdir, so the file lands under
 /// `<work_dir>/logs/referers/`.
-fn referer_jsonl_path(ngx: &NgxProcess) -> std::path::PathBuf {
+fn referer_jsonl_path(front: &FrontProcess) -> std::path::PathBuf {
     let today = Utc::now().date_naive();
-    ngx.work_dir()
+    front
+        .work_dir()
         .join("logs")
         .join("referers")
         .join(format!("referer-{today}.jsonl"))
@@ -168,8 +169,8 @@ fn referer_jsonl_path(ngx: &NgxProcess) -> std::path::PathBuf {
 
 /// Read the rows the gateway has written so far. Returns an empty
 /// vec when the file doesn't exist yet.
-fn read_referer_rows(ngx: &NgxProcess) -> Vec<serde_json::Value> {
-    let path = referer_jsonl_path(ngx);
+fn read_referer_rows(front: &FrontProcess) -> Vec<serde_json::Value> {
+    let path = referer_jsonl_path(front);
     let Ok(body) = std::fs::read_to_string(&path) else {
         return Vec::new();
     };
@@ -187,10 +188,10 @@ fn read_referer_rows(ngx: &NgxProcess) -> Vec<serde_json::Value> {
 /// row is not on disk the instant the response comes back. Polling
 /// (rather than a fixed sleep) keeps the test fast without being
 /// flaky.
-async fn wait_for_rows(ngx: &NgxProcess, want: usize) -> Vec<serde_json::Value> {
+async fn wait_for_rows(front: &FrontProcess, want: usize) -> Vec<serde_json::Value> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
-        let rows = read_referer_rows(ngx);
+        let rows = read_referer_rows(front);
         if rows.len() >= want {
             return rows;
         }
@@ -206,13 +207,13 @@ async fn wait_for_rows(ngx: &NgxProcess, want: usize) -> Vec<serde_json::Value> 
 ///
 /// The negative case needs a positive wait: the writer is
 /// asynchronous, so "the file is empty right now" proves nothing.
-async fn assert_no_rows(ngx: &NgxProcess) {
+async fn assert_no_rows(front: &FrontProcess) {
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let rows = read_referer_rows(ngx);
+    let rows = read_referer_rows(front);
     assert!(
         rows.is_empty(),
-        "expected no referer rows, got: {rows:#?}\nngx log:\n{}",
-        ngx.log_string()
+        "expected no referer rows, got: {rows:#?}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -227,10 +228,10 @@ async fn assert_no_rows(ngx: &NgxProcess) {
 async fn referer_log_records_only_external_document_navigations() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -241,7 +242,7 @@ async fn referer_log_records_only_external_document_navigations() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let host = "example.test";
 
     // 1) An external document navigation → a row.
@@ -259,7 +260,7 @@ async fn referer_log_records_only_external_document_navigations() {
     .await;
     assert_eq!(status, 200, "the proxied request must succeed");
 
-    let rows = wait_for_rows(&ngx, 1).await;
+    let rows = wait_for_rows(&front, 1).await;
     assert_eq!(
         rows.len(),
         1,
@@ -345,12 +346,12 @@ async fn referer_log_records_only_external_document_navigations() {
     // Give the writer time to flush anything it might still be
     // holding, then assert that only the one row survives.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let rows = read_referer_rows(&ngx);
+    let rows = read_referer_rows(&front);
     assert_eq!(
         rows.len(),
         1,
-        "only the external document navigation may be recorded, got {rows:#?}\nngx log:\n{}",
-        ngx.log_string()
+        "only the external document navigation may be recorded, got {rows:#?}\nfront log:\n{}",
+        front.log_string()
     );
     assert_eq!(rows[0]["referer_host"], "news.example.org");
     assert_eq!(rows[0]["path"], "/pricing");
@@ -367,11 +368,11 @@ async fn referer_log_records_only_external_document_navigations() {
 async fn the_referer_log_records_even_when_the_config_carries_the_retired_key() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start_with_log_config(
+    let front = FrontProcess::start_with_log_config(
         {
             let backend_addr = backend_addr.clone();
             move |db_path| {
-                init_pangolin_db(db_path);
+                init_kynofront_db(db_path);
                 let conn = Connection::open(db_path).expect("open db");
                 seed_site(&conn, "web", &format!("http://{backend_addr}"));
                 seed_domain(&conn, "example.test", "web");
@@ -385,7 +386,7 @@ async fn the_referer_log_records_even_when_the_config_carries_the_retired_key() 
     // reach the log, not just the code. The log is drained
     // asynchronously, so poll for the line instead of racing it.
     let warned = wait_for_log(
-        &ngx.log,
+        &front.log,
         "`log.referer.enabled` has been retired and is ignored",
         Duration::from_secs(5),
     )
@@ -393,11 +394,11 @@ async fn the_referer_log_records_even_when_the_config_carries_the_retired_key() 
     assert!(
         warned,
         "the retired-key warning is missing from the gateway's log:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     let (status, _) = raw_request_with_headers(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "example.test",
         "GET",
         "/pricing",
@@ -410,12 +411,12 @@ async fn the_referer_log_records_even_when_the_config_carries_the_retired_key() 
     .await;
     assert_eq!(status, 200, "the proxied request must succeed");
 
-    let rows = wait_for_rows(&ngx, 1).await;
+    let rows = wait_for_rows(&front, 1).await;
     assert_eq!(
         rows.len(),
         1,
-        "the retired key must not silence the referer log, got {rows:#?}\nngx log:\n{}",
-        ngx.log_string()
+        "the retired key must not silence the referer log, got {rows:#?}\nfront log:\n{}",
+        front.log_string()
     );
     assert_eq!(rows[0]["referer_host"], "news.example.org");
     assert_eq!(rows[0]["path"], "/pricing");
@@ -427,10 +428,10 @@ async fn the_referer_log_records_even_when_the_config_carries_the_retired_key() 
 async fn referer_log_falls_back_to_the_accept_header() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -438,7 +439,7 @@ async fn referer_log_falls_back_to_the_accept_header() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let host = "example.test";
 
     // `Accept: text/html` and no `Sec-Fetch-Dest` → eligible.
@@ -472,7 +473,7 @@ async fn referer_log_falls_back_to_the_accept_header() {
     .await;
     assert_eq!(status, 200);
 
-    let rows = wait_for_rows(&ngx, 1).await;
+    let rows = wait_for_rows(&front, 1).await;
     assert_eq!(
         rows.len(),
         1,
@@ -486,10 +487,10 @@ async fn referer_log_falls_back_to_the_accept_header() {
 async fn referer_log_ignores_referers_without_a_host() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -497,7 +498,7 @@ async fn referer_log_ignores_referers_without_a_host() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     for referer in ["about:blank", "/relative/path"] {
         let (status, _) = raw_request_with_headers(
             &addr,
@@ -511,7 +512,7 @@ async fn referer_log_ignores_referers_without_a_host() {
         assert_eq!(status, 200);
     }
 
-    assert_no_rows(&ngx).await;
+    assert_no_rows(&front).await;
 }
 
 /// The referer log's admin pages are reachable by an authenticated
@@ -520,10 +521,10 @@ async fn referer_log_ignores_referers_without_a_host() {
 async fn referer_admin_pages_render_for_an_authenticated_admin() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -531,7 +532,7 @@ async fn referer_admin_pages_render_for_an_authenticated_admin() {
     })
     .await;
 
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     for path in [
@@ -559,10 +560,10 @@ async fn referer_admin_pages_render_for_an_authenticated_admin() {
 async fn referer_admin_pages_require_auth() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -581,7 +582,7 @@ async fn referer_admin_pages_require_auth() {
         "/logs/referers/stats",
     ] {
         let resp = client
-            .get(format!("http://127.0.0.1:{}{}", ngx.admin_port, path))
+            .get(format!("http://127.0.0.1:{}{}", front.admin_port, path))
             .send()
             .await
             .expect("GET admin page");
@@ -613,10 +614,10 @@ async fn referer_admin_pages_require_auth() {
 async fn referer_sse_stream_requires_auth() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -624,7 +625,7 @@ async fn referer_sse_stream_requires_auth() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let addr = format!("127.0.0.1:{}", front.admin_port);
     let mut stream = timeout(
         Duration::from_secs(5),
         tokio::net::TcpStream::connect(&addr),
@@ -649,8 +650,8 @@ async fn referer_sse_stream_requires_auth() {
     assert_eq!(
         status,
         401,
-        "expected 401 Unauthorized, got {status}. body={text:?}\nngx log:\n{}",
-        ngx.log_string()
+        "expected 401 Unauthorized, got {status}. body={text:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         !text.contains("text/event-stream"),
@@ -672,10 +673,10 @@ async fn referer_sse_stream_requires_auth() {
 async fn referer_sse_streams_live_entry() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "web", &format!("http://{backend_addr}"));
             seed_domain(&conn, "example.test", "web");
@@ -685,11 +686,11 @@ async fn referer_sse_streams_live_entry() {
 
     // The SSE endpoint is admin-only — the raw session cookie goes
     // straight onto the wire (see `harness::admin_session_cookie`).
-    let session_cookie = admin_session_cookie(&ngx).await;
+    let session_cookie = admin_session_cookie(&front).await;
 
     // Open the stream first, so the request below lands on the live
     // tail rather than in the replay snapshot.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let within = Duration::from_secs(3);
     let sse_cookie = session_cookie.clone();
     let sse_task = tokio::spawn(async move {
@@ -706,7 +707,7 @@ async fn referer_sse_streams_live_entry() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let (status, _) = raw_request_with_headers(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "example.test",
         "GET",
         "/pricing",
@@ -723,8 +724,8 @@ async fn referer_sse_streams_live_entry() {
     assert!(
         !frames.is_empty(),
         "expected at least one SSE data frame, got 0. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
 
     let entry = frames
@@ -739,8 +740,8 @@ async fn referer_sse_streams_live_entry() {
         })
         .unwrap_or_else(|| {
             panic!(
-                "no SSE frame for the external referral. frames={frames:?}\nngx log:\n{}",
-                ngx.log_string()
+                "no SSE frame for the external referral. frames={frames:?}\nfront log:\n{}",
+                front.log_string()
             )
         });
 

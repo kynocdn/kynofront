@@ -1,7 +1,7 @@
 //! Tunnel path integration tests.
 //!
 //! These tests exercise the **tunnel path through the proxy**
-//! end-to-end: ngx routes a request whose `site.backend` has a
+//! end-to-end: front routes a request whose `site.backend` has a
 //! `tun_name:` prefix, opens a tunnel byte stream to the live tun
 //! session, the tun dials the backend and copies the bytes, and the
 //! response travels back the same way.
@@ -16,7 +16,7 @@
 
 use std::time::Duration;
 
-use pangolin_core::proxy::strip_hop_by_hop_headers;
+use kyno_core::proxy::strip_hop_by_hop_headers;
 use pangolin_tun::{
     bearer_token, compute_ws_accept, decode_connect, decode_connect_reply, encode_connect,
     encode_connect_reply, generate_ws_key,

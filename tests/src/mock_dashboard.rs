@@ -24,8 +24,8 @@ use std::time::Duration;
 use api::protocol::canonical::{NONCE_TTL_SECS, is_in_window, is_valid_nonce};
 use api::protocol::error::{ApiError, codes, error_body};
 use api::protocol::signature::{
-    HEADER_ACCESS_TOKEN, HEADER_AUTHORIZATION, HEADER_DASHBOARD_NONCE, HEADER_DASHBOARD_SIG,
-    HEADER_DASHBOARD_TS, HEADER_NODE_NONCE, HEADER_NODE_TS,
+    HEADER_ACCESS_TOKEN, HEADER_AUTHORIZATION, HEADER_DASH_NONCE, HEADER_DASH_SIG, HEADER_DASH_TS,
+    HEADER_NODE_NONCE, HEADER_NODE_TS,
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -629,7 +629,7 @@ async fn result(state: Arc<MockState>, req: hyper::Request<Incoming>) -> hyper::
 
     // The dashboard refuses a result bigger than the limit — the
     // same limit the inbound API put on a request body.
-    if body.len() > ngx::console_client::MAX_REPORT_BYTES {
+    if body.len() > front::console_client::MAX_REPORT_BYTES {
         return hyper::Response::builder()
             .status(413)
             .body(BoxBody::new(Full::new(Bytes::from_static(
@@ -986,15 +986,15 @@ fn handshake_headers(
 
     let mut headers = hyper::HeaderMap::new();
     headers.insert(
-        HEADER_DASHBOARD_TS,
+        HEADER_DASH_TS,
         ts.to_string().parse().expect("the header value is valid"),
     );
     headers.insert(
-        HEADER_DASHBOARD_NONCE,
+        HEADER_DASH_NONCE,
         nonce.parse().expect("the header value is valid"),
     );
     headers.insert(
-        HEADER_DASHBOARD_SIG,
+        HEADER_DASH_SIG,
         signature.parse().expect("the header value is valid"),
     );
     headers

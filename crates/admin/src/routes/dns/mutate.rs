@@ -10,7 +10,7 @@ use bytes::Bytes;
 use http::Response;
 use http_body_util::Full;
 
-use pangolin_core::DnsProviderKind;
+use kyno_core::DnsProviderKind;
 
 use crate::{App, redirect_response};
 
@@ -33,7 +33,7 @@ pub struct DnsProviderForm {
 
 /// Parse and validate a DNS provider form.
 ///
-/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
+/// The same parser serves the HTML form and the KynoDash-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same message.
 ///
@@ -45,7 +45,7 @@ pub struct DnsProviderForm {
 pub fn parse_dns_provider_form(
     params: &HashMap<String, String>,
     name: &str,
-    existing: Option<&pangolin_core::types::DnsProvider>,
+    existing: Option<&kyno_core::types::DnsProvider>,
     lang: Lang,
 ) -> Result<DnsProviderForm, String> {
     // The name is the primary key, so it is only checked when the row
@@ -99,15 +99,13 @@ pub async fn handle_create(
     let taken = {
         // The read runs on the blocking pool (issue #254).
         let key = name.clone();
-        app.with_db_or(
-            move |db| match pangolin_core::db::get_dns_provider(db, &key) {
-                Ok(row) => row.is_some(),
-                Err(e) => {
-                    log::warn!("dns: the provider '{key}' could not be read: {e}");
-                    false
-                }
-            },
-        )
+        app.with_db_or(move |db| match kyno_core::db::get_dns_provider(db, &key) {
+            Ok(row) => row.is_some(),
+            Err(e) => {
+                log::warn!("dns: the provider '{key}' could not be read: {e}");
+                false
+            }
+        })
         .await
     };
     if taken {
@@ -123,7 +121,7 @@ pub async fn handle_create(
     };
 
     let now = chrono::Utc::now();
-    let p = pangolin_core::types::DnsProvider {
+    let p = kyno_core::types::DnsProvider {
         name: parsed.name,
         kind: parsed.kind,
         enabled: parsed.enabled,
@@ -135,7 +133,7 @@ pub async fn handle_create(
     // refuses a name that is taken, so the name is decided by the
     // database and not by the read above.
     let result = app
-        .with_db_res(move |db| pangolin_core::db::create_dns_provider(db, &p))
+        .with_db_res(move |db| kyno_core::db::create_dns_provider(db, &p))
         .await;
     match result {
         Ok(true) => {
@@ -166,7 +164,7 @@ pub async fn handle_update(
     let existing = {
         // The read runs on the blocking pool (issue #254).
         let key = name.clone();
-        app.with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
+        app.with_db_or(move |db| kyno_core::db::get_dns_provider(db, &key).unwrap_or(None))
             .await
     };
     let Some(existing) = existing else {
@@ -178,7 +176,7 @@ pub async fn handle_update(
         Err(e) => return render_edit_page_with_error(app, &name, &e, csrf, lang).await,
     };
 
-    let updated = pangolin_core::types::DnsProvider {
+    let updated = kyno_core::types::DnsProvider {
         name: parsed.name,
         kind: parsed.kind,
         enabled: parsed.enabled,
@@ -188,7 +186,7 @@ pub async fn handle_update(
     };
     // The write runs on the blocking pool (issue #254).
     let result = app
-        .with_db_res(move |db| pangolin_core::db::upsert_dns_provider(db, &updated))
+        .with_db_res(move |db| kyno_core::db::upsert_dns_provider(db, &updated))
         .await;
     match result {
         Ok(()) => {
@@ -220,7 +218,7 @@ async fn render_edit_page_with_error(
     // not lose what the row already carries.
     let provider = {
         let key = name.to_string();
-        app.with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
+        app.with_db_or(move |db| kyno_core::db::get_dns_provider(db, &key).unwrap_or(None))
             .await
     };
     let Some(provider) = provider else {
@@ -256,7 +254,7 @@ pub async fn handle_test(app: &Arc<App>, body: &[u8], lang: Lang) -> http::Resul
     let existing = if !name.is_empty() {
         // The read runs on the blocking pool (issue #254).
         let key = name.clone();
-        app.with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).ok().flatten())
+        app.with_db_or(move |db| kyno_core::db::get_dns_provider(db, &key).ok().flatten())
             .await
     } else {
         None
@@ -364,7 +362,7 @@ async fn delete_provider_txn(app: &Arc<App>, name: &str) -> anyhow::Result<usize
     // a domain that kept the name of a deleted provider would be
     // picked up by the next provider created under it (issue #432).
     let name = name.to_string();
-    app.with_db_res(move |conn| pangolin_core::db::delete_dns_provider_txn(conn, &name))
+    app.with_db_res(move |conn| kyno_core::db::delete_dns_provider_txn(conn, &name))
         .await
         .map_err(anyhow::Error::from)
 }

@@ -214,11 +214,11 @@ fn two_entries_may_not_share_one_pin_file() {
                   - server: gw1.example.com:9001
                     token: t
                     name: office
-                    pin_path: /var/lib/pangolin-tun/tun.pins
+                    pin_path: /var/lib/kyno-tun/tun.pins
                   - server: gw2.example.com:9001
                     token: t
                     name: office
-                    pin_path: /var/lib/pangolin-tun/tun.pins
+                    pin_path: /var/lib/kyno-tun/tun.pins
             "#;
         let err = TunConfig::from_str(s).unwrap_err().to_string();
         assert!(
@@ -239,11 +239,11 @@ fn two_entries_may_not_share_one_quic_failure_record() {
                   - server: gw1.example.com:9001
                     token: t
                     name: office
-                    quic_failure_path: /var/lib/pangolin-tun/tun.quic-fail
+                    quic_failure_path: /var/lib/kyno-tun/tun.quic-fail
                   - server: gw2.example.com:9001
                     token: t
                     name: office
-                    quic_failure_path: /var/lib/pangolin-tun/tun.quic-fail
+                    quic_failure_path: /var/lib/kyno-tun/tun.quic-fail
             "#;
         let err = TunConfig::from_str(s).unwrap_err().to_string();
         assert!(
@@ -297,7 +297,7 @@ fn two_spellings_of_one_gateway_share_one_lock_and_one_pin_file() {
     second.server = "gw1.example.com:9001".to_string();
 
     assert_eq!(first.lock_key(), second.lock_key());
-    let config_path = Path::new("/etc/pangolin/tun.yml");
+    let config_path = Path::new("/etc/kynofront/tun.yml");
     assert_eq!(
         first.resolved_pin_path(config_path),
         second.resolved_pin_path(config_path)
@@ -363,7 +363,7 @@ fn two_entries_with_the_same_name_derive_different_state_paths() {
                     name: office
             "#;
         let c = TunConfig::from_str(s).unwrap();
-        let config_path = Path::new("/etc/pangolin/tun.yml");
+        let config_path = Path::new("/etc/kynofront/tun.yml");
         let first = c.gateways[0].resolved_pin_path(config_path);
         let second = c.gateways[1].resolved_pin_path(config_path);
         assert_ne!(
@@ -376,7 +376,7 @@ fn two_entries_with_the_same_name_derive_different_state_paths() {
             first.to_string_lossy().contains("office"),
             "the pin file must carry the tun's name: {first:?}"
         );
-        assert_eq!(first.parent(), Some(Path::new("/etc/pangolin")));
+        assert_eq!(first.parent(), Some(Path::new("/etc/kynofront")));
         Ok(())
     });
 }
@@ -397,7 +397,7 @@ fn two_entries_with_the_same_name_derive_different_quic_failure_paths() {
                     name: office
             "#;
         let c = TunConfig::from_str(s).unwrap();
-        let config_path = Path::new("/etc/pangolin/tun.yml");
+        let config_path = Path::new("/etc/kynofront/tun.yml");
         assert_ne!(
             c.gateways[0].resolved_quic_failure_path(config_path),
             c.gateways[1].resolved_quic_failure_path(config_path)
@@ -416,18 +416,18 @@ fn configured_state_paths_win_over_the_derived_ones() {
                   - server: gw1.example.com:9001
                     token: t
                     name: office
-                    pin_path: /var/lib/pangolin-tun/gw1.pins
-                    quic_failure_path: /var/lib/pangolin-tun/gw1.quic-fail
+                    pin_path: /var/lib/kyno-tun/gw1.pins
+                    quic_failure_path: /var/lib/kyno-tun/gw1.quic-fail
             "#;
         let c = TunConfig::from_str(s).unwrap();
-        let config_path = Path::new("/etc/pangolin/tun.yml");
+        let config_path = Path::new("/etc/kynofront/tun.yml");
         assert_eq!(
             c.gateways[0].resolved_pin_path(config_path),
-            PathBuf::from("/var/lib/pangolin-tun/gw1.pins")
+            PathBuf::from("/var/lib/kyno-tun/gw1.pins")
         );
         assert_eq!(
             c.gateways[0].resolved_quic_failure_path(config_path),
-            PathBuf::from("/var/lib/pangolin-tun/gw1.quic-fail")
+            PathBuf::from("/var/lib/kyno-tun/gw1.quic-fail")
         );
         Ok(())
     });
@@ -475,7 +475,7 @@ fn a_long_address_stays_inside_the_file_name_budget() {
         pin_path: None,
         quic_failure_path: None,
     };
-    let config_path = Path::new("/etc/pangolin/tun.yml");
+    let config_path = Path::new("/etc/kynofront/tun.yml");
     let pins = entry.resolved_pin_path(config_path);
     let file_name = pins.file_name().expect("the pin file has a name");
     assert!(
@@ -695,12 +695,12 @@ fn an_absent_lock_directory_falls_back_to_the_platform_default() {
         assert_eq!(c.lock_dir, None);
         let dir = c.resolved_lock_dir();
         if cfg!(windows) {
-            // %LOCALAPPDATA%\Pangolin\lock — the jail cleared
+            // %LOCALAPPDATA%\KynoFront\lock — the jail cleared
             // LOCALAPPDATA, so the temporary directory stands in.
             // `ends_with` matches whole path components, so the
             // two are compared as one path.
             assert!(
-                dir.ends_with(Path::new("Pangolin").join("lock")),
+                dir.ends_with(Path::new("KynoFront").join("lock")),
                 "unexpected default lock directory: {}",
                 dir.display()
             );
@@ -740,12 +740,12 @@ fn a_configured_lock_directory_wins_over_the_default() {
                   - server: gateway.local:8080
                     token: t
                     name: office
-                lock_dir: /var/lib/pangolin-tun/lock
+                lock_dir: /var/lib/kyno-tun/lock
             "#;
         let c = TunConfig::from_str(s).unwrap();
         assert_eq!(
             c.resolved_lock_dir(),
-            PathBuf::from("/var/lib/pangolin-tun/lock")
+            PathBuf::from("/var/lib/kyno-tun/lock")
         );
         Ok(())
     });
@@ -762,14 +762,14 @@ fn the_lock_directory_is_reachable_through_the_env_override() {
                     token: t
                     name: office
             "#;
-        jail.set_env("TUN_LOCK_DIR", "/var/run/pangolin");
+        jail.set_env("TUN_LOCK_DIR", "/var/run/kynofront");
         let c = TunConfig::from_str(s).unwrap();
-        assert_eq!(c.resolved_lock_dir(), PathBuf::from("/var/run/pangolin"));
+        assert_eq!(c.resolved_lock_dir(), PathBuf::from("/var/run/kynofront"));
         Ok(())
     });
 }
 
-/// The configuration template the `pangolin-tun` package installs
+/// The configuration template the `kyno-tun` package installs
 /// has to parse with the real loader.
 ///
 /// The package ships this file as a conffile, and the tunnel node
@@ -802,15 +802,15 @@ fn the_packaged_config_template_parses_with_the_real_loader() {
         assert_eq!(c.gateways[0].transport, TransportSelector::Auto);
         // The pin file and the QUIC-failure record have to live
         // under /var/lib: the derived path would put them next to
-        // the configuration file in /etc/pangolin, which the
+        // the configuration file in /etc/kynofront, which the
         // service user cannot write to.
         assert_eq!(
-            c.gateways[0].resolved_pin_path(Path::new("/etc/pangolin/tun.yml")),
-            PathBuf::from("/var/lib/pangolin-tun/tun.pins")
+            c.gateways[0].resolved_pin_path(Path::new("/etc/kynofront/tun.yml")),
+            PathBuf::from("/var/lib/kyno-tun/tun.pins")
         );
         assert_eq!(
-            c.gateways[0].resolved_quic_failure_path(Path::new("/etc/pangolin/tun.yml")),
-            PathBuf::from("/var/lib/pangolin-tun/tun.quic-fail")
+            c.gateways[0].resolved_quic_failure_path(Path::new("/etc/kynofront/tun.yml")),
+            PathBuf::from("/var/lib/kyno-tun/tun.quic-fail")
         );
         Ok(())
     });
@@ -846,7 +846,7 @@ fn parse_full_yaml() {
 
                 log:
                   level: debug
-                  file: "/var/log/pangolin-tun.log"
+                  file: "/var/log/kyno-tun.log"
             "#;
         // Env override beats the file value: the whole gateway
         // list is overridden by TUN_GATEWAYS. `jail.set_env` is
@@ -861,7 +861,7 @@ fn parse_full_yaml() {
         assert_eq!(c.gateways[0].token, "injected-token");
         assert_eq!(c.gateways[0].name, "home");
         assert_eq!(c.log.level, "debug");
-        assert_eq!(c.log.file, "/var/log/pangolin-tun.log");
+        assert_eq!(c.log.file, "/var/log/kyno-tun.log");
         Ok(())
     });
 }
@@ -884,7 +884,7 @@ fn a_leftover_tls_section_is_ignored() {
                     name: home
                     tls:
                       verify: true
-                      ca_file: /etc/pangolin/ca.pem
+                      ca_file: /etc/kynofront/ca.pem
             "#;
         let c = TunConfig::from_str(s).unwrap();
         assert_eq!(c.gateways[0].server, "gateway.example.com:9443");

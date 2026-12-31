@@ -1,5 +1,5 @@
 //! Admin /api/system/config e2e tests — DB-backed singleton
-//! (fix-client-ip) read/update via real pangolin-ngx binary.
+//! (fix-client-ip) read/update via real kyno-front binary.
 //!
 //! Covers the full HTTP surface of the system config endpoint:
 //! - GET returns the default seeded values
@@ -7,26 +7,26 @@
 //!   and a follow-up GET reflects the new values
 //! - POST validation rejects invalid modes and invalid first-level
 //!   header names with 4xx
-//! - POST pgl_headers_enabled=false is persisted
+//! - POST kyno_headers_enabled=false is persisted
 //! - CSRF is enforced globally; POST without a valid token is 403
 //!
-//! Prerequisite: `make build` (or `cargo build --release -p ngx -p tun`).
+//! Prerequisite: `make build` (or `cargo build --release -p front -p tun`).
 
 use crate::admin_harness::AdminClient;
-use crate::harness::{NgxProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, init_kynofront_db};
 
-async fn start_ngx() -> NgxProcess {
-    NgxProcess::start(init_pangolin_db).await
+async fn start_front() -> FrontProcess {
+    FrontProcess::start(init_kynofront_db).await
 }
 
 // ── §1 — Unauthenticated GET redirects to /login ────────────────────────────
 
 #[tokio::test]
 async fn system_config_unauth_redirects_to_login() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = AdminClient::build_http_client();
     let resp = client
-        .get(&format!("{}/api/system/config", ngx.admin_url("")))
+        .get(&format!("{}/api/system/config", front.admin_url("")))
         .send()
         .await
         .unwrap();
@@ -50,8 +50,8 @@ async fn system_config_unauth_redirects_to_login() {
 
 #[tokio::test]
 async fn system_config_get_returns_defaults() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/api/system/config").await.unwrap();
@@ -59,11 +59,11 @@ async fn system_config_get_returns_defaults() {
     let body: serde_json::Value = resp.json().await.unwrap();
 
     // V7 seeds the row with provider='direct'. The gateway
-    // header knobs keep their documented defaults: the `P-*`
+    // header knobs keep their documented defaults: the `Kyno-*`
     // headers are enabled, the three first-level header keys are
     // unset (they are irrelevant in direct mode).
     assert_eq!(body["provider"], serde_json::json!("direct"));
-    assert_eq!(body["pgl_headers_enabled"], serde_json::json!(true));
+    assert_eq!(body["kyno_headers_enabled"], serde_json::json!(true));
     // V8 seeds `client_ip_header` from the first entry of the old
     // `trusted_headers` list — `X-Real-IP` when the list was empty
     // (the pre-migration default for `custom_lb` mode).
@@ -82,8 +82,8 @@ async fn system_config_get_returns_defaults() {
 
 #[tokio::test]
 async fn system_config_post_updates_and_reloads() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // Fetch CSRF from the dashboard (any authenticated page works).
@@ -118,8 +118,8 @@ async fn system_config_post_updates_and_reloads() {
 // ── §4 — POST custom_lb with a configured header key updates ─────────────────
 #[tokio::test]
 async fn system_config_post_custom_lb_with_headers() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -163,8 +163,8 @@ async fn system_config_post_custom_lb_without_headers_accepted() {
     // An unconfigured key is valid: the matching value is simply
     // empty. The old `trusted_headers` list was mandatory in this
     // mode; the per-value keys are not (issue #115).
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -198,8 +198,8 @@ async fn system_config_post_custom_lb_without_headers_accepted() {
 // ── §5b — POST with an invalid header name is rejected ──────────────────────
 #[tokio::test]
 async fn system_config_post_invalid_header_name_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -243,11 +243,11 @@ async fn system_config_post_invalid_header_name_rejected() {
     assert_eq!(body["client_ip_header"], serde_json::json!("X-Real-IP"));
 }
 
-// ── §5c — POST pgl_headers_enabled=false is persisted ───────────────────────
+// ── §5c — POST kyno_headers_enabled=false is persisted ───────────────────────
 #[tokio::test]
 async fn system_config_post_disables_gateway_headers() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -259,7 +259,7 @@ async fn system_config_post_disables_gateway_headers() {
             "/api/system/config",
             &[
                 ("provider", "direct"),
-                ("pgl_headers_enabled", "false"),
+                ("kyno_headers_enabled", "false"),
                 ("_csrf", &csrf),
             ],
         )
@@ -274,15 +274,15 @@ async fn system_config_post_disables_gateway_headers() {
         .json()
         .await
         .unwrap();
-    assert_eq!(body["pgl_headers_enabled"], serde_json::json!(false));
+    assert_eq!(body["kyno_headers_enabled"], serde_json::json!(false));
 }
 
 // ── §6 — POST invalid mode is rejected ──────────────────────────────────────
 
 #[tokio::test]
 async fn system_config_post_invalid_mode_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -317,8 +317,8 @@ async fn system_config_post_invalid_mode_rejected() {
 
 #[tokio::test]
 async fn system_config_post_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client

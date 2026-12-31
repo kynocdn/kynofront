@@ -1,4 +1,4 @@
-// assets/app.js — Pangolin admin UI client runtime.
+// assets/app.js — KynoFront admin UI client runtime.
 //
 // Single bundle loaded once from base.html with defer and ?v=<hash>.
 // Provides all interactive behaviour for the admin panels:
@@ -7,7 +7,7 @@
 //   - sidebar collapse (data-nav-collapse → icon rail at lg)
 //   - nav sections (data-nav-section → one open group at a time)
 //   - DNS provider kind radiogroup → toggles [data-kind-panel] visibility
-//   - KynoCDN Console switch (data-console-toggle → [data-console-off])
+//   - KynoDash switch (data-console-toggle → [data-console-off])
 //   - secret-field show/hide (data-toggle-password=<input id>)
 //   - secret-field mask/replace (data-show-replace, data-show-mask)
 //   - DNS provider Test connection (data-test-connection → /admin/dns/test)
@@ -26,9 +26,9 @@
   // ── Interface language ─────────────────────────────────────────────────
   // The catalog the server rendered for the current language. Every
   // page that loads this script extends the base layout, which writes
-  // the dictionary into `window.__PANGOLIN_I18N`; the empty object is
+  // the dictionary into `window.__KYNO_FRONT_I18N`; the empty object is
   // only a guard for a page that does not.
-  const I18N = window.__PANGOLIN_I18N || {};
+  const I18N = window.__KYNO_FRONT_I18N || {};
 
   // ── Language switcher ──────────────────────────────────────────────────
   // The switcher's forms carry a hidden `next` field. Filling it with
@@ -120,7 +120,7 @@
   // stays collapsed. Below the breakpoint the overlay drawer is
   // always the full panel: a collapsed drawer would hide the labels
   // the operator opened it to read.
-  const NAV_COLLAPSE_KEY = 'pangolin.nav.collapsed';
+  const NAV_COLLAPSE_KEY = 'kynofront.nav.collapsed';
 
   function navCollapseButton() {
     return document.querySelector('[data-nav-collapse]');
@@ -276,10 +276,10 @@
   });
   syncKindPanels();
 
-  // ── KynoCDN Console switch ──────────────────────────────────────────
+  // ── KynoDash switch ──────────────────────────────────────────
   // The node identity and the reconnect button only work while the
   // console is enabled: a node with the console off does not dial at
-  // all (crates/ngx/src/console_client.rs).
+  // all (crates/front/src/console_client.rs).
   function syncConsoleControls() {
     const toggle = document.querySelector('[data-console-toggle]');
     if (!toggle) return;
@@ -922,7 +922,7 @@
   // code below only writes text into the placeholders and toggles
   // their visibility.
 
-  const ASN_CACHE_KEY = 'pangolin-asn-cache-v1';
+  const ASN_CACHE_KEY = 'kynofront-asn-cache-v1';
   // A successful answer is reused for a day.
   const ASN_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
   // A failure is remembered for five minutes. The entry is *not* a

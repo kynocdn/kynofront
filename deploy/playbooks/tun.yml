@@ -1,5 +1,5 @@
 ---
-- name: Deploy Pangolin tun (Tunnel Client)
+- name: Deploy KynoFront tun (Tunnel Client)
   hosts: tun
   become: true
   environment:
@@ -7,7 +7,7 @@
 
   # Bridge from `.env` (sourced by the Makefile via `set -a; . .env;
   # set +a`) to the lowercase `tun_*` names that this role's Jinja2
-  # templates expect. See deploy/playbooks/ngx.yml for the full
+  # templates expect. See deploy/playbooks/front.yml for the full
   # rationale — the same pattern, smaller surface.
   vars:
     tun_server: "{{ lookup('env', 'TUN_SERVER') | default('localhost:9001', true) }}"
@@ -15,7 +15,7 @@
     tun_name: "{{ lookup('env', 'TUN_NAME') | default('local', true) }}"
     tun_log_level: "{{ lookup('env', 'TUN_LOG__LEVEL') | default('info', true) }}"
 
-    # Whether the role re-renders `/usr/local/pangolin/tun.yml`.
+    # Whether the role re-renders `/usr/local/kynofront/tun.yml`.
     # `make play-tun` passes `-e tun_config_upload=false` when
     # `PLAY_TUN_CONFIG=skip`; extra vars beat play vars, so the
     # Makefile's value always wins. The default keeps the behaviour of

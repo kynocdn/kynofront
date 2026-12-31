@@ -11,14 +11,14 @@
 //! - POST /settings with bad mode → re-render with inline error
 //! - POST without CSRF → 403
 //!
-//! Prerequisite: `make build` (or `cargo build --release -p ngx -p tun`).
+//! Prerequisite: `make build` (or `cargo build --release -p front -p tun`).
 
 use crate::admin_harness::AdminClient;
-use crate::harness::{NgxProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, init_kynofront_db};
 use scraper::{Html, Selector};
 
-async fn start_ngx() -> NgxProcess {
-    NgxProcess::start(init_pangolin_db).await
+async fn start_front() -> FrontProcess {
+    FrontProcess::start(init_kynofront_db).await
 }
 
 /// The value of one column of the `api_config` singleton, once the
@@ -30,10 +30,10 @@ async fn start_ngx() -> NgxProcess {
 /// The helper waits for the row instead.
 ///
 /// The column name comes from the test itself, never from a request.
-async fn api_config_column(ngx: &NgxProcess, column: &str) -> String {
+async fn api_config_column(front: &FrontProcess, column: &str) -> String {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let row = rusqlite::Connection::open(ngx.db_path())
+        let row = rusqlite::Connection::open(front.db_path())
             .ok()
             .and_then(|conn| {
                 conn.query_row(
@@ -85,10 +85,10 @@ fn panel_is_hidden(body: &str, panel: &str) -> bool {
 
 #[tokio::test]
 async fn settings_unauth_redirects_to_login() {
-    let ngx = start_ngx().await;
+    let front = start_front().await;
     let client = AdminClient::build_http_client();
     let resp = client
-        .get(&ngx.admin_url("/settings"))
+        .get(&front.admin_url("/settings"))
         .send()
         .await
         .unwrap();
@@ -112,8 +112,8 @@ async fn settings_unauth_redirects_to_login() {
 
 #[tokio::test]
 async fn settings_get_renders_with_defaults() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/settings").await.unwrap();
@@ -139,8 +139,8 @@ async fn settings_get_renders_with_defaults() {
     // The gateway-header switch and the three first-level header
     // inputs are always visible (issue #115).
     assert!(
-        body.contains(r#"name="pgl_headers_enabled""#),
-        "pgl_headers_enabled input missing"
+        body.contains(r#"name="kyno_headers_enabled""#),
+        "kyno_headers_enabled input missing"
     );
     for field in [
         "client_ip_header",
@@ -163,8 +163,8 @@ async fn settings_get_renders_with_defaults() {
 
 #[tokio::test]
 async fn settings_post_cloudflare_round_trip() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -196,8 +196,8 @@ async fn settings_post_custom_lb_without_headers_accepted() {
     // An unconfigured first-level header key is valid — the matching
     // value is simply empty (issue #115). The old `trusted_headers`
     // list was mandatory in this mode.
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -226,8 +226,8 @@ async fn settings_post_custom_lb_without_headers_accepted() {
 // ── §4b — POST with an invalid header name is rejected ──────────────────────
 #[tokio::test]
 async fn settings_post_invalid_header_name_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -273,8 +273,8 @@ async fn settings_post_invalid_header_name_rejected() {
 
 #[tokio::test]
 async fn settings_post_invalid_mode_rejected() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -306,8 +306,8 @@ async fn settings_post_invalid_mode_rejected() {
 
 #[tokio::test]
 async fn settings_post_no_csrf_forbidden() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client
@@ -330,12 +330,12 @@ async fn settings_post_no_csrf_forbidden() {
 // ── §7 — The IP reputation settings (issue #141) ───────────────────────────
 //
 // The reputation configuration lives in the database, not in
-// `ngx.yml`, and is edited from its own form on the settings page.
+// `front.yml`, and is edited from its own form on the settings page.
 
 #[tokio::test]
 async fn settings_page_renders_the_reputation_form() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
@@ -386,8 +386,8 @@ async fn settings_page_renders_the_reputation_form() {
 
 #[tokio::test]
 async fn settings_post_reputation_saves_the_row_without_echoing_the_key() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -413,7 +413,7 @@ async fn settings_post_reputation_saves_the_row_without_echoing_the_key() {
     );
 
     // The row carries the new settings.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let enabled: i64 = conn
         .query_row("SELECT enabled FROM badbots_config WHERE id = 1", [], |r| {
             r.get(0)
@@ -454,8 +454,8 @@ async fn settings_post_reputation_rejects_a_bad_policy_inline() {
     // A failure re-renders the settings page with the message inline
     // — not a standalone error page — so the operator sees it where
     // they were.
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -503,7 +503,7 @@ async fn settings_post_reputation_rejects_a_bad_policy_inline() {
     );
 
     // The row is unchanged — a rejected form never writes.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let policy: String = conn
         .query_row(
             "SELECT evidence_policy FROM badbots_config WHERE id = 1",
@@ -517,7 +517,7 @@ async fn settings_post_reputation_rejects_a_bad_policy_inline() {
 // ── The dashboard card (issue #185, reworked by issue #262) ───────────────
 //
 // The dashboard channel's settings live in the database, not in
-// `ngx.yml`: the operator sets the bearer token and the console API from
+// `front.yml`: the operator sets the bearer token and the console API from
 // this card, and the change takes effect without a restart.
 
 /// The settings page shows the dashboard card: the node id (the
@@ -525,8 +525,8 @@ async fn settings_post_reputation_rejects_a_bad_policy_inline() {
 /// fingerprint of the dashboard key (issue #364).
 #[tokio::test]
 async fn settings_page_renders_the_dashboard_card() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
@@ -567,7 +567,7 @@ async fn settings_page_renders_the_dashboard_card() {
         "the node id must be shown"
     );
     assert!(
-        body.contains(&pangolin_core::node_id()),
+        body.contains(&kyno_core::node_id()),
         "the node id must be the hostname: {body}"
     );
     // The fingerprint of the key the node trusts is gone from the page.
@@ -590,8 +590,8 @@ async fn settings_page_renders_the_dashboard_card() {
 /// (issue #368).
 #[tokio::test]
 async fn the_node_id_is_not_an_editable_field() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -626,15 +626,15 @@ async fn the_node_id_is_not_an_editable_field() {
 /// (issue #368).
 #[tokio::test]
 async fn the_console_status_fragment_marks_its_own_answer() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/api/settings/dashboard/status").await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     assert_eq!(
         resp.headers()
-            .get("X-Pangolin-Fragment")
+            .get("Kyno-Fragment")
             .and_then(|v| v.to_str().ok()),
         Some("dashboard-status"),
         "the fragment must mark its own answer"
@@ -667,8 +667,8 @@ fn has_ancestor(element: &scraper::ElementRef<'_>, testid: &str) -> bool {
 /// console and the node's own identity (issue #423, R1).
 #[tokio::test]
 async fn the_console_panel_groups_the_connection_and_the_identity() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -715,8 +715,8 @@ async fn the_console_panel_groups_the_connection_and_the_identity() {
 /// field for it.
 #[tokio::test]
 async fn the_dashboard_panel_shows_the_generated_node_key() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -734,7 +734,7 @@ async fn the_dashboard_panel_shows_the_generated_node_key() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let node_key: String = conn
         .query_row("SELECT node_key FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
@@ -780,8 +780,8 @@ async fn the_dashboard_panel_shows_the_generated_node_key() {
 /// on its first request, so it is refused at the door.
 #[tokio::test]
 async fn settings_post_dashboard_refuses_a_credential_that_cannot_travel_in_a_header() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -803,7 +803,7 @@ async fn settings_post_dashboard_refuses_a_credential_that_cannot_travel_in_a_he
     );
 
     // Nothing was written.
-    let token = api_config_column(&ngx, "access_token").await;
+    let token = api_config_column(&front, "access_token").await;
     assert_eq!(token, "", "a refused form must not write");
 }
 
@@ -815,8 +815,8 @@ async fn settings_post_dashboard_refuses_a_credential_that_cannot_travel_in_a_he
 /// down in `docs/apis/dash.md` instead of being forbidden here.
 #[tokio::test]
 async fn settings_post_dashboard_accepts_a_plain_http_dashboard_address() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -839,7 +839,7 @@ async fn settings_post_dashboard_accepts_a_plain_http_dashboard_address() {
         "a plain-HTTP address is accepted"
     );
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let console_api: String = conn
         .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
@@ -851,8 +851,8 @@ async fn settings_post_dashboard_accepts_a_plain_http_dashboard_address() {
 /// A dashboard address that does not speak http or https is refused.
 #[tokio::test]
 async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The address the row carries **before** the refused save. A
@@ -861,7 +861,7 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
     // gateway's console service on the first boot, in parallel with
     // the admin listener — so the test waits for it instead of
     // reading a row that may not be there yet.
-    let before = api_config_column(&ngx, "console_api").await;
+    let before = api_config_column(&front, "console_api").await;
     assert_eq!(
         before, "https://dash.kynocdn.com/api/v1/",
         "a fresh row carries the built-in console address"
@@ -890,7 +890,7 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
 
     // Nothing was written: the column still carries the address it
     // held before the refused save.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let console_api: String = conn
         .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
@@ -905,8 +905,8 @@ async fn settings_post_dashboard_refuses_an_unsupported_dashboard_scheme() {
 /// issue #366, issue #368).
 #[tokio::test]
 async fn settings_post_dashboard_saves_the_row_and_shows_the_credentials_back() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -937,7 +937,7 @@ async fn settings_post_dashboard_saves_the_row_and_shows_the_credentials_back() 
 
     // The row carries the new settings — and a node key the gateway
     // made up, because the operator cannot type one.
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let (node_key, access_token, console_api): (String, String, String) = conn
         .query_row(
             "SELECT node_key, access_token, console_api FROM api_config WHERE id = 1",
@@ -1012,8 +1012,8 @@ async fn settings_post_dashboard_saves_the_row_and_shows_the_credentials_back() 
 /// and leaves the node key alone (issue #364, issue #366).
 #[tokio::test]
 async fn settings_post_dashboard_clears_the_access_token_when_the_field_is_empty() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1034,7 +1034,7 @@ async fn settings_post_dashboard_clears_the_access_token_when_the_field_is_empty
 
     // The save generated the node key.
     let generated = {
-        let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+        let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
         let node_key: String = conn
             .query_row("SELECT node_key FROM api_config WHERE id = 1", [], |r| {
                 r.get(0)
@@ -1061,7 +1061,7 @@ async fn settings_post_dashboard_clears_the_access_token_when_the_field_is_empty
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let (node_key, access_token): (String, String) = conn
         .query_row(
             "SELECT node_key, access_token FROM api_config WHERE id = 1",
@@ -1082,8 +1082,8 @@ async fn settings_post_dashboard_clears_the_access_token_when_the_field_is_empty
 /// A form that does not mention the credentials at all keeps them.
 #[tokio::test]
 async fn settings_post_dashboard_keeps_the_credentials_when_the_fields_are_absent() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1102,7 +1102,7 @@ async fn settings_post_dashboard_keeps_the_credentials_when_the_fields_are_absen
 
     // The save generated the node key.
     let generated = {
-        let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+        let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
         let node_key: String = conn
             .query_row("SELECT node_key FROM api_config WHERE id = 1", [], |r| {
                 r.get(0)
@@ -1122,7 +1122,7 @@ async fn settings_post_dashboard_keeps_the_credentials_when_the_fields_are_absen
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let (node_key, access_token): (String, String) = conn
         .query_row(
             "SELECT node_key, access_token FROM api_config WHERE id = 1",
@@ -1144,8 +1144,8 @@ async fn settings_post_dashboard_keeps_the_credentials_when_the_fields_are_absen
 /// the form encoding's "space" (issue #364).
 #[tokio::test]
 async fn settings_post_dashboard_keeps_a_plus_in_the_access_token() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1160,7 +1160,7 @@ async fn settings_post_dashboard_keeps_a_plus_in_the_access_token() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let token: String = conn
         .query_row(
             "SELECT access_token FROM api_config WHERE id = 1",
@@ -1175,8 +1175,8 @@ async fn settings_post_dashboard_keeps_a_plus_in_the_access_token() {
 /// (issue #423, R6).
 #[tokio::test]
 async fn settings_post_dashboard_writes_the_default_console_api_back() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1213,7 +1213,7 @@ async fn settings_post_dashboard_writes_the_default_console_api_back() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let console_api: String = conn
         .query_row("SELECT console_api FROM api_config WHERE id = 1", [], |r| {
             r.get(0)
@@ -1221,13 +1221,13 @@ async fn settings_post_dashboard_writes_the_default_console_api_back() {
         .expect("the row exists");
     assert_eq!(
         console_api,
-        pangolin_core::db::DEFAULT_CONSOLE_API,
+        kyno_core::db::DEFAULT_CONSOLE_API,
         "an empty field must write the built-in default back, not an empty column"
     );
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
     assert!(
-        body.contains(pangolin_core::db::DEFAULT_CONSOLE_API),
+        body.contains(kyno_core::db::DEFAULT_CONSOLE_API),
         "the built-in default must be shown: {body}"
     );
 }
@@ -1241,8 +1241,8 @@ async fn settings_post_dashboard_writes_the_default_console_api_back() {
 
 #[tokio::test]
 async fn the_settings_page_shows_the_two_versions_and_the_overwrite_notice() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
@@ -1272,8 +1272,8 @@ async fn the_settings_page_shows_the_two_versions_and_the_overwrite_notice() {
 async fn a_synchronised_configuration_shows_no_overwrite_notice() {
     // The row is seeded as the dashboard left it: the two counters
     // are equal, so nothing is going to be overwritten.
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = rusqlite::Connection::open(db_path).expect("open db");
         conn.execute(
             "UPDATE system_config SET revision = 3, synced_revision = 3 WHERE id = 1",
@@ -1287,7 +1287,7 @@ async fn a_synchronised_configuration_shows_no_overwrite_notice() {
         .expect("seed the counters");
     })
     .await;
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
@@ -1307,8 +1307,8 @@ async fn a_synchronised_configuration_shows_no_overwrite_notice() {
 
 #[tokio::test]
 async fn a_local_change_moves_the_revision_and_keeps_the_drift_notice() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1324,14 +1324,14 @@ async fn a_local_change_moves_the_revision_and_keeps_the_drift_notice() {
                 ("_csrf", &csrf),
                 ("provider", "cloudflare"),
                 ("origin_guard_enabled", "false"),
-                ("pgl_headers_enabled", "true"),
+                ("kyno_headers_enabled", "true"),
             ],
         )
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 302);
 
-    let conn = rusqlite::Connection::open(ngx.db_path()).expect("open db");
+    let conn = rusqlite::Connection::open(front.db_path()).expect("open db");
     let (revision, synced_revision): (i64, i64) = conn
         .query_row(
             "SELECT revision, synced_revision FROM system_config WHERE id = 1",
@@ -1364,8 +1364,8 @@ async fn a_local_change_moves_the_revision_and_keeps_the_drift_notice() {
 /// one is open.
 #[tokio::test]
 async fn settings_renders_every_panel_and_the_tab_decides_which_one_is_open() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client.get("/settings").await.unwrap().text().await.unwrap();
@@ -1394,8 +1394,8 @@ async fn settings_renders_every_panel_and_the_tab_decides_which_one_is_open() {
 /// A deep link opens the panel it names.
 #[tokio::test]
 async fn settings_deep_link_opens_the_panel_it_names() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -1424,8 +1424,8 @@ async fn settings_deep_link_opens_the_panel_it_names() {
 /// An unknown tab falls back to the gateway panel.
 #[tokio::test]
 async fn settings_falls_back_to_the_gateway_panel_for_an_unknown_tab() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let body = client
@@ -1444,8 +1444,8 @@ async fn settings_falls_back_to_the_gateway_panel_for_an_unknown_tab() {
 /// on.
 #[tokio::test]
 async fn a_successful_save_comes_back_to_the_same_tab() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1502,8 +1502,8 @@ async fn a_successful_save_comes_back_to_the_same_tab() {
 /// and the form writes only the log values (issue #424).
 #[tokio::test]
 async fn the_log_tab_has_its_own_form_and_its_own_values() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     // The tab opens the log panel and hides the other three.
@@ -1599,8 +1599,8 @@ async fn the_log_tab_has_its_own_form_and_its_own_values() {
 /// leaves them alone (issue #424, R2, R4).
 #[tokio::test]
 async fn saving_the_gateway_panel_leaves_the_log_values_alone() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let csrf = client
@@ -1678,8 +1678,8 @@ async fn saving_the_gateway_panel_leaves_the_log_values_alone() {
 /// cached.
 #[tokio::test]
 async fn the_settings_page_is_not_cached() {
-    let ngx = start_ngx().await;
-    let client = AdminClient::new(&ngx);
+    let front = start_front().await;
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
 
     let resp = client.get("/settings").await.unwrap();

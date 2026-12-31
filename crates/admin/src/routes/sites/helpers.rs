@@ -6,7 +6,7 @@
 //!   the individual visible form fields when the hidden `backend` field
 //!   is empty on submit (JS didn't fire, etc.)
 //! - `parse_site_form`    — validate the whole site form and return the
-//!   parsed values (issue #185: the KynoCDN Console-facing JSON API shares
+//!   parsed values (issue #185: the KynoDash-facing JSON API shares
 //!   this parser with the HTML form, so both reject the same inputs
 //!   for the same reasons)
 //!
@@ -15,9 +15,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use pangolin_core::provider::ProviderKey;
-use pangolin_core::ratelimit::RateLimitPolicy;
-use pangolin_core::types::HostMode;
+use kyno_core::provider::ProviderKey;
+use kyno_core::ratelimit::RateLimitPolicy;
+use kyno_core::types::HostMode;
 
 use crate::i18n::Lang;
 use crate::routes::provider::{ParsedProvider, guard_can_be_enabled, parse_site_provider};
@@ -92,8 +92,8 @@ pub fn site_backend_from_form(params: &HashMap<String, String>) -> String {
 ///
 /// Used to re-render the form when a submission is rejected, so the
 /// operator does not lose what they typed.
-pub fn site_prefill(params: &HashMap<String, String>, name: &str) -> pangolin_core::types::Site {
-    pangolin_core::types::Site {
+pub fn site_prefill(params: &HashMap<String, String>, name: &str) -> kyno_core::types::Site {
+    kyno_core::types::Site {
         name: name.to_string(),
         backend: site_backend_from_form(params),
         host_mode: params
@@ -169,7 +169,7 @@ pub struct SiteFormError {
 
 /// Parse and validate a site form.
 ///
-/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
+/// The same parser serves the HTML form and the KynoDash-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same message.
 ///
@@ -256,7 +256,7 @@ pub fn parse_site_form(
             lang.t("sites.error.backend_required").into_owned(),
             Some("backend"),
         ))
-    } else if let Err(e) = pangolin_core::parse::parse_backend(&backend) {
+    } else if let Err(e) = kyno_core::parse::parse_backend(&backend) {
         Some((
             SiteFormSection::Field,
             lang.tf("sites.error.invalid_backend", [("error", e.to_string())]),

@@ -15,10 +15,10 @@ use chrono::Utc;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::ratelimit::{ClientGeo, IpRule, LimitDecision, RateLimitPolicy, RuleKind};
-use pangolin_core::types::{Domain, HostMode, Site};
-use pangolin_core::{App, CertManager};
+use kyno_core::db;
+use kyno_core::ratelimit::{ClientGeo, IpRule, LimitDecision, RateLimitPolicy, RuleKind};
+use kyno_core::types::{Domain, HostMode, Site};
+use kyno_core::{App, CertManager};
 
 fn ip(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
     format!("{a}.{b}.{c}.{d}").parse().unwrap()
@@ -82,7 +82,7 @@ fn make_test_app(dir: &TempDir) -> Arc<App> {
     Arc::new(
         App::new(
             &db_path,
-            pangolin_core::config::Config::default(),
+            kyno_core::config::Config::default(),
             CertManager::default(),
         )
         .unwrap(),
@@ -443,7 +443,7 @@ async fn limiter_exempts_a_verified_known_bot() {
     );
 
     // …while the verified bot is served normally.
-    let identity = pangolin_core::verify_bot(verifier, ua, bot).expect("the seeded CIDR verifies");
+    let identity = kyno_core::verify_bot(verifier, ua, bot).expect("the seeded CIDR verifies");
     assert_eq!(identity.name, "googlebot");
     for _ in 0..5 {
         assert_eq!(
@@ -823,7 +823,7 @@ async fn deleting_a_site_stops_its_policy() {
     let indexes = app.indexes.load_full();
     assert!(indexes.limits.get("a").is_none());
     assert!(
-        pangolin_core::index::lookup_site(&indexes, "a.test").is_none(),
+        kyno_core::index::lookup_site(&indexes, "a.test").is_none(),
         "the domain of a deleted site must not resolve"
     );
 }
@@ -980,7 +980,7 @@ fn policy_map_is_built_for_every_site() {
     let names = vec!["a".to_string(), "b".to_string()];
     let policies: HashMap<String, RateLimitPolicy> = HashMap::new();
     let configs =
-        pangolin_core::ratelimit::build_limit_configs(&names, &policies, &[], &HashMap::new());
+        kyno_core::ratelimit::build_limit_configs(&names, &policies, &[], &HashMap::new());
     assert_eq!(configs.len(), 2);
     assert!(!configs["a"].policy.enabled);
     assert!(!configs["b"].policy.enabled);

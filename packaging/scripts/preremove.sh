@@ -10,7 +10,7 @@
 # rpm's `%preun` with `1`; in both cases the service has to keep
 # running so the new package can take over without an outage.
 #
-# `PANGOLIN_ROOT` prefixes every path the script touches — see
+# `KYNO_FRONT_ROOT` prefixes every path the script touches — see
 # `postinstall.sh`.
 #
 # POSIX `sh`: dpkg runs maintainer scripts with `/bin/sh`, and so does
@@ -18,7 +18,7 @@
 
 set -e
 
-root="${PANGOLIN_ROOT:-}"
+root="${KYNO_FRONT_ROOT:-}"
 
 case "${1:-}" in
     upgrade | failed-upgrade | 1)
@@ -28,7 +28,7 @@ case "${1:-}" in
 esac
 
 say() {
-    echo "pangolin: $*"
+    echo "kynofront: $*"
 }
 
 unit_installed() {
@@ -56,7 +56,7 @@ stop_and_disable() {
     say "stopped and disabled $unit"
 }
 
-stop_and_disable pangolin-ngx.service
-stop_and_disable pangolin-tun.service
+stop_and_disable kyno-front.service
+stop_and_disable kyno-tun.service
 
 exit 0

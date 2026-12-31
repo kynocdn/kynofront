@@ -8,8 +8,8 @@
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::types::Tun;
+use kyno_core::db;
+use kyno_core::types::Tun;
 
 fn fresh() -> (TempDir, Connection) {
     let dir = tempfile::tempdir().expect("tempdir");

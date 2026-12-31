@@ -18,10 +18,10 @@
 //! `esbuild --bundle --minify --outfile=./assets/app.js`, which overwrites
 //! the source with the minified bundle before `cargo build --release`
 //! snapshots it into the binary. The binary always serves `app.js` — no
-//! `app.min.js` file, no `PANGOLIN_ADMIN_JS` switch.
+//! `app.min.js` file, no `KYNO_FRONT_ADMIN_JS` switch.
 //!
-//! [`assets/`]: https://github.com/kynocdn/pangolin/tree/main/assets
-//! [`assets/app.js`]: https://github.com/kynocdn/pangolin/blob/main/assets/app.js
+//! [`assets/`]: https://github.com/kynocdn/kynofront/tree/main/assets
+//! [`assets/app.js`]: https://github.com/kynocdn/kynofront/blob/main/assets/app.js
 //!
 //! ## Hashing
 //!

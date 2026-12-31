@@ -58,6 +58,10 @@ use crate::i18n::tests::{crate_root, files_with_extension};
 /// deliberate decision from an accident — and so an entry that has
 /// stopped being true is obvious.
 const IDENTICAL_OK: &[(&str, &str)] = &[
+    // The product's own name.
+    ("settings.dashboard.console_api", "the product's own name"),
+    ("settings.dashboard.title", "the product's own name"),
+    ("settings.tab.dashboard", "the product's own name"),
     // The product name of the DNS provider.
     ("common.provider.cloudflare.label", "the product's own name"),
     // The product names of the CDN providers — the operator looks the
@@ -131,7 +135,7 @@ const IDENTICAL_OK: &[(&str, &str)] = &[
     // connection with it, and the protocol is spelled the same way in
     // every language.
     ("traffic.conn_websocket", "the protocol's own name"),
-    // The brand lockup beside Pangolin. The operator asked for the
+    // The brand lockup beside KynoFront. The operator asked for the
     // English line "by KynoCDN" in every language.
     ("nav.brand_by", "the brand lockup"),
 ];
@@ -146,15 +150,15 @@ const IDENTICAL_OK: &[(&str, &str)] = &[
 ///
 /// The list holds **literals**, not patterns.  A literal may be
 /// matched as a whole (a whole text node, or a whole attribute
-/// value) or as one word of a text node: "— Pangolin" is allowed
-/// because "Pangolin" is, and "&lt;h1&gt;Forbidden&lt;/h1&gt;" is
+/// value) or as one word of a text node: "— KynoFront" is allowed
+/// because "KynoFront" is, and "&lt;h1&gt;Forbidden&lt;/h1&gt;" is
 /// allowed because it is listed as a whole.
 ///
 /// The entries are grouped by what they are; the group comment is the
 /// reason.
 const ALLOWED_ENGLISH_TEXT: &[&str] = &[
     // The brand and the interface's own name.
-    "Pangolin",
+    "KynoFront",
     // The organisation mark beside the product name.
     "KynoCDN",
     // The example user name on the login form.
@@ -233,10 +237,10 @@ const ALLOWED_ENGLISH_TEXT: &[&str] = &[
     "log.tun.capacity",
     "log.tun.recent",
     // The gateway's own request headers.
-    "P-Client-Country",
-    "P-Client-Ip",
-    "P-Client-Region",
-    "P-Known-Bot",
+    "Kyno-Client-Country",
+    "Kyno-Client-Ip",
+    "Kyno-Client-Region",
+    "Kyno-Known-Bot",
     "X-Client-Country",
     "X-Client-IP",
     "X-Client-Region",
@@ -245,8 +249,8 @@ const ALLOWED_ENGLISH_TEXT: &[&str] = &[
     "access-YYYY-MM-DD.jsonl",
     "bot-.jsonl",
     "bot-YYYY-MM-DD.jsonl",
-    "ngx.yml",
-    "pangolin-ngx",
+    "front.yml",
+    "kyno-front",
     "referer-.jsonl",
     "referer-YYYY-MM-DD.jsonl",
     // The paths the pages quote.
@@ -616,7 +620,7 @@ fn normalize(value: &str) -> String {
 ///
 /// A text node is English when it holds two ASCII letters next to each
 /// other and no CJK character at all: a node that carries a Chinese
-/// character is a mixed sentence ("Pangolin — 内网穿透与反向代理"),
+/// character is a mixed sentence ("KynoFront — 内网穿透与反向代理"),
 /// and that is allowed.
 fn is_english_residue(value: &str) -> bool {
     has_letter_run(value) && !has_cjk(value)
@@ -625,8 +629,8 @@ fn is_english_residue(value: &str) -> bool {
 /// Whether a piece of English may stay in a template.
 ///
 /// A literal is allowed when the whole text is whitelisted, or when
-/// every word of it that holds letters is: "— Pangolin" is allowed
-/// because "Pangolin" is.
+/// every word of it that holds letters is: "— KynoFront" is allowed
+/// because "KynoFront" is.
 fn is_allowed_english(value: &str) -> bool {
     if ALLOWED_ENGLISH_TEXT.contains(&value) {
         return true;
@@ -809,7 +813,7 @@ mod tests {
         // One letter is not a word.
         assert!(!is_english_residue("5 s"));
         // A mixed sentence is not residue.
-        assert!(!is_english_residue("Pangolin — 内网穿透与反向代理"));
+        assert!(!is_english_residue("KynoFront — 内网穿透与反向代理"));
         assert!(!is_english_residue("保存"));
     }
 
@@ -817,9 +821,9 @@ mod tests {
     #[test]
     fn the_english_whitelist_accepts_whole_and_word_wise() {
         // A whole literal.
-        assert!(is_allowed_english("Pangolin"));
+        assert!(is_allowed_english("KynoFront"));
         // A word of a longer text.
-        assert!(is_allowed_english("— Pangolin"));
+        assert!(is_allowed_english("— KynoFront"));
         // A whole value that is listed as a whole.
         assert!(is_allowed_english("&lt;h1&gt;Forbidden&lt;/h1&gt;"));
         // Prose is not.

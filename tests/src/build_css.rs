@@ -5,7 +5,7 @@
 //! crate's dep-info — by mtime.  So the recipe must leave the mtime
 //! alone when Tailwind produced the same CSS: rewriting the file
 //! with unchanged content marks the admin crate dirty, and every
-//! `make start-ngx` recompiles `admin` and relinks `ngx` for nothing.
+//! `make start-front` recompiles `admin` and relinks `front` for nothing.
 //! That is minutes of CPU per start, on a box with four cores.
 //!
 //! The tests drive the repository's own `Makefile` with a stub
@@ -107,7 +107,7 @@ impl Sandbox {
             .arg("build-css")
             .current_dir(self.dir.path())
             .env("PATH", self.path())
-            .env("PANGOLIN_UI_CACHE", self.dir.path().join("ui-cache"))
+            .env("KYNO_FRONT_UI_CACHE", self.dir.path().join("ui-cache"))
             .env("STUB_CSS_CONTENT", css)
             // A `make` that inherits another `make`'s flags can
             // inherit its dry run — the recipe would print itself
@@ -196,8 +196,8 @@ fn an_hour_ago() -> u64 {
 ///
 /// Before the fix the recipe always wrote the output file, so cargo
 /// saw a changed `assets/app.css` in the admin crate's dep-info and
-/// recompiled `admin` — and relinked `ngx` — on every `make
-/// start-ngx`, even when the CSS was byte-identical.
+/// recompiled `admin` — and relinked `front` — on every `make
+/// start-front`, even when the CSS was byte-identical.
 #[test]
 fn build_css_keeps_the_mtime_when_the_css_is_unchanged() {
     let sandbox = Sandbox::new();
@@ -238,8 +238,8 @@ fn build_css_keeps_the_mtime_when_the_css_is_unchanged() {
         mtime(&css),
         stamp,
         "the recipe rewrote an unchanged `assets/app.css` and moved its mtime — cargo \
-         compares mtimes, so the admin crate is marked dirty and `make start-ngx` \
-         recompiles `admin` and relinks `ngx` for nothing"
+         compares mtimes, so the admin crate is marked dirty and `make start-front` \
+         recompiles `admin` and relinks `front` for nothing"
     );
 }
 

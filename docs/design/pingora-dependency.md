@@ -1,8 +1,8 @@
 # The pingora dependency
 
 > **Status:** implemented (issue #189)
-> **Code:** the root `Cargo.toml`, `crates/ngx/Cargo.toml`,
-> `crates/ngx/src/proxy.rs`, `tests/src/pingora_dependency.rs`
+> **Code:** the root `Cargo.toml`, `crates/front/Cargo.toml`,
+> `crates/front/src/proxy.rs`, `tests/src/pingora_dependency.rs`
 
 The gateway uses [Pingora](https://github.com/cloudflare/pingora),
 Cloudflare's HTTP proxy framework. This document covers dependency
@@ -22,7 +22,7 @@ became a splice (issues #153 / #154) pingora performs the 101 upgrade
 itself over the tunnel byte stream, and **nothing in this repository
 calls `take_stream()` (or `as_http1_mut()`) any more**.
 
-Pangolin no longer uses the `pangolin` branch of `cnlangzi/pingora`.
+KynoFront no longer uses the `pangolin` branch of `cnlangzi/pingora`.
 The fork remains unchanged.
 
 The registry release addresses two issues:
@@ -65,7 +65,7 @@ because it needs neither the network nor a binary.
 | Where      | What it says                                              |
 | ---------- | --------------------------------------------------------- |
 | `Cargo.toml` (`[workspace.dependencies]`) | `pingora = { version = "0.9", features = ["lb"] }`, `pingora-core = { version = "0.9" }` |
-| `crates/ngx/Cargo.toml` | `pingora = { workspace = true, features = ["openssl"] }`, `pingora-core = "0.9"`, `pingora-openssl = "0.9"` |
+| `crates/front/Cargo.toml` | `pingora = { workspace = true, features = ["openssl"] }`, `pingora-core = "0.9"`, `pingora-openssl = "0.9"` |
 | `Cargo.lock` | the **exact** version CI and the release build use (`0.9.1` at the time of writing) |
 
 The manifests name the **line** (`0.9`); the lockfile pins the exact
@@ -85,7 +85,7 @@ leaving it would pin a crate line the project does not use.
 1. Raise the version requirement in the manifests: the
    `[workspace.dependencies]` entries in the root `Cargo.toml` and the
    `pingora-core` / `pingora-openssl` entries in
-   `crates/ngx/Cargo.toml`. Keep the requirement on the **line**
+   `crates/front/Cargo.toml`. Keep the requirement on the **line**
    (`"0.9"`), not on the patch release.
 2. Refresh the lockfile: `cargo update -p pingora` (and the same for
    the other pingora crates, if the line moved).
@@ -93,7 +93,7 @@ leaving it would pin a crate line the project does not use.
    targets, and the test suite.
 4. Run the e2e suites that cover the proxy, the tunnel, the WebSocket
    relay, SSE and the admin paths:
-   `cargo test --features integration -p pangolin-integration-tests`.
+   `cargo test --features integration -p kyno-integration-tests`.
 5. Re-check the behaviour deltas below. They are the parts of the
    upstream delta that reach a backend or a client, and they are the
    things a pingora upgrade is most likely to change.
@@ -106,10 +106,10 @@ the compiler:
 - hop-by-hop headers **and the headers nominated by the request's own
   `Connection` header** are removed from the upstream request. The
   second half is new for this repository: its own
-  `strip_hop_by_hop_headers` in `crates/pangolin-core/src/proxy.rs`
+  `strip_hop_by_hop_headers` in `crates/kyno-core/src/proxy.rs`
   never covered it, and the direct proxy path deliberately relies on
   pingora for hop-by-hop handling (see `rewrite_upstream_headers` in
-  `crates/ngx/src/proxy.rs`). The
+  `crates/front/src/proxy.rs`). The
   regression test is
   `tests/src/hop_by_hop_e2e.rs::connection_nominated_headers_are_not_forwarded`.
 - HTTP/1 upstream requests are normalised: an upgrade handshake is
@@ -133,7 +133,7 @@ surfaces it uses (`ProxyHttp`, `Session`, `RequestHeader` /
 `ResponseHeader`, `TlsAccept`, the `pingora-openssl` `ext` helpers)
 kept their shapes through 0.8 → 0.9. The one source change in the
 0.9 migration was `RequestHeader`'s `DerefMut` — see
-`prepend_base_path` in `crates/ngx/src/proxy.rs`, which now uses
+`prepend_base_path` in `crates/front/src/proxy.rs`, which now uses
 `set_uri()` and skips a request target that is not valid UTF-8.
 
 ## The escape hatch
@@ -149,7 +149,7 @@ If a patch against pingora is ever needed again, the procedure is:
    whose version does not satisfy the requirement, prints a warning,
    and resolves from crates.io instead. The fork must therefore
    publish the **same version** as the release it is based on — e.g.
-   `0.9.1`, not `0.9.1-pangolin.1` and not `0.10.0`.
+   `0.9.1`, not `0.9.1-kynofront.1` and not `0.10.0`.
 3. **Consume it through `[patch.crates-io]`** in the root
    `Cargo.toml`, one entry per patched crate.
 4. **Keep a regression test that asserts which source the dependency
@@ -190,7 +190,7 @@ and it takes the connection task down with it.
 
 **Mitigation: production deployments must not enable trace-level
 logging.** The gateway's log filter comes from `log.level` in
-`ngx.yml` (or `NGX_LOG__LEVEL`), and `RUST_LOG` overrides it — keep
+`front.yml` (or `FRONT_LOG__LEVEL`), and `RUST_LOG` overrides it — keep
 the effective filter at `info` (or `debug` while debugging).
 Upstream `main` replaced the `unwrap()` with
 `String::from_utf8_lossy(...)`, which cannot panic.

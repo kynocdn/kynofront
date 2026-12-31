@@ -1,6 +1,6 @@
 # Access logs: live stream and daily JSONL
 
-The `pangolin-ngx` admin UI streams access log entries as proxied requests
+The `kyno-front` admin UI streams access log entries as proxied requests
 complete. The live view uses in-memory data for troubleshooting; the daily
 JSONL files preserve the records for later analysis.
 
@@ -81,17 +81,17 @@ For the corresponding config keys, see
    └─────────────────┘
 ```
 
-### Why the SSE writer lives in `ngx`, not `admin`
+### Why the SSE writer lives in `front`, not `admin`
 
 The streaming endpoint owns the response **body** and pushes frames into
 it as they arrive. `admin::handle()` returns a complete `http::Response`
 — it cannot express a stream that never ends. The `/api/logs/stream`
-endpoint therefore lives in the `ngx` crate
-(`crates/ngx/src/sse.rs`), which hands the listener a streaming body.
+endpoint therefore lives in the `front` crate
+(`crates/front/src/sse.rs`), which hands the listener a streaming body.
 `admin::handle()` still owns the page handler (no streaming involved).
 
 Since issue #261 the admin UI is served by a listener of the gateway's
-own (`crates/ngx/src/serve.rs`) and not by pingora: the admin UI is
+own (`crates/front/src/serve.rs`) and not by pingora: the admin UI is
 control plane — it renders pages and streams log feeds, it forwards
 nothing — and it does not belong in the data plane's server.
 
@@ -200,7 +200,7 @@ leave the file empty for everything but the bots.
 
 The access log's writer is the same program as the bot log's and the
 referral log's, with a different row type: the mechanism lives in
-`crates/pangolin-core/src/jsonl.rs` (`JsonlWriter<T>`) and the three
+`crates/kyno-core/src/jsonl.rs` (`JsonlWriter<T>`) and the three
 channels share it.
 
 - **Queue** — `parking_lot::Mutex<VecDeque<Arc<T>>>`, capped at
@@ -253,7 +253,7 @@ gateway, so the three log directories grew without bound on a busy
 node and the product had no knob for it.
 
 The retention lives on the `system_config` singleton row — the row the
-KynoCDN Console already pushes, so one fleet-wide push carries it:
+KynoDash already pushes, so one fleet-wide push carries it:
 
 | column | meaning | default |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ produce a row the gateway cannot read back.
 
 The operator edits the five values on the `/settings` page — the
 **log panel** (`/settings?tab=logs`), which has a form of its own
-(issue #424) — and the KynoCDN Console pushes them through
+(issue #424) — and the KynoDash pushes them through
 `PUT /api/v1/system_config`. Both writes republish the row into the
 in-memory configuration, and both wake the worker — so a saved
 retention applies at once instead of after up to one interval.
@@ -291,12 +291,12 @@ log values, so saving it leaves the retention alone.
 ### The process log (issue #424)
 
 The gateway's own log file — the stderr tee configured by `log.file`
-in `ngx.yml` — used to grow without bound: nothing rolled it and
+in `front.yml` — used to grow without bound: nothing rolled it and
 nothing deleted it. It is the only log file the product keeps locally
 that the operator could not bound from the admin UI.
 
 The gateway now owns the file handle. The writer
-(`crates/pangolin-core/src/process_log.rs`) compares the current UTC
+(`crates/kyno-core/src/process_log.rs`) compares the current UTC
 date with the date of the open file on every write, and rolls the file
 when they differ: the open file is renamed to `<path>.<YYYY-MM-DD>`
 and a fresh `<path>` takes its place. The roll happens on the **next
@@ -322,7 +322,7 @@ stderr (journald) and never names a file at all.
 
 ### The cleanup worker
 
-The worker is a task of the gateway process (`pangolin-ngx`); the tun
+The worker is a task of the gateway process (`kyno-front`); the tun
 never runs it. It runs a pass at start-up, a pass every
 `log_cleanup_interval_secs` and a pass right after a write of the
 retention values. A pass sweeps the three directories and deletes the
@@ -352,7 +352,7 @@ decision (AGENTS.md invariant #5). A file that cannot be deleted is
 logged and retried on the next pass; the failure stays local and never
 takes the gateway down (invariant #6).
 
-The implementation lives in `crates/pangolin-core/src/log_retention.rs`
+The implementation lives in `crates/kyno-core/src/log_retention.rs`
 (`expired_files`, `cleanup_pass`, `run`).
 
 ## Reading the files back (issue #403)
@@ -375,7 +375,7 @@ page stays at `/logs`; the two new pages hang off it through a
 `Live | History | Stats` sub-nav, exactly like the bot log's and the
 referral log's.
 
-The readers live in `crates/pangolin-core/src/access_log.rs` — the
+The readers live in `crates/kyno-core/src/access_log.rs` — the
 writer's module, so the row type and the file-name convention have one
 home. They are **read-only**: they never write, rename or delete a
 JSONL file, and they never touch the writer.
@@ -455,10 +455,10 @@ for instead of the browser falling back to "All sites".
 
 ### The site scope
 
-`SiteScope` (`crates/pangolin-core/src/site_scope.rs`) carries a
+`SiteScope` (`crates/kyno-core/src/site_scope.rs`) carries a
 *restricted* copy of the router's domain index — only the selected
 site's own domain literals (exact FQDNs and wildcard literals) — and
-resolves a host through `pangolin_core::index::site_of_host`, the very
+resolves a host through `kyno_core::index::site_of_host`, the very
 rule the router uses. The query-time decision and the request-time
 routing decision therefore cannot drift. The referral log's
 `RefererSiteFilter` is a type alias of the same type, so there is one
@@ -478,7 +478,7 @@ domains, so it received no traffic".
 - one accumulator per path across all hosts;
 - one global set of distinct client IPs.
 
-The caps are in `crates/pangolin-core/src/access_log.rs` and exported
+The caps are in `crates/kyno-core/src/access_log.rs` and exported
 from the crate root:
 
 | Constant | Value | What it caps |
@@ -605,7 +605,7 @@ copies neither.
 ### The live stream costs nothing while nobody watches
 
 The channel is a `LogBroadcast`
-(`crates/pangolin-core/src/log_broadcast.rs`): it keeps a count of its
+(`crates/kyno-core/src/log_broadcast.rs`): it keeps a count of its
 own subscribers, and `send` skips the channel entirely while that count
 is zero. `tokio::sync::broadcast::Sender::send` takes the channel's tail
 lock *before* it looks at the receiver count — and `receiver_count()`
@@ -652,10 +652,10 @@ misconfigured key must not take the gateway down.
 | Symptom | Cause | Operator action |
 | ------- | ----- | --------------- |
 | Page shows "disconnected" red pill | `EventSource` `onerror` fired (401, network, or service restart) | Reload the page after fixing the cause |
-| Page shows "replaying…" indefinitely | Replay frames stalled mid-stream | Server bug — check `pangolin-ngx` log for `SSE: ...` warnings |
+| Page shows "replaying…" indefinitely | Replay frames stalled mid-stream | Server bug — check `kyno-front` log for `SSE: ...` warnings |
 | Rows are dropped silently (no `: lagged N events` comment) | Subscriber slower than 1000 entries between polls | Raise `log.access_log_capacity`, or fix the slow consumer (the admin UI's `MAX_ROWS = 500` cap in `pages/logs.html` evicts oldest rows once exceeded — server-side replay/live stream still works) |
 | No entries at all | `log.access_log_recent: 0` *and* a request was just sent | Expected. Set the key > 0. |
-| The JSONL file does not grow | The writer task died (the panel says "Stopped: automatic repair failed after 5 restart(s)"), or the writer was never spawned | Check the panel on `/logs` and the `pangolin-ngx` log for `access_log:` lines |
+| The JSONL file does not grow | The writer task died (the panel says "Stopped: automatic repair failed after 5 restart(s)"), or the writer was never spawned | Check the panel on `/logs` and the `kyno-front` log for `access_log:` lines |
 | The JSONL file has gaps | The writer's queue was full — the oldest rows were dropped | The panel's "dropped" counter says how many. The disk is too slow for the traffic |
 | The JSONL file has no rows for today | `log.access_log_dir` points at a directory the service user cannot write | The gateway logs `access_log: ensure_open failed`; the live view is unaffected |
 
@@ -671,25 +671,25 @@ misconfigured key must not take the gateway down.
 | Every request leaves one line in the day's file | `tests/src/access_log_e2e.rs::access_log_jsonl_records_the_request` |
 | A request that is not a crawler leaves a line too | `tests/src/access_log_e2e.rs::access_log_jsonl_records_a_plain_request` |
 | A restart on the same day appends to the file | `tests/src/access_log_e2e.rs::access_log_jsonl_appends_to_an_existing_file` |
-| The file name is `access-<UTC date>.jsonl` | `crates/pangolin-core/src/access_log/tests.rs::access_log_file_path_is_prefixed_with_access_and_the_utc_date` |
-| The line parses back into an `AccessLogEntry` | `crates/pangolin-core/src/access_log/tests.rs::every_request_leaves_one_line_that_parses_back_into_the_entry` |
-| A full queue drops the oldest row | `crates/pangolin-core/src/access_log/tests.rs::a_full_queue_drops_the_oldest_row_and_counts_the_drop` |
-| The fan-out reaches the writer before the bot branch | `crates/pangolin-core/src/app/tests.rs::a_plain_request_reaches_the_access_writer_queue` |
-| The request path never touches the disk | `crates/pangolin-core/src/app/tests.rs::push_access_log_does_not_touch_the_disk` |
-| The panel can tell a dead writer from a quiet day | `crates/pangolin-core/src/app/tests.rs::the_access_writer_health_is_reported`, `crates/admin/src/routes/logs/tests.rs::logs_page_shows_a_stopped_jsonl_writer` |
-| The writer mechanism (rotation, append, batching, fdatasync, lazy directory) | `crates/pangolin-core/src/jsonl/tests.rs` |
-| The history page lists the rows of one day, newest first | `crates/pangolin-core/src/access_log/tests.rs::query_history_lists_the_rows_of_one_day_newest_first` |
-| Every filter dimension narrows the rows | `crates/pangolin-core/src/access_log/tests.rs::query_history_filters_on_every_dimension` |
-| The site scope keeps the rows of another site out | `crates/pangolin-core/src/access_log/tests.rs::query_history_scopes_the_rows_to_one_site` |
-| The page clamps an out-of-range page number | `crates/pangolin-core/src/access_log/tests.rs::query_history_clamps_a_page_past_the_last_one` |
-| A missing day file is an empty page, not an error | `crates/pangolin-core/src/access_log/tests.rs::query_history_on_a_missing_file_is_empty_not_an_error` |
-| A corrupt or truncated line is skipped | `crates/pangolin-core/src/access_log/tests.rs::query_history_skips_a_corrupt_or_truncated_line` |
-| The stats rollup groups by host and by path | `crates/pangolin-core/src/access_log/tests.rs::query_history_stats_groups_by_host_and_by_path` |
-| The stats rollup caps the per-host path list and says so | `crates/pangolin-core/src/access_log/tests.rs::query_history_stats_caps_the_paths_per_host` |
-| The stats rollup honours the filters and the site scope | `crates/pangolin-core/src/access_log/tests.rs::query_history_stats_honours_the_filters_and_the_site_scope` |
-| The stats rollup caps the day-wide path table | `crates/pangolin-core/src/access_log/tests.rs::query_history_stats_caps_the_day_wide_path_table` |
-| The distinct-host count survives the host table's cap | `crates/pangolin-core/src/access_log/tests.rs::query_history_stats_counts_the_distinct_hosts_past_the_table_cap` |
-| The site scope resolves an exact and a wildcard host | `crates/pangolin-core/src/site_scope/tests.rs::site_scope_matches_an_exact_and_a_wildcard_domain` |
+| The file name is `access-<UTC date>.jsonl` | `crates/kyno-core/src/access_log/tests.rs::access_log_file_path_is_prefixed_with_access_and_the_utc_date` |
+| The line parses back into an `AccessLogEntry` | `crates/kyno-core/src/access_log/tests.rs::every_request_leaves_one_line_that_parses_back_into_the_entry` |
+| A full queue drops the oldest row | `crates/kyno-core/src/access_log/tests.rs::a_full_queue_drops_the_oldest_row_and_counts_the_drop` |
+| The fan-out reaches the writer before the bot branch | `crates/kyno-core/src/app/tests.rs::a_plain_request_reaches_the_access_writer_queue` |
+| The request path never touches the disk | `crates/kyno-core/src/app/tests.rs::push_access_log_does_not_touch_the_disk` |
+| The panel can tell a dead writer from a quiet day | `crates/kyno-core/src/app/tests.rs::the_access_writer_health_is_reported`, `crates/admin/src/routes/logs/tests.rs::logs_page_shows_a_stopped_jsonl_writer` |
+| The writer mechanism (rotation, append, batching, fdatasync, lazy directory) | `crates/kyno-core/src/jsonl/tests.rs` |
+| The history page lists the rows of one day, newest first | `crates/kyno-core/src/access_log/tests.rs::query_history_lists_the_rows_of_one_day_newest_first` |
+| Every filter dimension narrows the rows | `crates/kyno-core/src/access_log/tests.rs::query_history_filters_on_every_dimension` |
+| The site scope keeps the rows of another site out | `crates/kyno-core/src/access_log/tests.rs::query_history_scopes_the_rows_to_one_site` |
+| The page clamps an out-of-range page number | `crates/kyno-core/src/access_log/tests.rs::query_history_clamps_a_page_past_the_last_one` |
+| A missing day file is an empty page, not an error | `crates/kyno-core/src/access_log/tests.rs::query_history_on_a_missing_file_is_empty_not_an_error` |
+| A corrupt or truncated line is skipped | `crates/kyno-core/src/access_log/tests.rs::query_history_skips_a_corrupt_or_truncated_line` |
+| The stats rollup groups by host and by path | `crates/kyno-core/src/access_log/tests.rs::query_history_stats_groups_by_host_and_by_path` |
+| The stats rollup caps the per-host path list and says so | `crates/kyno-core/src/access_log/tests.rs::query_history_stats_caps_the_paths_per_host` |
+| The stats rollup honours the filters and the site scope | `crates/kyno-core/src/access_log/tests.rs::query_history_stats_honours_the_filters_and_the_site_scope` |
+| The stats rollup caps the day-wide path table | `crates/kyno-core/src/access_log/tests.rs::query_history_stats_caps_the_day_wide_path_table` |
+| The distinct-host count survives the host table's cap | `crates/kyno-core/src/access_log/tests.rs::query_history_stats_counts_the_distinct_hosts_past_the_table_cap` |
+| The site scope resolves an exact and a wildcard host | `crates/kyno-core/src/site_scope/tests.rs::site_scope_matches_an_exact_and_a_wildcard_domain` |
 | A form's `+` is decoded as a space | `crates/admin/src/routes/logs/tests.rs::access_filters_decode_a_plus_as_a_space` |
 | The stats drill-down keeps the active filters | `crates/admin/src/routes/logs/tests.rs::access_stats_drill_down_keeps_the_active_filters` |
 | The filter form round-trips the exact match | `crates/admin/src/routes/logs/tests.rs::access_history_page_round_trips_the_exact_match` |
@@ -697,53 +697,53 @@ misconfigured key must not take the gateway down.
 | An unknown site stays the visible selection | `crates/admin/src/routes/logs/tests.rs::access_pages_keep_an_unknown_site_selected` |
 | The two new pages are admin-only | `tests/src/access_log_e2e.rs::access_admin_pages_require_auth` |
 | The two new pages render the rows of the day | `tests/src/access_log_e2e.rs::access_admin_pages_render_the_rows_of_the_day` |
-| The retention keeps today and the previous six days | `crates/pangolin-core/src/log_retention/tests.rs::a_retention_of_seven_days_keeps_today_and_the_previous_six` |
-| A retention of zero keeps the files forever | `crates/pangolin-core/src/log_retention/tests.rs::a_retention_of_zero_keeps_every_file` |
-| Only the per-day files are candidates | `crates/pangolin-core/src/log_retention/tests.rs::only_the_per_day_files_are_candidates` |
-| The age comes from the file name | `crates/pangolin-core/src/log_retention/tests.rs::the_age_comes_from_the_file_name_and_not_from_the_mtime` |
+| The retention keeps today and the previous six days | `crates/kyno-core/src/log_retention/tests.rs::a_retention_of_seven_days_keeps_today_and_the_previous_six` |
+| A retention of zero keeps the files forever | `crates/kyno-core/src/log_retention/tests.rs::a_retention_of_zero_keeps_every_file` |
+| Only the per-day files are candidates | `crates/kyno-core/src/log_retention/tests.rs::only_the_per_day_files_are_candidates` |
+| The age comes from the file name | `crates/kyno-core/src/log_retention/tests.rs::the_age_comes_from_the_file_name_and_not_from_the_mtime` |
 | The gateway deletes an expired file after the operator saves a retention | `tests/src/log_retention_e2e.rs::the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retention` |
 | The card shows the stored values | `crates/admin/src/routes/settings/tests.rs::the_log_panel_shows_the_five_log_retention_values` |
 | The gateway panel no longer carries the retention | `crates/admin/src/routes/settings/tests.rs::the_gateway_panel_no_longer_carries_the_log_retention_values` |
 | Saving the log form leaves the other settings alone | `crates/admin/src/routes/settings/tests.rs::saving_the_log_settings_leaves_the_other_settings_alone` |
 | Saving the gateway form leaves the retention alone | `crates/admin/src/routes/settings/tests.rs::saving_the_gateway_panel_leaves_the_log_values_alone` |
-| The process log is rolled at UTC midnight | `crates/pangolin-core/src/process_log/tests.rs::a_write_after_the_day_changed_rolls_the_file` |
-| The worker deletes the rolled process log files | `crates/pangolin-core/src/log_retention/tests.rs::the_cleanup_pass_deletes_the_rolled_process_log_files` |
+| The process log is rolled at UTC midnight | `crates/kyno-core/src/process_log/tests.rs::a_write_after_the_day_changed_rolls_the_file` |
+| The worker deletes the rolled process log files | `crates/kyno-core/src/log_retention/tests.rs::the_cleanup_pass_deletes_the_rolled_process_log_files` |
 | The log page states the retention | `crates/admin/src/routes/logs/tests.rs::the_access_log_page_states_its_retention_and_links_to_the_log_settings` |
 | A rejected retention leaves the row alone | `crates/admin/src/routes/settings/tests.rs::an_invalid_log_retention_re_renders_the_panel_and_leaves_the_row_alone` |
-| The KynoCDN Console pushes the retention | `tests/src/management_api.rs::the_dashboard_push_stores_the_log_retention` |
-| A value that does not fit the row is refused | `crates/pangolin-core/src/db/tests.rs::a_cleanup_interval_that_does_not_fit_the_row_is_refused` |
+| The KynoDash pushes the retention | `tests/src/management_api.rs::the_dashboard_push_stores_the_log_retention` |
+| A value that does not fit the row is refused | `crates/kyno-core/src/db/tests.rs::a_cleanup_interval_that_does_not_fit_the_row_is_refused` |
 | An empty field is refused instead of silently kept | `crates/admin/src/routes/system/tests.rs::an_empty_retention_is_refused` |
-| The migration's defaults are the code's defaults | `crates/pangolin-core/src/db/tests.rs::the_migration_defaults_are_the_ones_the_code_carries` |
+| The migration's defaults are the code's defaults | `crates/kyno-core/src/db/tests.rs::the_migration_defaults_are_the_ones_the_code_carries` |
 
 ## References
 
-- `crates/pangolin-core/src/events.rs` — `AccessLogBuffer` and the
+- `crates/kyno-core/src/events.rs` — `AccessLogBuffer` and the
   ring buffer.
-- `crates/pangolin-core/src/access_log.rs` — `AccessLogWriter`, the
+- `crates/kyno-core/src/access_log.rs` — `AccessLogWriter`, the
   access log's side of the shared JSONL writer (issue #385), and the
   read-only history / stats readers of the day files (issue #403).
-- `crates/pangolin-core/src/jsonl.rs` — `JsonlWriter<T>`, the writer
+- `crates/kyno-core/src/jsonl.rs` — `JsonlWriter<T>`, the writer
   mechanism shared by the bot, referral, and access logs.
-- `crates/pangolin-core/src/process_log.rs` — `ProcessLogWriter`, the
+- `crates/kyno-core/src/process_log.rs` — `ProcessLogWriter`, the
   writer that rolls the gateway's own log file at UTC midnight (issue
   #424).
-- `crates/pangolin-core/src/log_broadcast.rs` — `LogBroadcast`, the
+- `crates/kyno-core/src/log_broadcast.rs` — `LogBroadcast`, the
   channel wrapper that keeps the request path off the channel's lock
   while nobody is subscribed.
-- `crates/pangolin-core/src/app.rs::push_access_log_verified` — the
+- `crates/kyno-core/src/app.rs::push_access_log_verified` — the
   single write point, called from the proxy `response_filter` with the
   bot verdict the request already carries (issue #253).
   `push_access_log` is the variant for a caller that has no verdict;
   it verifies the crawler itself.
-- `crates/ngx/src/proxy.rs` — proxy hook (one line).
-- `crates/ngx/src/serve.rs` — the admin listener: it owns the
+- `crates/front/src/proxy.rs` — proxy hook (one line).
+- `crates/front/src/serve.rs` — the admin listener: it owns the
   `/api/logs/stream` route and hands the three streams their bodies.
-- `crates/ngx/src/sse.rs` — `handle_stream`, the shared implementation
+- `crates/front/src/sse.rs` — `handle_stream`, the shared implementation
   behind the three admin log streams (`/api/logs/stream`,
   `/api/logs/bots/stream`, `/api/logs/referers/stream`); each public
   handler (`handle_access_log_stream` and its two siblings) is a thin
   wrapper over it. `unauthorized` writes the 401.
-- `crates/pangolin-core/src/site_scope.rs` — `SiteScope`, the shared
+- `crates/kyno-core/src/site_scope.rs` — `SiteScope`, the shared
   "one site's own domains" scope the access and the referer readers
   resolve a host through (issue #403).
 - `crates/admin/src/routes/logs.rs` — the `/logs` page handler and the

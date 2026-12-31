@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}{{ lang.t("logs.page_title") }} — Pangolin{% endblock %}
+{% block title %}{{ lang.t("logs.page_title") }} — KynoFront{% endblock %}
 
 {% block content %}
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
@@ -92,7 +92,7 @@
   </div>
 
   <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">
-    {{ lang.t("logs.footnote_1") }} <code>log.access_log_recent</code>{{ lang.t("logs.footnote_2") }} <code>log.access_log_capacity</code>{{ lang.t("logs.footnote_3") }} <code>pangolin-ngx</code> {{ lang.t("logs.footnote_4") }} {{ lang.t("logs.footnote_5") }}
+    {{ lang.t("logs.footnote_1") }} <code>log.access_log_recent</code>{{ lang.t("logs.footnote_2") }} <code>log.access_log_capacity</code>{{ lang.t("logs.footnote_3") }} <code>kyno-front</code> {{ lang.t("logs.footnote_4") }} {{ lang.t("logs.footnote_5") }}
   </p>
   {# ── The retention (issue #424) ─────────────────────────────────── #}
   {# The page states the retention of its own stream and links to   #}
@@ -154,7 +154,7 @@
 <script>
 (function() {
   "use strict";
-  const I18N = window.__PANGOLIN_I18N || {};
+  const I18N = window.__KYNO_FRONT_I18N || {};
   // ── Status pill ────────────────────────────────────────────────────────
   const statusDot = document.getElementById("logs-status-dot");
   const statusText = document.getElementById("logs-status-text");

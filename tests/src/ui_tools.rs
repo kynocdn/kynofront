@@ -214,8 +214,8 @@ impl Sandbox {
                 format!("{}:{}", self.fake_bin.display(), host_path()),
             )
             .env("HOME", self.dir.path())
-            .env("PANGOLIN_TAILWIND_BASE_URL", base_url)
-            .env("PANGOLIN_UI_CACHE", &layout.cache)
+            .env("KYNO_FRONT_TAILWIND_BASE_URL", base_url)
+            .env("KYNO_FRONT_UI_CACHE", &layout.cache)
             .env("FAKE_UNAME_S", os)
             .env("FAKE_UNAME_M", arch)
             // The ambient proxy of a developer machine would swallow
@@ -224,10 +224,10 @@ impl Sandbox {
             .env("no_proxy", "127.0.0.1,localhost");
         match &layout.link_dir {
             Some(dir) => {
-                cmd.env("PANGOLIN_TAILWIND_LINK_DIR", dir);
+                cmd.env("KYNO_FRONT_TAILWIND_LINK_DIR", dir);
             }
             None => {
-                cmd.env_remove("PANGOLIN_TAILWIND_LINK_DIR");
+                cmd.env_remove("KYNO_FRONT_TAILWIND_LINK_DIR");
             }
         }
         for key in [

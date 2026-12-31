@@ -1,10 +1,10 @@
-# Pangolin end-to-end HTTP proxy test plan
+# KynoFront end-to-end HTTP proxy test plan
 
-> These tests use an `ngx` proxy and a mock HTTP or HTTPS backend.
-> Run with: `cargo test --features integration -p pangolin-integration-tests e2e`
+> These tests use an `front` proxy and a mock HTTP or HTTPS backend.
+> Run with: `cargo test --features integration -p kyno-integration-tests e2e`
 
 > **2026-06-07 update:** `tests/src/real_e2e.rs` adds four tests that
-> launch `pangolin-ngx` and `pangolin-tun` as subprocesses through
+> launch `kyno-front` and `kyno-tun` as subprocesses through
 > `tests/src/harness.rs`. The 65+ library-level tests continue to run
 > in-process for faster feedback and easier failure diagnosis. The
 > subprocess tests cover CLI, signal, port, TLS, and WebSocket behavior. See
@@ -33,7 +33,7 @@ Simple async HTTP server that:
 
 ### Pingora Server (in-process)
 
-Using the same initialization as `ngx/src/main.rs` but:
+Using the same initialization as `front/src/main.rs` but:
 - `server.add_service()` with dynamically built services
 - Background task with graceful shutdown via `oneshot`
 
@@ -61,7 +61,7 @@ Using the same initialization as `ngx/src/main.rs` but:
 ## E2E Direct Static File Test (1)
 
 ### e2e_direct_static_file
-**Setup**: Site with backend `file:///tmp/pangolin-test-static`
+**Setup**: Site with backend `file:///tmp/kynofront-test-static`
 **Test**: GET `/index.html` with `Host: static.example.com`
 **Expect**: 200 + body "hello world" + correct Content-Type
 **Note**: Requires proxy.rs to implement file:/// handling
@@ -72,7 +72,7 @@ Using the same initialization as `ngx/src/main.rs` but:
 
 ### e2e_tunnel_full
 **Setup**:
-- ngx on port 8080 + tunnel server on port 9001
+- front on port 8080 + tunnel server on port 9001
 - Site with backend `office:http://<backend_port>`
 - tun client connected to `ws://127.0.0.1:9001/tunnel?token=x&name=office`
 - Mock backend on `<backend_port>`
@@ -116,7 +116,7 @@ Using the same initialization as `ngx/src/main.rs` but:
 ## Execution Order
 
 1. `admin_delete_*` tests (4) — DB-only, no server needed
-2. `validate_token_expired_active` — DB + MockNgx (existing pattern)
+2. `validate_token_expired_active` — DB + MockFront (existing pattern)
 3. `reload_indexes_triggered` — DB + App reload_indexes()
 4. E2E proxy setup infrastructure (mock backend + pingora runner)
 5. `e2e_direct_http_get` / `e2e_direct_http_404`

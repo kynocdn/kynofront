@@ -20,8 +20,8 @@
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::embedded_migrations::run_migrations_up_to;
+use kyno_core::db;
+use kyno_core::embedded_migrations::run_migrations_up_to;
 
 /// A database in a temp dir, migrated up to `version`.
 fn conn_up_to(version: i32) -> (TempDir, Connection) {
@@ -99,7 +99,7 @@ fn the_refresh_interval_column_is_dropped_and_the_row_survives() {
     assert!(!cfg.enabled);
     assert_eq!(
         cfg.evidence_policy,
-        pangolin_core::BadbotsEvidencePolicy::Strict
+        kyno_core::BadbotsEvidencePolicy::Strict
     );
     assert_eq!(cfg.abuseipdb_api_key.as_deref(), Some("key-a"));
     assert_eq!(cfg.crowdsec_api_key.as_deref(), Some("key-c"));

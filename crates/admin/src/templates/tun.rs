@@ -9,7 +9,7 @@ use askama::Template;
 
 use crate::i18n::Lang;
 use chrono::{DateTime, Utc};
-use pangolin_core::types::{Tun, TunErrorKind};
+use kyno_core::types::{Tun, TunErrorKind};
 
 // ─── The recorded connection error (issue #285) ─────────────────────────────────
 

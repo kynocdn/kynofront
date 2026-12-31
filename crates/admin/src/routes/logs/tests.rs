@@ -1,15 +1,15 @@
 use super::*;
 use chrono::Utc;
-use pangolin_core::BotLogConfig;
-use pangolin_core::CertManager;
-use pangolin_core::bot::{
+use kyno_core::BotLogConfig;
+use kyno_core::CertManager;
+use kyno_core::bot::{
     BotCategory, BotConfigError, BotIdentity, BotRefreshErrorKind, BotVerificationHealth,
     BotVerificationState, BotVerificationStatus,
 };
-use pangolin_core::bot_log::BotLogEntry;
-use pangolin_core::config::{Config, LogConfig};
-use pangolin_core::events::AccessLogEntry;
-use pangolin_core::supervisor::WriterHealth;
+use kyno_core::bot_log::BotLogEntry;
+use kyno_core::config::{Config, LogConfig};
+use kyno_core::events::AccessLogEntry;
+use kyno_core::supervisor::WriterHealth;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -316,7 +316,7 @@ async fn bots_page_repaints_and_restores_the_region_after_every_swap() {
     );
     // A response that is not the fragment must not be swapped in.
     assert!(
-        page_html.contains("getResponseHeader(\"X-Pangolin-Fragment\")"),
+        page_html.contains("getResponseHeader(\"Kyno-Fragment\")"),
         "the page must recognise its own fragment: {page_html}"
     );
     assert!(
@@ -334,13 +334,13 @@ async fn bots_page_repaints_and_restores_the_region_after_every_swap() {
 /// exercised through the template, the same way the verification
 /// panel is.
 fn render_bots_page_with_writer(writer: WriterHealth) -> String {
-    render_bots_page_with(pangolin_core::bot_stats::BotStatsSummary::default(), writer)
+    render_bots_page_with(kyno_core::bot_stats::BotStatsSummary::default(), writer)
 }
 
 /// Render the `/logs/bots` page with a hand-built summary and
 /// writer health. See [`render_bots_page_with_writer`].
 fn render_bots_page_with(
-    summary: pangolin_core::bot_stats::BotStatsSummary,
+    summary: kyno_core::bot_stats::BotStatsSummary,
     writer: WriterHealth,
 ) -> String {
     render_bots_page_in(summary, writer, Lang::En)
@@ -348,7 +348,7 @@ fn render_bots_page_with(
 
 /// The same page, in a given language.
 fn render_bots_page_in(
-    summary: pangolin_core::bot_stats::BotStatsSummary,
+    summary: kyno_core::bot_stats::BotStatsSummary,
     writer: WriterHealth,
     lang: Lang,
 ) -> String {
@@ -360,7 +360,7 @@ fn render_bots_page_in(
         top_rows: vec![],
         health: BotVerificationHealth::default(),
         writer,
-        stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::bot_stats::MAX_UNIQUE_PAIRS,
         retention_days: 7,
         lang,
     };
@@ -371,7 +371,7 @@ fn render_bots_page_in(
 /// health. See [`render_bots_page_with_writer`].
 fn render_referers_page_with_writer(writer: WriterHealth) -> String {
     render_referers_page_with(
-        pangolin_core::referer_stats::RefererStatsSummary::default(),
+        kyno_core::referer_stats::RefererStatsSummary::default(),
         writer,
     )
 }
@@ -379,7 +379,7 @@ fn render_referers_page_with_writer(writer: WriterHealth) -> String {
 /// Render the `/logs/referers` page with a hand-built summary and
 /// writer health. See [`render_bots_page_with_writer`].
 fn render_referers_page_with(
-    summary: pangolin_core::referer_stats::RefererStatsSummary,
+    summary: kyno_core::referer_stats::RefererStatsSummary,
     writer: WriterHealth,
 ) -> String {
     let tmpl = RefererLogsTemplate {
@@ -393,7 +393,7 @@ fn render_referers_page_with(
         site_domains: vec![],
         site_scoped: false,
         writer,
-        stats_cap: pangolin_core::referer_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::referer_stats::MAX_UNIQUE_PAIRS,
         retention_days: 7,
         lang: Lang::En,
     };
@@ -472,7 +472,7 @@ fn bots_page_shows_the_dropped_entries() {
 #[test]
 fn bots_page_shows_the_saturation_banner() {
     let html = render_bots_page_with(
-        pangolin_core::bot_stats::BotStatsSummary {
+        kyno_core::bot_stats::BotStatsSummary {
             unique_pairs: 50_000,
             total_records: 50_007,
             total_hits: 50_000,
@@ -525,7 +525,7 @@ fn bots_page_hides_the_saturation_banner_without_drops() {
 #[test]
 fn bots_page_shows_the_saturation_banner_in_chinese() {
     let html = render_bots_page_in(
-        pangolin_core::bot_stats::BotStatsSummary {
+        kyno_core::bot_stats::BotStatsSummary {
             unique_pairs: 50_000,
             total_records: 50_007,
             total_hits: 50_000,
@@ -557,7 +557,7 @@ fn bots_page_shows_the_saturation_banner_in_chinese() {
 #[test]
 fn referers_page_shows_the_saturation_banner() {
     let html = render_referers_page_with(
-        pangolin_core::referer_stats::RefererStatsSummary {
+        kyno_core::referer_stats::RefererStatsSummary {
             unique_pairs: 3,
             total_hits: 12,
             dropped_unique_pairs: 7,
@@ -608,7 +608,7 @@ fn referers_page_hides_the_saturation_banner_without_drops() {
 async fn bots_page_shows_the_saturation_banner_for_a_saturated_table() {
     let (_dir, app) = make_test_app();
     // Fill the `(bot, host)` table to its cap …
-    for i in 0..pangolin_core::bot_stats::MAX_UNIQUE_PAIRS {
+    for i in 0..kyno_core::bot_stats::MAX_UNIQUE_PAIRS {
         record_one_googlebot_on(&app, &format!("host-{i}.example.com"));
     }
     // … and push one pair past it.
@@ -639,7 +639,7 @@ fn the_scope_predicate_agrees_with_the_domain_match() {
         "example.net",
         "other.example.org",
     ] {
-        let expected = pangolin_core::host_matches_domains(&domains, host);
+        let expected = kyno_core::host_matches_domains(&domains, host);
         assert_eq!(scope(host), expected, "the verdict for {host}");
         assert_eq!(scope(host), expected, "the cached verdict for {host}");
     }
@@ -829,11 +829,11 @@ fn bot_template_renders_minimal_shell() {
         csrf_token: "csrf".into(),
         active_nav: "logs-bots",
         active_subnav: subnav::LIVE,
-        summary: pangolin_core::bot_stats::BotStatsSummary::default(),
+        summary: kyno_core::bot_stats::BotStatsSummary::default(),
         top_rows: vec![],
         health: BotVerificationHealth::default(),
-        writer: pangolin_core::supervisor::WriterHealth::default(),
-        stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        writer: kyno_core::supervisor::WriterHealth::default(),
+        stats_cap: kyno_core::bot_stats::MAX_UNIQUE_PAIRS,
         retention_days: 7,
         lang: Lang::En,
     };
@@ -848,17 +848,17 @@ fn bot_template_renders_minimal_shell() {
 
 /// Render the bot page with a hand-built health snapshot. The
 /// admin crate cannot depend on `knownbots`, so the panel is
-/// exercised through the pangolin-core plain-data view.
+/// exercised through the kyno-core plain-data view.
 fn render_bots_with_health(health: BotVerificationHealth) -> String {
     let tmpl = BotLogsTemplate {
         csrf_token: "csrf".into(),
         active_nav: "logs-bots",
         active_subnav: subnav::LIVE,
-        summary: pangolin_core::bot_stats::BotStatsSummary::default(),
+        summary: kyno_core::bot_stats::BotStatsSummary::default(),
         top_rows: vec![],
         health,
-        writer: pangolin_core::supervisor::WriterHealth::default(),
-        stats_cap: pangolin_core::bot_stats::MAX_UNIQUE_PAIRS,
+        writer: kyno_core::supervisor::WriterHealth::default(),
+        stats_cap: kyno_core::bot_stats::MAX_UNIQUE_PAIRS,
         retention_days: 7,
         lang: Lang::En,
     };
@@ -889,7 +889,7 @@ fn health_with_problems() -> BotVerificationHealth {
             },
         ],
         config_errors: vec![BotConfigError {
-            path: "/var/lib/pangolin/cache/conf.d/broken.yaml".into(),
+            path: "/var/lib/kynofront/cache/conf.d/broken.yaml".into(),
             message: "parse bot config broken.yaml: did not find expected key".into(),
         }],
         rdns_overflow: 0,
@@ -969,7 +969,7 @@ fn verification_panel_lists_failures_and_config_errors_only() {
     );
     // The skipped operator file.
     assert!(
-        html.contains("/var/lib/pangolin/cache/conf.d/broken.yaml"),
+        html.contains("/var/lib/kynofront/cache/conf.d/broken.yaml"),
         "config error path missing: {html}"
     );
     assert!(
@@ -1261,7 +1261,7 @@ fn seed_history_file(
     let dir = TempDir::new().expect("tempdir");
     let bot_dir = dir.path().join("bots");
     std::fs::create_dir_all(&bot_dir).unwrap();
-    let path = pangolin_core::bot_log::file_path_for(&bot_dir, date);
+    let path = kyno_core::bot_log::file_path_for(&bot_dir, date);
     let mut body = String::new();
     for e in entries {
         body.push_str(&serde_json::to_string(e).unwrap());
@@ -2334,9 +2334,9 @@ fn make_test_app_with_config(cfg: Config) -> (TempDir, Arc<App>) {
 fn make_test_app_with_referer_dir(referer_dir: std::path::PathBuf) -> (TempDir, Arc<App>) {
     let cfg = Config {
         log: LogConfig {
-            referer: pangolin_core::RefererLogConfig {
+            referer: kyno_core::RefererLogConfig {
                 dir: referer_dir,
-                ..pangolin_core::RefererLogConfig::default()
+                ..kyno_core::RefererLogConfig::default()
             },
             ..LogConfig::default()
         },
@@ -2353,7 +2353,7 @@ fn make_test_app_with_referer_dir(referer_dir: std::path::PathBuf) -> (TempDir, 
 fn make_test_app_with_retired_referer_key(referer_dir: std::path::PathBuf) -> (TempDir, Arc<App>) {
     let mut cfg = Config::from_str("log:\n  referer:\n    enabled: false\n")
         .expect("an old config must still parse");
-    // The loader merges the `NGX_*` environment layer, so the
+    // The loader merges the `FRONT_*` environment layer, so the
     // knobs are pinned here rather than read from the YAML.
     cfg.log.referer.recent = 200;
     cfg.log.referer.capacity = 1000;
@@ -2365,13 +2365,13 @@ fn make_test_app_with_retired_referer_key(referer_dir: std::path::PathBuf) -> (T
 /// the site selector and the site scoping see it.
 async fn seed_site_with_domains(app: &Arc<App>, name: &str, domains: &[&str]) {
     let now = chrono::Utc::now();
-    let site = pangolin_core::types::Site {
+    let site = kyno_core::types::Site {
         name: name.into(),
         backend: "http://127.0.0.1:8080".into(),
         enabled: true,
         created_at: now,
         updated_at: now,
-        host_mode: pangolin_core::types::HostMode::Passthrough,
+        host_mode: kyno_core::types::HostMode::Passthrough,
         host_custom: None,
         domain_count: 0,
     };
@@ -2384,9 +2384,9 @@ async fn seed_site_with_domains(app: &Arc<App>, name: &str, domains: &[&str]) {
             .collect::<Vec<String>>();
         let name = name.to_string();
         app.with_db_res(move |db| {
-            pangolin_core::db::upsert_site(db, &site)?;
+            kyno_core::db::upsert_site(db, &site)?;
             for d in &domains {
-                let domain = pangolin_core::types::Domain {
+                let domain = kyno_core::types::Domain {
                     domain: d.clone(),
                     site_name: name.clone(),
                     enabled: true,
@@ -2395,7 +2395,7 @@ async fn seed_site_with_domains(app: &Arc<App>, name: &str, domains: &[&str]) {
                     challenge_kind: None,
                     created_at: now,
                 };
-                pangolin_core::db::upsert_domain(db, &domain)?;
+                kyno_core::db::upsert_domain(db, &domain)?;
             }
             Ok(())
         })
@@ -2412,9 +2412,9 @@ fn referer_entry(
     path: &str,
     ip: &str,
     ts: chrono::DateTime<chrono::Utc>,
-) -> pangolin_core::referer_log::RefererLogEntry {
-    pangolin_core::referer_log::RefererLogEntry::from_access_log(
-        &pangolin_core::events::AccessLogEntry {
+) -> kyno_core::referer_log::RefererLogEntry {
+    kyno_core::referer_log::RefererLogEntry::from_access_log(
+        &kyno_core::events::AccessLogEntry {
             timestamp: ts,
             method: "GET".into(),
             path: path.into(),
@@ -2427,7 +2427,7 @@ fn referer_entry(
             referer: None,
             cache_hit: None,
         },
-        &pangolin_core::RefererHit {
+        &kyno_core::RefererHit {
             referer: format!("https://{referer_host}{path}"),
             referer_host: referer_host.into(),
         },
@@ -2438,10 +2438,10 @@ fn referer_entry(
 fn seed_referer_file(
     referer_dir: &std::path::Path,
     date: chrono::NaiveDate,
-    entries: &[pangolin_core::referer_log::RefererLogEntry],
+    entries: &[kyno_core::referer_log::RefererLogEntry],
 ) {
     std::fs::create_dir_all(referer_dir).unwrap();
-    let path = pangolin_core::referer_log::file_path_for(referer_dir, date);
+    let path = kyno_core::referer_log::file_path_for(referer_dir, date);
     let mut body = String::new();
     for e in entries {
         body.push_str(&serde_json::to_string(e).unwrap());
@@ -2708,7 +2708,7 @@ async fn referer_live_page_scopes_the_summary_to_the_selected_site() {
     seed_site_with_domains(&app, "shop", &["shop.example.net"]).await;
 
     // Two referral rows, one per site.
-    let entry = pangolin_core::events::AccessLogEntry {
+    let entry = kyno_core::events::AccessLogEntry {
         timestamp: chrono::Utc::now(),
         method: "GET".into(),
         path: "/a".into(),
@@ -2721,7 +2721,7 @@ async fn referer_live_page_scopes_the_summary_to_the_selected_site() {
         referer: None,
         cache_hit: None,
     };
-    let hit = pangolin_core::RefererHit {
+    let hit = kyno_core::RefererHit {
         referer: "https://news.example.org/a".into(),
         referer_host: "news.example.org".into(),
     };
@@ -2841,7 +2841,7 @@ async fn referer_live_page_shows_no_rows_for_an_unknown_site() {
     let (_keep, app) = make_test_app_with_referer_dir(referer_dir);
     seed_site_with_domains(&app, "web", &["example.com"]).await;
 
-    let entry = pangolin_core::events::AccessLogEntry {
+    let entry = kyno_core::events::AccessLogEntry {
         timestamp: chrono::Utc::now(),
         method: "GET".into(),
         path: "/a".into(),
@@ -2854,7 +2854,7 @@ async fn referer_live_page_shows_no_rows_for_an_unknown_site() {
         referer: None,
         cache_hit: None,
     };
-    let hit = pangolin_core::RefererHit {
+    let hit = kyno_core::RefererHit {
         referer: "https://news.example.org/a".into(),
         referer_host: "news.example.org".into(),
     };
@@ -2958,7 +2958,7 @@ async fn referer_stats_page_applies_and_keeps_the_status_filter() {
 
 /// Record one external referral in the live counters.
 fn push_referer_hit(app: &Arc<App>, referer_host: &str, host: &str) {
-    let entry = pangolin_core::events::AccessLogEntry {
+    let entry = kyno_core::events::AccessLogEntry {
         timestamp: chrono::Utc::now(),
         method: "GET".into(),
         path: "/a".into(),
@@ -2971,7 +2971,7 @@ fn push_referer_hit(app: &Arc<App>, referer_host: &str, host: &str) {
         referer: None,
         cache_hit: None,
     };
-    let hit = pangolin_core::RefererHit {
+    let hit = kyno_core::RefererHit {
         referer: format!("https://{referer_host}/a"),
         referer_host: referer_host.into(),
     };
@@ -3117,13 +3117,13 @@ async fn referers_page_embeds_the_summary_fragment_and_its_poll_attributes() {
 #[test]
 fn referers_summary_fragment_shows_the_saturation_banner() {
     let tmpl = RefererLogsSummaryView {
-        summary: pangolin_core::referer_stats::RefererStatsSummary {
+        summary: kyno_core::referer_stats::RefererStatsSummary {
             unique_pairs: 3,
             total_hits: 12,
             dropped_unique_pairs: 7,
         },
         top_rows: vec![],
-        stats_cap: pangolin_core::referer_stats::MAX_UNIQUE_PAIRS,
+        stats_cap: kyno_core::referer_stats::MAX_UNIQUE_PAIRS,
         lang: Lang::En,
     };
     let html = tmpl.render().expect("RefererLogsSummaryView render");
@@ -3286,8 +3286,8 @@ fn access_entry(
     status: u16,
     ip: &str,
     ts: chrono::DateTime<chrono::Utc>,
-) -> pangolin_core::AccessLogEntry {
-    pangolin_core::AccessLogEntry {
+) -> kyno_core::AccessLogEntry {
+    kyno_core::AccessLogEntry {
         timestamp: ts,
         method: "GET".into(),
         path: path.into(),
@@ -3306,10 +3306,10 @@ fn access_entry(
 fn seed_access_file(
     access_dir: &std::path::Path,
     date: chrono::NaiveDate,
-    entries: &[pangolin_core::AccessLogEntry],
+    entries: &[kyno_core::AccessLogEntry],
 ) {
     std::fs::create_dir_all(access_dir).unwrap();
-    let path = pangolin_core::access_log::file_path_for(access_dir, date);
+    let path = kyno_core::access_log::file_path_for(access_dir, date);
     let mut body = String::new();
     for e in entries {
         body.push_str(&serde_json::to_string(e).unwrap());
@@ -3828,7 +3828,7 @@ async fn access_stats_page_caps_the_paths_it_lists_under_a_host() {
     let access_dir = dir.path().join("access");
     let (_keep, app) = make_test_app_with_access_dir(access_dir.clone());
     let ts = chrono::Utc::now();
-    let paths: Vec<pangolin_core::AccessLogEntry> = (0..12)
+    let paths: Vec<kyno_core::AccessLogEntry> = (0..12)
         .map(|i| {
             access_entry(
                 "a.example.com",

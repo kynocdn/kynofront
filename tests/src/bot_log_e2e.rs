@@ -28,21 +28,21 @@
 //! override (`harness::seed_googlebot_registry`) that maps the
 //! loopback address to `googlebot` before the gateway boots.
 //!
-//! Prerequisite: `make build` (the tests spawn `pangolin-ngx` from
+//! Prerequisite: `make build` (the tests spawn `kyno-front` from
 //! `target/release/` or `bin/`).
 
 use std::time::Duration;
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site};
 use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use crate::harness::{
-    InspectingBackend, NgxProcess, admin_session_cookie, init_pangolin_db,
+    FrontProcess, InspectingBackend, admin_session_cookie, init_kynofront_db,
     raw_request_with_headers, read_sse_data_frames, seed_googlebot_registry,
 };
 
@@ -102,9 +102,10 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 /// The bot log's directory defaults to `./logs/bots` — a *relative*
 /// path — and the harness spawns the binary with its CWD set to the
 /// per-test tempdir, so the file lands under `<work_dir>/logs/bots/`.
-fn bot_jsonl_path(ngx: &NgxProcess) -> std::path::PathBuf {
+fn bot_jsonl_path(front: &FrontProcess) -> std::path::PathBuf {
     let today = Utc::now().date_naive();
-    ngx.work_dir()
+    front
+        .work_dir()
         .join("logs")
         .join("bots")
         .join(format!("bot-{today}.jsonl"))
@@ -112,8 +113,8 @@ fn bot_jsonl_path(ngx: &NgxProcess) -> std::path::PathBuf {
 
 /// Read the rows the gateway has written so far. Returns an empty
 /// vec when the file doesn't exist yet.
-fn read_bot_rows(ngx: &NgxProcess) -> Vec<serde_json::Value> {
-    let path = bot_jsonl_path(ngx);
+fn read_bot_rows(front: &FrontProcess) -> Vec<serde_json::Value> {
+    let path = bot_jsonl_path(front);
     let Ok(body) = std::fs::read_to_string(&path) else {
         return Vec::new();
     };
@@ -131,10 +132,10 @@ fn read_bot_rows(ngx: &NgxProcess) -> Vec<serde_json::Value> {
 /// is not on disk the instant the response comes back. Polling
 /// (rather than a fixed sleep) keeps the test fast without being
 /// flaky.
-async fn wait_for_bot_row(ngx: &NgxProcess, path: &str) -> serde_json::Value {
+async fn wait_for_bot_row(front: &FrontProcess, path: &str) -> serde_json::Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
-        if let Some(row) = read_bot_rows(ngx)
+        if let Some(row) = read_bot_rows(front)
             .into_iter()
             .find(|r| r.get("path").and_then(|p| p.as_str()) == Some(path))
         {
@@ -142,9 +143,9 @@ async fn wait_for_bot_row(ngx: &NgxProcess, path: &str) -> serde_json::Value {
         }
         if tokio::time::Instant::now() >= deadline {
             panic!(
-                "no bot row for path={path}. rows={:?}\nngx log:\n{}",
-                read_bot_rows(ngx),
-                ngx.log_string()
+                "no bot row for path={path}. rows={:?}\nfront log:\n{}",
+                read_bot_rows(front),
+                front.log_string()
             );
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -160,10 +161,10 @@ async fn wait_for_bot_row(ngx: &NgxProcess, path: &str) -> serde_json::Value {
 #[tokio::test]
 async fn bot_log_sse_requires_auth() {
     let backend = InspectingBackend::start().await;
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "bot-site", &format!("http://{addr}"));
             seed_domain(&conn, "bot.test", "bot-site");
@@ -171,7 +172,7 @@ async fn bot_log_sse_requires_auth() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let addr = format!("127.0.0.1:{}", front.admin_port);
     let mut stream = timeout(Duration::from_secs(5), TcpStream::connect(&addr))
         .await
         .expect("connect")
@@ -193,8 +194,8 @@ async fn bot_log_sse_requires_auth() {
     assert_eq!(
         status,
         401,
-        "expected 401 Unauthorized, got {status}. body={text:?}\nngx log:\n{}",
-        ngx.log_string()
+        "expected 401 Unauthorized, got {status}. body={text:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         !text.contains("text/event-stream"),
@@ -222,10 +223,10 @@ async fn bot_log_sse_requires_auth() {
 #[tokio::test]
 async fn bot_log_sse_replays_then_streams_live() {
     let backend = InspectingBackend::start().await;
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "bot-site", &format!("http://{addr}"));
             seed_domain(&conn, "bot.test", "bot-site");
@@ -243,12 +244,12 @@ async fn bot_log_sse_replays_then_streams_live() {
 
     // 0) Authenticate. The SSE endpoint is admin-only — covered by
     //    `bot_log_sse_requires_auth`.
-    let session_cookie = admin_session_cookie(&ngx).await;
+    let session_cookie = admin_session_cookie(&front).await;
 
     // 1) A verified-bot request BEFORE the SSE connection opens. The
     //    proxy's response_filter pushes a BotLogEntry to the bot
     //    ring buffer; we expect it to be replayed on connect.
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
     let (status_before, _) = raw_request_with_headers(
         &http_addr,
         "bot.test",
@@ -262,7 +263,7 @@ async fn bot_log_sse_replays_then_streams_live() {
 
     // 2) Open the SSE connection. The pre-SSE entry must be
     //    replayed as a `data:` frame.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let within = Duration::from_secs(3);
     let sse_cookie = session_cookie.clone();
     let sse_task = tokio::spawn(async move {
@@ -296,8 +297,8 @@ async fn bot_log_sse_replays_then_streams_live() {
     assert!(
         !frames.is_empty(),
         "expected at least one SSE data frame, got 0. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
 
     let entry_for = |path: &str| -> serde_json::Value {
@@ -312,8 +313,8 @@ async fn bot_log_sse_replays_then_streams_live() {
             })
             .unwrap_or_else(|| {
                 panic!(
-                    "no SSE frame for path={path}. frames={frames:?}\nngx log:\n{}",
-                    ngx.log_string()
+                    "no SSE frame for path={path}. frames={frames:?}\nfront log:\n{}",
+                    front.log_string()
                 )
             })
     };
@@ -349,10 +350,10 @@ async fn bot_log_sse_replays_then_streams_live() {
 #[tokio::test]
 async fn bot_log_jsonl_records_the_referer_verbatim() {
     let backend = InspectingBackend::start().await;
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "bot-site", &format!("http://{addr}"));
             seed_domain(&conn, "bot.test", "bot-site");
@@ -370,7 +371,7 @@ async fn bot_log_jsonl_records_the_referer_verbatim() {
 
     let referer = "https://news.example.org/a/b?q=1#frag";
     let (status, _) = raw_request_with_headers(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "bot.test",
         "GET",
         "/sitemap.xml",
@@ -380,7 +381,7 @@ async fn bot_log_jsonl_records_the_referer_verbatim() {
     .await;
     assert_eq!(status, 200, "the proxied request must succeed");
 
-    let row = wait_for_bot_row(&ngx, "/sitemap.xml").await;
+    let row = wait_for_bot_row(&front, "/sitemap.xml").await;
     assert_eq!(row["bot_name"], "googlebot");
     assert_eq!(
         row["referer"], referer,

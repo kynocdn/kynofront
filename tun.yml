@@ -1,4 +1,4 @@
-# Pangolin tunnel client configuration. The client reads `tun.yml`
+# KynoFront tunnel client configuration. The client reads `tun.yml`
 # by default; use `--config` to load a different file.
 #
 # Add one `gateways` entry per gateway, with its address, token, node
@@ -27,7 +27,7 @@
 # Use TUN_GATEWAYS instead.
 #
 # The full field reference is
-# https://github.com/kynocdn/pangolin/blob/main/docs/configuration.md
+# https://github.com/kynocdn/kynofront/blob/main/docs/configuration.md
 
 gateways:
   - server: 127.0.0.1:9001   # the gateway's `tunnel.addr` to connect to.
@@ -62,10 +62,10 @@ gateways:
                              # network in clear text — so a deployment
                              # that can reach the gateway over UDP
                              # should pin `quic`.
-    # pin_path: /var/lib/pangolin-tun/gw1.pins        # optional; the
+    # pin_path: /var/lib/kyno-tun/gw1.pins        # optional; the
     # derived path names the gateway, so two gateways that share a
     # tun name do not share one trust-on-first-use pin file.
-    # quic_failure_path: /var/lib/pangolin-tun/gw1.quic-fail
+    # quic_failure_path: /var/lib/kyno-tun/gw1.quic-fail
 
 log:
   level: info              # env_logger filter: trace|debug|info|warn|error

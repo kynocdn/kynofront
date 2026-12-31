@@ -11,7 +11,7 @@
 # not verify leaves nothing behind.
 #
 # The CLI is installed into the tier-1 UI cache
-# (`${PANGOLIN_UI_CACHE:-$HOME/.cache/pangolin-ui-tools}`) under the
+# (`${KYNO_FRONT_UI_CACHE:-$HOME/.cache/kynofront-ui-tools}`) under the
 # name the Makefile's `download-ui-tools` recipe looks for, and linked
 # into `bin/tailwindcss`.  The Linux build then reuses the very file
 # this script verified — unless a `tailwindcss` is already on the
@@ -23,11 +23,11 @@
 #
 # Environment variables (all optional):
 #
-#   PANGOLIN_TAILWIND_BASE_URL  where the release is downloaded from.
+#   KYNO_FRONT_TAILWIND_BASE_URL  where the release is downloaded from.
 #                               Default: https://github.com/tailwindlabs/tailwindcss/releases/download
-#   PANGOLIN_UI_CACHE           where the CLI is cached.
-#                               Default: $HOME/.cache/pangolin-ui-tools
-#   PANGOLIN_TAILWIND_LINK_DIR  where the `tailwindcss` symlink goes.
+#   KYNO_FRONT_UI_CACHE           where the CLI is cached.
+#                               Default: $HOME/.cache/kynofront-ui-tools
+#   KYNO_FRONT_TAILWIND_LINK_DIR  where the `tailwindcss` symlink goes.
 #                               Default: the repository's `bin/`
 
 set -eu
@@ -51,7 +51,7 @@ die() {
 tailwind_version='3.4.17'
 
 base_url_default='https://github.com/tailwindlabs/tailwindcss/releases/download'
-base_url="${PANGOLIN_TAILWIND_BASE_URL:-$base_url_default}"
+base_url="${KYNO_FRONT_TAILWIND_BASE_URL:-$base_url_default}"
 
 # A trailing slash would leak into the asset paths.
 case "$base_url" in
@@ -59,12 +59,12 @@ case "$base_url" in
     */) base_url="${base_url%/}" ;;
 esac
 
-if [ -n "${PANGOLIN_UI_CACHE:-}" ]; then
-    ui_cache="$PANGOLIN_UI_CACHE"
+if [ -n "${KYNO_FRONT_UI_CACHE:-}" ]; then
+    ui_cache="$KYNO_FRONT_UI_CACHE"
 elif [ -n "${HOME:-}" ]; then
-    ui_cache="$HOME/.cache/pangolin-ui-tools"
+    ui_cache="$HOME/.cache/kynofront-ui-tools"
 else
-    die "neither PANGOLIN_UI_CACHE nor HOME is set — cannot work out where to cache the CLI"
+    die "neither KYNO_FRONT_UI_CACHE nor HOME is set — cannot work out where to cache the CLI"
 fi
 
 # The repository root, derived from the script's own location: the
@@ -74,7 +74,7 @@ fi
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
 repo_root=$(CDPATH= cd "$script_dir/.." && pwd)
 
-link_dir="${PANGOLIN_TAILWIND_LINK_DIR:-$repo_root/bin}"
+link_dir="${KYNO_FRONT_TAILWIND_LINK_DIR:-$repo_root/bin}"
 
 # ── the platform ────────────────────────────────────────────────────────────
 

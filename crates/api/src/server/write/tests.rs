@@ -1,8 +1,8 @@
 //! The write handlers' own tests (issue #371, issue #432).
 //!
 //! The certificate endpoints are the **targets** of the command frames
-//! the KynoCDN Console pushes down the subscription: the node has no inbound
-//! management port, and the KynoCDN Console never calls the node over HTTP.
+//! the KynoDash pushes down the subscription: the node has no inbound
+//! management port, and the KynoDash never calls the node over HTTP.
 //! What the router answers is still a contract, and it is pinned here.
 //!
 //! The DNS provider credentials are keyed by their name (issue #432):
@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use pangolin_core::{App, CertManager};
+use kyno_core::{App, CertManager};
 
 use crate::protocol::signature::dashboard_key;
 use crate::server::write::MAX_PEER_BLOCK_BATCH;
@@ -37,8 +37,8 @@ impl TestServer {
 /// Start a gateway behind the router.
 async fn start_api() -> TestServer {
     let dir = tempfile::tempdir().expect("tempdir");
-    let db_path = dir.path().join("pangolin.db");
-    let mut config = pangolin_core::Config::default();
+    let db_path = dir.path().join("kynofront.db");
+    let mut config = kyno_core::Config::default();
     config.log.bot.dir = dir.path().join("logs/bots");
     config.log.bot.cache_dir = dir.path().join("logs/bots/cache");
     config.log.referer.dir = dir.path().join("logs/referers");
@@ -70,8 +70,8 @@ async fn set_console_managed(server: &TestServer, console_enabled: bool) {
     server
         .app
         .with_db_res(move |db| {
-            pangolin_core::db::ensure_api_config(db)?;
-            pangolin_core::db::update_api_settings(db, None, None, None, Some(console_enabled))?;
+            kyno_core::db::ensure_api_config(db)?;
+            kyno_core::db::update_api_settings(db, None, None, None, Some(console_enabled))?;
             Ok(())
         })
         .await
@@ -86,7 +86,7 @@ fn error_code(json: &serde_json::Value) -> String {
         .to_string()
 }
 
-/// A standalone node refuses a certificate the KynoCDN Console pushes.
+/// A standalone node refuses a certificate the KynoDash pushes.
 ///
 /// The node issues its own certificates: a pushed one would silently
 /// replace a local certificate with a copy of somebody else's
@@ -135,7 +135,7 @@ async fn a_body_without_a_blob_is_refused() {
 
 /// Withdrawing a certificate the node does not hold is not an error.
 ///
-/// The KynoCDN Console must not have to know whether the node got the first
+/// The KynoDash must not have to know whether the node got the first
 /// message — the withdrawal is idempotent (issue #371, R8).
 #[tokio::test]
 async fn withdrawing_a_certificate_is_idempotent() {
@@ -146,7 +146,7 @@ async fn withdrawing_a_certificate_is_idempotent() {
         .call("DELETE", "/api/v1/certs/example.com", b"")
         .await;
     // The node has no certificate provider, so it cannot withdraw
-    // either — but the answer is never a `404`: the KynoCDN Console must not
+    // either — but the answer is never a `404`: the KynoDash must not
     // have to know whether the node held the certificate.
     assert!(
         status == 500 || status == 200,
@@ -157,14 +157,11 @@ async fn withdrawing_a_certificate_is_idempotent() {
 // ── The DNS provider credentials (issue #432) ────────────────────────────
 
 /// The stored DNS provider row.
-async fn stored_provider(
-    server: &TestServer,
-    name: &str,
-) -> Option<pangolin_core::types::DnsProvider> {
+async fn stored_provider(server: &TestServer, name: &str) -> Option<kyno_core::types::DnsProvider> {
     let key = name.to_string();
     server
         .app
-        .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_dns_provider(db, &key).unwrap_or(None))
         .await
 }
 
@@ -174,7 +171,7 @@ async fn stored_domain_provider(server: &TestServer, domain: &str) -> Option<Str
     server
         .app
         .with_db_or(move |db| {
-            pangolin_core::db::get_domain(db, &key)
+            kyno_core::db::get_domain(db, &key)
                 .unwrap_or(None)
                 .and_then(|d| d.dns_provider)
         })
@@ -182,7 +179,7 @@ async fn stored_domain_provider(server: &TestServer, domain: &str) -> Option<Str
 }
 
 /// The credential blob of a stored provider, read back as JSON.
-fn config_of(provider: &pangolin_core::types::DnsProvider) -> serde_json::Value {
+fn config_of(provider: &kyno_core::types::DnsProvider) -> serde_json::Value {
     serde_json::from_str(&provider.config).unwrap_or(serde_json::Value::Null)
 }
 
@@ -310,10 +307,7 @@ async fn a_dns_provider_replacement_keeps_the_fields_the_body_omits() {
     let stored = stored_provider(&server, "cf")
         .await
         .expect("the credential is stored");
-    assert_eq!(
-        stored.kind,
-        pangolin_core::types::DnsProviderKind::Cloudflare
-    );
+    assert_eq!(stored.kind, kyno_core::types::DnsProviderKind::Cloudflare);
     assert!(stored.enabled, "an omitted flag keeps the stored one");
     assert_eq!(config_of(&stored)["api_token"], "the-secret");
 }
@@ -348,7 +342,7 @@ async fn a_dns_provider_replacement_keeps_the_credentials_of_its_kind() {
     let stored = stored_provider(&server, "ali")
         .await
         .expect("the credential is stored");
-    assert_eq!(stored.kind, pangolin_core::types::DnsProviderKind::Aliyun);
+    assert_eq!(stored.kind, kyno_core::types::DnsProviderKind::Aliyun);
     let config = config_of(&stored);
     assert_eq!(config["access_key_id"], "the-new-id");
     assert_eq!(config["access_key_secret"], "the-secret");
@@ -434,7 +428,7 @@ async fn a_dns_provider_kind_change_without_credentials_keeps_the_stored_row() {
         .expect("the credential is stored");
     assert_eq!(
         stored.kind,
-        pangolin_core::types::DnsProviderKind::Cloudflare,
+        kyno_core::types::DnsProviderKind::Cloudflare,
         "the unusable kind change must not change the stored kind"
     );
     assert!(stored.enabled);
@@ -454,20 +448,20 @@ async fn a_dns_provider_delete_unlinks_the_domains_that_referenced_it() {
         server
             .app
             .with_db_res(move |db| {
-                pangolin_core::db::upsert_dns_provider(
+                kyno_core::db::upsert_dns_provider(
                     db,
-                    &pangolin_core::types::DnsProvider {
+                    &kyno_core::types::DnsProvider {
                         name: "cf".into(),
-                        kind: pangolin_core::types::DnsProviderKind::Cloudflare,
+                        kind: kyno_core::types::DnsProviderKind::Cloudflare,
                         enabled: true,
                         config: r#"{"api_token":"t"}"#.into(),
                         created_at: now,
                         updated_at: now,
                     },
                 )?;
-                pangolin_core::db::upsert_domain(
+                kyno_core::db::upsert_domain(
                     db,
-                    &pangolin_core::types::Domain {
+                    &kyno_core::types::Domain {
                         domain: "example.com".into(),
                         site_name: "site".into(),
                         enabled: true,
@@ -992,7 +986,7 @@ async fn a_site_provider_put_cannot_enable_the_guard_without_ranges() {
     assert!(json["provider"].is_null(), "{json}");
     let stored = server
         .app
-        .with_db_res(|db| pangolin_core::db::get_site_provider(db, "example.com"))
+        .with_db_res(|db| kyno_core::db::get_site_provider(db, "example.com"))
         .await
         .expect("read");
     assert!(stored.is_none(), "the unusable guard must not be stored");
@@ -1016,7 +1010,7 @@ async fn a_site_provider_put_cannot_enable_the_guard_without_ranges() {
     assert_eq!(status, 200, "{json}");
     let stored = server
         .app
-        .with_db_res(|db| pangolin_core::db::get_site_provider(db, "example.com"))
+        .with_db_res(|db| kyno_core::db::get_site_provider(db, "example.com"))
         .await
         .expect("read")
         .expect("the guard is stored");
@@ -1036,15 +1030,15 @@ async fn an_absent_challenge_kind_keeps_the_stored_value_on_a_wildcard() {
     server
         .app
         .with_db_res(move |db| {
-            pangolin_core::db::upsert_domain(
+            kyno_core::db::upsert_domain(
                 db,
-                &pangolin_core::types::Domain {
+                &kyno_core::types::Domain {
                     domain: "*.example.com".into(),
                     site_name: "site".into(),
                     enabled: true,
                     auto_issue: true,
                     dns_provider: Some("cf".into()),
-                    challenge_kind: Some(pangolin_core::types::ChallengeKind::Http01),
+                    challenge_kind: Some(kyno_core::types::ChallengeKind::Http01),
                     created_at: now,
                 },
             )
@@ -1058,14 +1052,14 @@ async fn an_absent_challenge_kind_keeps_the_stored_value_on_a_wildcard() {
     assert_eq!(status, 200, "{json}");
     let stored = server
         .app
-        .with_db_res(|db| pangolin_core::db::get_domain(db, "*.example.com"))
+        .with_db_res(|db| kyno_core::db::get_domain(db, "*.example.com"))
         .await
         .expect("read")
         .expect("the domain is stored");
     assert!(
         matches!(
             stored.challenge_kind,
-            Some(pangolin_core::types::ChallengeKind::Http01)
+            Some(kyno_core::types::ChallengeKind::Http01)
         ),
         "an absent field keeps the stored value: {:?}",
         stored.challenge_kind

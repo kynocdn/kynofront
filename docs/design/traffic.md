@@ -1,6 +1,6 @@
 # In-memory traffic metrics
 
-`pangolin-ngx` aggregates network and request metrics in memory.
+`kyno-front` aggregates network and request metrics in memory.
 The metrics complement the per-request [`/logs`](access-log.md) stream
 and reset when the gateway restarts.
 
@@ -28,7 +28,7 @@ and reset when the gateway restarts.
 ## Architecture
 
 ```
-  pingora worker                         pangolin-traffic thread
+  pingora worker                         kynofront-traffic thread
   ──────────────                         ──────────────────────
   new_ctx  → active++  (atomic)
   logging  → active--
@@ -71,7 +71,7 @@ ageing. A snapshot is therefore up to one tick (200 ms) stale, and
 
 ## Sample
 
-Built in `ngx/src/proxy.rs::traffic_sample`:
+Built in `front/src/proxy.rs::traffic_sample`:
 
 - host: configured site, or `__unknown__` when `host_known = false`
 - path: query-stripped, 128-byte cap; omitted for Stream / Websocket
@@ -161,7 +161,7 @@ not spawned and `on_start` / `on_finish` are no-ops.
 
 ## References
 
-- `crates/pangolin-core/src/traffic.rs`
-- `crates/ngx/src/proxy.rs` (`new_ctx`, `logging`, `traffic_sample`)
+- `crates/kyno-core/src/traffic.rs`
+- `crates/front/src/proxy.rs` (`new_ctx`, `logging`, `traffic_sample`)
 - Pingora `ProxyHttp::logging` (called on short-circuit, finish, error)
 - [cache.md](./cache.md) — the edge cache the `Cache` route belongs to

@@ -37,7 +37,7 @@ use serde_yaml::Value;
 use crate::common::{read_repo_file, repo_root};
 
 /// The two packages the pipeline builds.
-const PACKAGES: [&str; 2] = ["pangolin-ngx", "pangolin-tun"];
+const PACKAGES: [&str; 2] = ["kyno-front", "kyno-tun"];
 
 /// The architectures each package is built for.
 const ARCHITECTURES: [&str; 2] = ["amd64", "arm64"];
@@ -211,23 +211,23 @@ fn service_keys(unit: &BTreeMap<(String, String), String>) -> Vec<String> {
 /// the first start, on the operator's machine.
 ///
 /// The environment layer is deliberately left out: `Config::from_str`
-/// layers the `NGX_*` variables over the YAML, and the environment is
+/// layers the `FRONT_*` variables over the YAML, and the environment is
 /// process-wide — clearing it here would race with the other tests in
 /// this crate.  The literal `Config::from_str` check lives in
-/// `crates/pangolin-core/src/config.rs`, where the environment can be
+/// `crates/kyno-core/src/config.rs`, where the environment can be
 /// sandboxed safely.
 #[test]
 fn the_gateway_config_template_parses_with_the_real_parser() {
-    let template = read_repo_file("packaging/config/ngx.yml");
+    let template = read_repo_file("packaging/config/front.yml");
 
-    let config: pangolin_core::config::Config = figment::Figment::new()
+    let config: kyno_core::config::Config = figment::Figment::new()
         .merge(figment::providers::Yaml::string(&template))
         .extract()
-        .expect("the packaged ngx.yml must parse with the real parser");
+        .expect("the packaged front.yml must parse with the real parser");
 
     assert_eq!(config.addr.http, "0.0.0.0:80");
     assert_eq!(config.addr.https, "0.0.0.0:443");
-    assert_eq!(config.acme.cert_dir, "/var/lib/pangolin/certs");
+    assert_eq!(config.acme.cert_dir, "/var/lib/kynofront/certs");
     assert_eq!(
         config.acme.acme_directory,
         "https://acme-v02.api.letsencrypt.org/directory"
@@ -237,35 +237,35 @@ fn the_gateway_config_template_parses_with_the_real_parser() {
     assert_eq!(config.acme.key_type, "ecdsa");
     assert_eq!(
         config.log.bot.dir,
-        PathBuf::from("/var/log/pangolin/bots"),
+        PathBuf::from("/var/log/kynofront/bots"),
         "the bot log directory has to be absolute — a relative path follows the \
          service's working directory"
     );
     assert_eq!(
         config.log.bot.cache_dir,
-        PathBuf::from("/var/cache/pangolin/bots")
+        PathBuf::from("/var/cache/kynofront/bots")
     );
     assert_eq!(
         config.log.referer.dir,
-        PathBuf::from("/var/log/pangolin/referers")
+        PathBuf::from("/var/log/kynofront/referers")
     );
     assert_eq!(
         config.log.access_log_dir,
-        PathBuf::from("/var/log/pangolin/access"),
+        PathBuf::from("/var/log/kynofront/access"),
         "the access log directory has to be absolute — a relative path follows the \
          service's working directory"
     );
     // The edge cache's disk tier (issue #259) holds derived data, so
     // it belongs under /var/cache and not under the service's working
     // directory.
-    assert_eq!(config.cache.dir, "/var/cache/pangolin/cache");
+    assert_eq!(config.cache.dir, "/var/cache/kynofront/cache");
     // The PID file (issue #233) has to live in the service's own
     // directory: the derived path would sit next to the
-    // configuration in `/etc/pangolin/`, which the `pangolin` service
+    // configuration in `/etc/kynofront/`, which the `kynofront` service
     // user cannot write to.
     assert_eq!(
         config.pid.pid_file.as_deref(),
-        Some(Path::new("/var/lib/pangolin/pangolin-ngx.pid"))
+        Some(Path::new("/var/lib/kynofront/kyno-front.pid"))
     );
 }
 
@@ -280,7 +280,7 @@ fn the_gateway_config_template_parses_with_the_real_parser() {
 /// service start.
 #[test]
 fn the_ansible_gateway_config_carries_the_pid_file() {
-    let template = read_repo_file("deploy/playbooks/roles/ngx/templates/ngx.yml.j2");
+    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
 
     // The `pid:` block: the line that opens it up to the next
     // top-level key.
@@ -310,8 +310,8 @@ fn the_ansible_gateway_config_carries_the_pid_file() {
 
     // The rendered value: the template's own default.
     let rendered = block.replace(
-        "{{ ngx_pid_file | default('/usr/local/pangolin/pangolin-ngx.pid') }}",
-        "/usr/local/pangolin/pangolin-ngx.pid",
+        "{{ front_pid_file | default('/usr/local/kynofront/kyno-front.pid') }}",
+        "/usr/local/kynofront/kyno-front.pid",
     );
     let parsed: serde_yaml::Value = serde_yaml::from_str(&rendered)
         .expect("the pid block of the ansible template must be YAML");
@@ -321,7 +321,7 @@ fn the_ansible_gateway_config_carries_the_pid_file() {
         .and_then(|v| v.as_str())
         .unwrap_or_else(|| panic!("the pid block must carry a `pid_file` key: {rendered}"));
     assert_eq!(
-        pid_file, "/usr/local/pangolin/pangolin-ngx.pid",
+        pid_file, "/usr/local/kynofront/kyno-front.pid",
         "the ansible template must point the pid file at the gateway's own directory"
     );
 }
@@ -340,7 +340,7 @@ fn the_ansible_gateway_config_carries_the_pid_file() {
 /// reads and the default it renders.
 #[test]
 fn the_ansible_gateway_config_carries_the_access_log_directory() {
-    let template = read_repo_file("deploy/playbooks/roles/ngx/templates/ngx.yml.j2");
+    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
 
     let line = template
         .lines()
@@ -352,11 +352,11 @@ fn the_ansible_gateway_config_carries_the_access_log_directory() {
             )
         });
     assert!(
-        line.contains("ngx_log_access_log_dir"),
+        line.contains("front_log_access_log_dir"),
         "the key must be overridable from the playbook: {line}"
     );
     assert!(
-        line.contains("/usr/local/pangolin/logs/access"),
+        line.contains("/usr/local/kynofront/logs/access"),
         "the default must be an absolute path under the unit's working directory: {line}"
     );
 }
@@ -408,17 +408,17 @@ fn the_tunnel_config_template_parses_with_the_real_parser() {
     );
     assert_eq!(
         gateway.pin_path,
-        Some(PathBuf::from("/var/lib/pangolin-tun/tun.pins")),
+        Some(PathBuf::from("/var/lib/kyno-tun/tun.pins")),
         "the pin file has to live under /var/lib — the derived path would put it in \
-         /etc/pangolin, which the service user cannot write to"
+         /etc/kynofront, which the service user cannot write to"
     );
     assert_eq!(
         gateway.quic_failure_path,
-        Some(PathBuf::from("/var/lib/pangolin-tun/tun.quic-fail"))
+        Some(PathBuf::from("/var/lib/kyno-tun/tun.quic-fail"))
     );
     assert_eq!(
         config.lock_dir,
-        Some(PathBuf::from("/var/lib/pangolin-tun/lock")),
+        Some(PathBuf::from("/var/lib/kyno-tun/lock")),
         "the instance lock has to live under /var/lib — the default falls back to /tmp for a \
          system service (no XDG_RUNTIME_DIR), and /tmp is shared with every other user on the \
          machine"
@@ -428,11 +428,11 @@ fn the_tunnel_config_template_parses_with_the_real_parser() {
 /// Neither template may carry a relative path.
 ///
 /// A relative path in the packaged configuration follows the service's
-/// working directory — `/var/lib/pangolin` — instead of meaning what
+/// working directory — `/var/lib/kynofront` — instead of meaning what
 /// it says, and the operator has no way of seeing that from the file.
 #[test]
 fn the_config_templates_carry_no_relative_paths() {
-    for template in ["packaging/config/ngx.yml", "packaging/config/tun.yml"] {
+    for template in ["packaging/config/front.yml", "packaging/config/tun.yml"] {
         let text = read_repo_file(template);
         for (number, line) in text.lines().enumerate() {
             let code = line.split('#').next().unwrap_or("");
@@ -452,12 +452,12 @@ fn the_config_templates_carry_no_relative_paths() {
 /// path are listed here, and each of them has to start with a `/`.
 #[test]
 fn every_path_in_the_config_templates_is_absolute() {
-    let ngx: pangolin_core::config::Config = figment::Figment::new()
+    let front: kyno_core::config::Config = figment::Figment::new()
         .merge(figment::providers::Yaml::string(&read_repo_file(
-            "packaging/config/ngx.yml",
+            "packaging/config/front.yml",
         )))
         .extract()
-        .expect("the packaged ngx.yml must be a valid document");
+        .expect("the packaged front.yml must be a valid document");
     let tun: tun::config::TunConfig = figment::Figment::new()
         .merge(figment::providers::Yaml::string(&read_repo_file(
             "packaging/config/tun.yml",
@@ -466,12 +466,12 @@ fn every_path_in_the_config_templates_is_absolute() {
         .expect("the packaged tun.yml must be a valid document");
 
     let mut paths: Vec<PathBuf> = vec![
-        PathBuf::from(&ngx.acme.cert_dir),
-        ngx.log.bot.dir.clone(),
-        ngx.log.bot.cache_dir.clone(),
-        ngx.log.referer.dir.clone(),
-        ngx.log.access_log_dir.clone(),
-        PathBuf::from(&ngx.cache.dir),
+        PathBuf::from(&front.acme.cert_dir),
+        front.log.bot.dir.clone(),
+        front.log.bot.cache_dir.clone(),
+        front.log.referer.dir.clone(),
+        front.log.access_log_dir.clone(),
+        PathBuf::from(&front.cache.dir),
     ];
     for gateway in &tun.gateways {
         if let Some(pin) = &gateway.pin_path {
@@ -507,7 +507,7 @@ fn every_path_in_the_config_templates_is_absolute() {
 /// scan would wave it through.
 #[test]
 fn the_config_templates_carry_no_retired_keys() {
-    for template in ["packaging/config/ngx.yml", "packaging/config/tun.yml"] {
+    for template in ["packaging/config/front.yml", "packaging/config/tun.yml"] {
         let text = read_repo_file(template);
         let document = figment::Figment::new().merge(figment::providers::Yaml::string(&text));
         for key in ["log.bot.enabled", "log.referer.enabled"] {
@@ -530,19 +530,19 @@ fn the_config_templates_carry_no_retired_keys() {
 /// tunnel node.
 #[test]
 fn the_packaged_units_share_their_service_keys() {
-    let ngx = parse_unit(&read_repo_file("packaging/systemd/pangolin-ngx.service"));
-    let tun = parse_unit(&read_repo_file("packaging/systemd/pangolin-tun.service"));
+    let front = parse_unit(&read_repo_file("packaging/systemd/kyno-front.service"));
+    let tun = parse_unit(&read_repo_file("packaging/systemd/kyno-tun.service"));
 
-    let ngx_service = service_section(&ngx);
+    let front_service = service_section(&front);
     let tun_service = service_section(&tun);
 
     assert_eq!(
-        service_keys(&ngx),
+        service_keys(&front),
         service_keys(&tun),
         "the two packaged units must carry the same [Service] keys"
     );
 
-    for (key, value) in &ngx_service {
+    for (key, value) in &front_service {
         if key == "WorkingDirectory" || key == "ExecStart" {
             continue;
         }
@@ -554,20 +554,20 @@ fn the_packaged_units_share_their_service_keys() {
     }
 
     assert_eq!(
-        ngx_service.get("WorkingDirectory").map(String::as_str),
-        Some("/var/lib/pangolin")
+        front_service.get("WorkingDirectory").map(String::as_str),
+        Some("/var/lib/kynofront")
     );
     assert_eq!(
         tun_service.get("WorkingDirectory").map(String::as_str),
-        Some("/var/lib/pangolin-tun")
+        Some("/var/lib/kyno-tun")
     );
     assert_eq!(
-        ngx_service.get("ExecStart").map(String::as_str),
-        Some("/usr/bin/pangolin-ngx --config /etc/pangolin/ngx.yml")
+        front_service.get("ExecStart").map(String::as_str),
+        Some("/usr/bin/kyno-front --config /etc/kynofront/front.yml")
     );
     assert_eq!(
         tun_service.get("ExecStart").map(String::as_str),
-        Some("/usr/bin/pangolin-tun --config /etc/pangolin/tun.yml")
+        Some("/usr/bin/kyno-tun --config /etc/kynofront/tun.yml")
     );
 }
 
@@ -580,18 +580,18 @@ fn the_packaged_units_share_their_service_keys() {
 /// dies on every start.
 #[test]
 fn the_gateway_unit_runs_unprivileged_with_the_bind_capability() {
-    let ngx = service_section(&parse_unit(&read_repo_file(
-        "packaging/systemd/pangolin-ngx.service",
+    let front = service_section(&parse_unit(&read_repo_file(
+        "packaging/systemd/kyno-front.service",
     )));
 
-    assert_eq!(ngx.get("User").map(String::as_str), Some("pangolin"));
-    assert_eq!(ngx.get("Group").map(String::as_str), Some("pangolin"));
+    assert_eq!(front.get("User").map(String::as_str), Some("kynofront"));
+    assert_eq!(front.get("Group").map(String::as_str), Some("kynofront"));
     assert_eq!(
-        ngx.get("AmbientCapabilities").map(String::as_str),
+        front.get("AmbientCapabilities").map(String::as_str),
         Some("CAP_NET_BIND_SERVICE")
     );
     assert_eq!(
-        ngx.get("CapabilityBoundingSet").map(String::as_str),
+        front.get("CapabilityBoundingSet").map(String::as_str),
         Some("CAP_NET_BIND_SERVICE")
     );
 }
@@ -611,13 +611,10 @@ fn the_gateway_unit_runs_unprivileged_with_the_bind_capability() {
 fn the_packaged_units_stay_in_sync_with_the_ansible_units() {
     for (package, ansible) in [
         (
-            "pangolin-ngx",
-            "deploy/playbooks/roles/ngx/files/ngx.service",
+            "kyno-front",
+            "deploy/playbooks/roles/front/files/front.service",
         ),
-        (
-            "pangolin-tun",
-            "deploy/playbooks/roles/tun/files/tun.service",
-        ),
+        ("kyno-tun", "deploy/playbooks/roles/tun/files/tun.service"),
     ] {
         let packaged = service_section(&parse_unit(&read_repo_file(&format!(
             "packaging/systemd/{package}.service"
@@ -659,13 +656,13 @@ fn the_packaged_units_stay_in_sync_with_the_ansible_units() {
 }
 
 /// Package search results should tell operators which component to install
-/// without requiring them to recognize the `ngx` and `tun` suffixes.
+/// without requiring them to recognize the `front` and `tun` suffixes.
 #[test]
 fn rendered_package_descriptions_distinguish_the_proxy_and_tunnel_client() {
     let dir = tempfile::TempDir::new().expect("temp dir");
     for (package, terms) in [
-        ("pangolin-ngx", ["self-hosted reverse proxy", "bot logs"]),
-        ("pangolin-tun", ["tunnel client", "private backends"]),
+        ("kyno-front", ["self-hosted reverse proxy", "bot logs"]),
+        ("kyno-tun", ["tunnel client", "private backends"]),
     ] {
         let out = dir.path().join(format!("{package}.yaml"));
         let manifest: Value =
@@ -694,115 +691,112 @@ fn rendered_package_descriptions_distinguish_the_proxy_and_tunnel_client() {
 /// service and is deliberately *not* in the package.
 #[test]
 fn the_package_file_lists_match_the_documented_layout() {
-    let expected_ngx = vec![
+    let expected_front = vec![
         Content {
-            dst: "/usr/bin/pangolin-ngx".into(),
+            dst: "/usr/bin/kyno-front".into(),
             kind: "file".into(),
             mode: "0755".into(),
             owner: "root".into(),
             group: "root".into(),
         },
         Content {
-            dst: "/usr/lib/systemd/system/pangolin-ngx.service".into(),
+            dst: "/usr/lib/systemd/system/kyno-front.service".into(),
             kind: "file".into(),
             mode: "0644".into(),
             owner: "root".into(),
             group: "root".into(),
         },
         Content {
-            dst: "/etc/pangolin/ngx.yml".into(),
+            dst: "/etc/kynofront/front.yml".into(),
             kind: "config|noreplace".into(),
             mode: "0640".into(),
             owner: "root".into(),
-            group: "pangolin".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/etc/tmpfiles.d/pangolin.conf".into(),
+            dst: "/etc/tmpfiles.d/kynofront.conf".into(),
             kind: "file".into(),
             mode: "0644".into(),
             owner: "root".into(),
             group: "root".into(),
         },
         Content {
-            dst: "/var/lib/pangolin".into(),
+            dst: "/var/lib/kynofront".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/var/log/pangolin/bots".into(),
+            dst: "/var/log/kynofront/bots".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/var/log/pangolin/referers".into(),
+            dst: "/var/log/kynofront/referers".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/var/log/pangolin/access".into(),
+            dst: "/var/log/kynofront/access".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/var/cache/pangolin/bots".into(),
+            dst: "/var/cache/kynofront/bots".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/var/cache/pangolin/cache".into(),
+            dst: "/var/cache/kynofront/cache".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
     ];
 
     let expected_tun = vec![
         Content {
-            dst: "/usr/bin/pangolin-tun".into(),
+            dst: "/usr/bin/kyno-tun".into(),
             kind: "file".into(),
             mode: "0755".into(),
             owner: "root".into(),
             group: "root".into(),
         },
         Content {
-            dst: "/usr/lib/systemd/system/pangolin-tun.service".into(),
+            dst: "/usr/lib/systemd/system/kyno-tun.service".into(),
             kind: "file".into(),
             mode: "0644".into(),
             owner: "root".into(),
             group: "root".into(),
         },
         Content {
-            dst: "/etc/pangolin/tun.yml".into(),
+            dst: "/etc/kynofront/tun.yml".into(),
             kind: "config|noreplace".into(),
             mode: "0640".into(),
             owner: "root".into(),
-            group: "pangolin".into(),
+            group: "kynofront".into(),
         },
         Content {
-            dst: "/var/lib/pangolin-tun".into(),
+            dst: "/var/lib/kyno-tun".into(),
             kind: "dir".into(),
             mode: "0750".into(),
-            owner: "pangolin".into(),
-            group: "pangolin".into(),
+            owner: "kynofront".into(),
+            group: "kynofront".into(),
         },
     ];
 
     let dir = tempfile::TempDir::new().expect("temp dir");
-    for (package, expected) in [
-        ("pangolin-ngx", &expected_ngx),
-        ("pangolin-tun", &expected_tun),
-    ] {
+    for (package, expected) in [("kyno-front", &expected_front), ("kyno-tun", &expected_tun)] {
         let rendered = render_nfpm(
             package,
             "amd64",
@@ -1216,7 +1210,7 @@ fn private_key_marker() -> String {
 fn the_archive_private_key_is_not_in_the_repository() {
     let marker = private_key_marker();
 
-    let key = read_repo_file("packaging/keys/pangolin-archive-keyring.asc");
+    let key = read_repo_file("packaging/keys/kynofront-archive-keyring.asc");
     assert!(
         key.starts_with("-----BEGIN PGP PUBLIC KEY BLOCK-----"),
         "the committed key must be the public one"
@@ -1397,7 +1391,7 @@ fn the_publish_script_refuses_a_key_that_did_not_sign() {
         .arg("0.3.0")
         // The committed key — the throwaway one is what signs.
         .arg("--key")
-        .arg(repo_root().join("packaging/keys/pangolin-archive-keyring.asc"))
+        .arg(repo_root().join("packaging/keys/kynofront-archive-keyring.asc"))
         .arg("--sign")
         .env("GNUPGHOME", &home)
         .output()
@@ -1499,7 +1493,7 @@ while [ $# -gt 0 ]; do\n\
     shift\n\
 done\n\
 cp \"$config\" \"{recorded}\"\n\
-touch pangolin-test.deb pangolin-test.rpm\n",
+touch kynofront-test.deb kynofront-test.rpm\n",
             recorded = recorded.display()
         ),
     );
@@ -1513,7 +1507,7 @@ touch pangolin-test.deb pangolin-test.rpm\n",
     // never reads it.
     let binaries = dir.path().join("bin-input");
     fs::create_dir_all(&binaries).expect("create the binary directory");
-    for name in ["pangolin-ngx", "pangolin-tun"] {
+    for name in ["kyno-front", "kyno-tun"] {
         fs::write(binaries.join(name), "#!/bin/sh\n").expect("write the fake binary");
     }
 
@@ -1561,8 +1555,8 @@ touch pangolin-test.deb pangolin-test.rpm\n",
 /// A throwaway root the lifecycle scripts are driven against.
 ///
 /// The scripts touch absolute paths — `/usr/lib/systemd/system`,
-/// `/etc/pangolin`, `/var/lib/pangolin` — so they read them through
-/// `PANGOLIN_ROOT`, which is empty in production and points here in
+/// `/etc/kynofront`, `/var/lib/kynofront` — so they read them through
+/// `KYNO_FRONT_ROOT`, which is empty in production and points here in
 /// the test.  The fake tools in `bin` record what the scripts tried
 /// to do, so the test can assert on the calls without a systemd and
 /// without root.
@@ -1576,13 +1570,13 @@ struct Sandbox {
 
 impl Sandbox {
     /// A sandbox with the given unit files installed, and with neither
-    /// the `pangolin` group nor the `pangolin` user in existence.
+    /// the `kynofront` group nor the `kynofront` user in existence.
     fn with_units(units: &[&str]) -> Self {
         Self::with_state(units, false, false)
     }
 
     /// A sandbox with the given unit files installed and the given
-    /// state of the `pangolin` group and user.
+    /// state of the `kynofront` group and user.
     ///
     /// The state matters: the Ansible role and `install.sh` create
     /// that user, so a host that already has one is the normal case,
@@ -1642,7 +1636,7 @@ impl Sandbox {
             .arg(repo_root().join("packaging/scripts").join(script))
             .args(args)
             .env("PATH", &self.bin)
-            .env("PANGOLIN_ROOT", self.root())
+            .env("KYNO_FRONT_ROOT", self.root())
             .env("HOME", self.dir.path())
             .env("TMPDIR", self.dir.path())
             .env(
@@ -1650,7 +1644,7 @@ impl Sandbox {
                 if self.group_exists { "1" } else { "0" },
             )
             .env("FAKE_USER_EXISTS", if self.user_exists { "1" } else { "0" })
-            .env("FAKE_USER_NAME", "pangolin")
+            .env("FAKE_USER_NAME", "kynofront")
             .output()
             .expect("run the lifecycle script")
     }
@@ -1716,7 +1710,7 @@ for arg in "$@"; do
     esac
 done
 if [ "$group" = created ] && [ "${FAKE_GROUP_EXISTS:-0}" = 1 ]; then
-    echo "useradd: group ${FAKE_USER_NAME:-pangolin} exists - if you want to add this user to that group, use -g." >&2
+    echo "useradd: group ${FAKE_USER_NAME:-kynofront} exists - if you want to add this user to that group, use -g." >&2
     exit 9
 fi
 exit 0
@@ -1740,7 +1734,7 @@ fn fake_groupadd(calls: &Path) -> String {
 /// has not finished the setup.
 #[test]
 fn the_postinstall_enables_the_gateway_and_not_the_tunnel_node() {
-    let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
     let output = sandbox.run("postinstall.sh", &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1750,21 +1744,21 @@ fn the_postinstall_enables_the_gateway_and_not_the_tunnel_node() {
         "the postinstall must not fail:\n{stdout}{stderr}"
     );
     assert!(
-        sandbox.wants_link("pangolin-ngx.service").is_some(),
+        sandbox.wants_link("kyno-front.service").is_some(),
         "the gateway must be enabled for the next boot"
     );
     assert!(
-        sandbox.wants_link("pangolin-tun.service").is_none(),
+        sandbox.wants_link("kyno-tun.service").is_none(),
         "the tunnel node must not be enabled"
     );
 
     // The operator is told what is left to do.
     assert!(
-        stdout.contains("/etc/pangolin/ngx.yml"),
+        stdout.contains("/etc/kynofront/front.yml"),
         "the postinstall must name the configuration file:\n{stdout}"
     );
     assert!(
-        stdout.contains("systemctl start pangolin-ngx"),
+        stdout.contains("systemctl start kyno-front"),
         "the postinstall must say how to start the gateway:\n{stdout}"
     );
 
@@ -1781,12 +1775,12 @@ fn the_postinstall_enables_the_gateway_and_not_the_tunnel_node() {
     // at the first request, under the service's umask and with the
     // wrong owner.
     for directory in [
-        "var/lib/pangolin",
-        "var/log/pangolin/bots",
-        "var/log/pangolin/referers",
-        "var/log/pangolin/access",
-        "var/cache/pangolin/bots",
-        "var/cache/pangolin/cache",
+        "var/lib/kynofront",
+        "var/log/kynofront/bots",
+        "var/log/kynofront/referers",
+        "var/log/kynofront/access",
+        "var/cache/kynofront/bots",
+        "var/cache/kynofront/cache",
     ] {
         assert!(
             sandbox.root().join(directory).is_dir(),
@@ -1804,7 +1798,7 @@ fn the_postinstall_enables_the_gateway_and_not_the_tunnel_node() {
 #[test]
 fn the_postinstall_leaves_the_enable_state_alone_on_an_upgrade() {
     for arguments in [vec!["configure", "0.3.0-1"], vec!["2"]] {
-        let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
+        let sandbox = Sandbox::with_units(&["kyno-front.service"]);
         let output = sandbox.run("postinstall.sh", &arguments);
         assert!(
             output.status.success(),
@@ -1812,7 +1806,7 @@ fn the_postinstall_leaves_the_enable_state_alone_on_an_upgrade() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(
-            sandbox.wants_link("pangolin-ngx.service").is_none(),
+            sandbox.wants_link("kyno-front.service").is_none(),
             "an upgrade must not enable the unit again: {arguments:?}"
         );
     }
@@ -1828,7 +1822,7 @@ fn the_postinstall_leaves_the_enable_state_alone_on_an_upgrade() {
 /// holds.
 #[test]
 fn the_postinstall_restarts_a_running_service_on_an_upgrade() {
-    let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
     let output = sandbox.run("postinstall.sh", &["configure", "0.3.0-1"]);
     assert!(
         output.status.success(),
@@ -1838,7 +1832,7 @@ fn the_postinstall_restarts_a_running_service_on_an_upgrade() {
 
     let calls = sandbox.calls();
     assert!(
-        calls.contains("systemctl try-restart pangolin-ngx.service"),
+        calls.contains("systemctl try-restart kyno-front.service"),
         "an upgrade must restart the running service:\n{calls}"
     );
     assert!(
@@ -1856,8 +1850,8 @@ fn the_postinstall_restarts_a_running_service_on_an_upgrade() {
 /// script stops it and tells the operator what to move.
 #[test]
 fn the_postinstall_warns_about_a_flat_tun_configuration() {
-    let sandbox = Sandbox::with_units(&["pangolin-tun.service"]);
-    let config = sandbox.root().join("etc/pangolin/tun.yml");
+    let sandbox = Sandbox::with_units(&["kyno-tun.service"]);
+    let config = sandbox.root().join("etc/kynofront/tun.yml");
     fs::create_dir_all(config.parent().expect("a parent")).expect("create the config dir");
     fs::write(&config, "server: 127.0.0.1:9001\ntoken: dev\nname: local\n")
         .expect("write the old configuration");
@@ -1875,12 +1869,12 @@ fn the_postinstall_warns_about_a_flat_tun_configuration() {
 
     let calls = sandbox.calls();
     assert!(
-        !calls.contains("try-restart pangolin-tun.service"),
+        !calls.contains("try-restart kyno-tun.service"),
         "the new binary cannot read the old configuration — the unit must not be \
          restarted into a restart loop:\n{calls}"
     );
     assert!(
-        calls.contains("stop pangolin-tun.service"),
+        calls.contains("stop kyno-tun.service"),
         "the unit must be stopped instead:\n{calls}"
     );
 }
@@ -1888,8 +1882,8 @@ fn the_postinstall_warns_about_a_flat_tun_configuration() {
 /// A configuration in the new format is left alone.
 #[test]
 fn the_postinstall_leaves_a_gateway_list_configuration_alone() {
-    let sandbox = Sandbox::with_units(&["pangolin-tun.service"]);
-    let config = sandbox.root().join("etc/pangolin/tun.yml");
+    let sandbox = Sandbox::with_units(&["kyno-tun.service"]);
+    let config = sandbox.root().join("etc/kynofront/tun.yml");
     fs::create_dir_all(config.parent().expect("a parent")).expect("create the config dir");
     fs::write(
         &config,
@@ -1910,7 +1904,7 @@ fn the_postinstall_leaves_a_gateway_list_configuration_alone() {
 
     let calls = sandbox.calls();
     assert!(
-        calls.contains("try-restart pangolin-tun.service"),
+        calls.contains("try-restart kyno-tun.service"),
         "a configuration the new binary can read must be restarted:\n{calls}"
     );
 }
@@ -1923,8 +1917,8 @@ fn the_postinstall_leaves_a_gateway_list_configuration_alone() {
 /// configuration carries the admin password and the ACME account.
 #[test]
 fn the_postremove_removes_the_configuration_only_on_a_purge() {
-    let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
-    let config = sandbox.root().join("etc/pangolin/ngx.yml");
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
+    let config = sandbox.root().join("etc/kynofront/front.yml");
     fs::create_dir_all(config.parent().expect("a parent")).expect("create the config dir");
     fs::write(&config, "admin:\n  password: secret\n").expect("write the config");
 
@@ -1954,7 +1948,7 @@ fn the_postremove_removes_the_configuration_only_on_a_purge() {
 /// node next to it; the gateway's unit is not even there.
 #[test]
 fn the_postinstall_enables_nothing_when_only_the_tunnel_node_is_installed() {
-    let sandbox = Sandbox::with_units(&["pangolin-tun.service"]);
+    let sandbox = Sandbox::with_units(&["kyno-tun.service"]);
     let output = sandbox.run("postinstall.sh", &[]);
 
     assert!(
@@ -1963,11 +1957,11 @@ fn the_postinstall_enables_nothing_when_only_the_tunnel_node_is_installed() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        sandbox.wants_link("pangolin-ngx.service").is_none(),
+        sandbox.wants_link("kyno-front.service").is_none(),
         "the gateway must not be enabled when it is not installed"
     );
     assert!(
-        sandbox.wants_link("pangolin-tun.service").is_none(),
+        sandbox.wants_link("kyno-tun.service").is_none(),
         "the tunnel node must not be enabled"
     );
 }
@@ -1975,16 +1969,16 @@ fn the_postinstall_enables_nothing_when_only_the_tunnel_node_is_installed() {
 /// An older installation is reported, and the install still succeeds.
 ///
 /// The tarball and the one-line installer put the gateway into
-/// `/usr/local/pangolin`.  The package uses a different layout
+/// `/usr/local/kynofront`.  The package uses a different layout
 /// entirely, and moving the runtime state of one into the other is
 /// not something an installer may do on its own — so the script
 /// warns and leaves the data alone.
 #[test]
 fn the_postinstall_warns_about_an_older_installation_without_failing() {
-    let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
-    let legacy = sandbox.root().join("usr/local/pangolin");
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
+    let legacy = sandbox.root().join("usr/local/kynofront");
     fs::create_dir_all(&legacy).expect("create the legacy directory");
-    fs::write(legacy.join("pangolin-ngx"), "#!/bin/sh\n").expect("write the legacy binary");
+    fs::write(legacy.join("kyno-front"), "#!/bin/sh\n").expect("write the legacy binary");
 
     let output = sandbox.run("postinstall.sh", &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1995,11 +1989,46 @@ fn the_postinstall_warns_about_an_older_installation_without_failing() {
         "an older installation must not fail the install:\n{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("/usr/local/pangolin"),
+        stderr.contains("/usr/local/kynofront"),
         "the warning must name the old directory:\n{stderr}"
     );
     assert!(
         stderr.contains("systemctl stop"),
+        "the warning must tell the operator to stop the old service:\n{stderr}"
+    );
+    assert!(
+        legacy.join("kyno-front").exists(),
+        "the old installation must be left where it is"
+    );
+}
+
+/// A pre-rebrand one-line install is still reported.
+///
+/// The previous release put the gateway in `/usr/local/pangolin`.
+/// The package does not share that layout, so the script has to
+/// name it — otherwise an upgrade leaves `pangolin-ngx` holding
+/// the ports.
+#[test]
+fn the_postinstall_warns_about_a_pre_rebrand_installation() {
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
+    let legacy = sandbox.root().join("usr/local/pangolin");
+    fs::create_dir_all(&legacy).expect("create the legacy directory");
+    fs::write(legacy.join("pangolin-ngx"), "#!/bin/sh\n").expect("write the legacy binary");
+
+    let output = sandbox.run("postinstall.sh", &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "a pre-rebrand installation must not fail the install:\n{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("/usr/local/pangolin"),
+        "the warning must name the old directory:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("systemctl stop pangolin-ngx"),
         "the warning must tell the operator to stop the old service:\n{stderr}"
     );
     assert!(
@@ -2008,7 +2037,7 @@ fn the_postinstall_warns_about_an_older_installation_without_failing() {
     );
 }
 
-/// The system user is created once, with the `pangolin` group as its
+/// The system user is created once, with the `kynofront` group as its
 /// primary group.
 ///
 /// The group is named with `--gid`, not with `--user-group`:
@@ -2033,12 +2062,12 @@ fn the_preinstall_creates_the_system_user_once() {
 
     let calls = sandbox.calls();
     assert!(
-        calls.contains("groupadd --system pangolin"),
+        calls.contains("groupadd --system kynofront"),
         "the group must be created:\n{calls}"
     );
     assert!(
-        calls.contains("useradd --system --no-create-home --gid pangolin"),
-        "the user must be created with the pangolin group as its primary group:\n{calls}"
+        calls.contains("useradd --system --no-create-home --gid kynofront"),
+        "the user must be created with the kynofront group as its primary group:\n{calls}"
     );
     assert!(
         !calls.contains("--user-group"),
@@ -2046,7 +2075,7 @@ fn the_preinstall_creates_the_system_user_once() {
          already exists:\n{calls}"
     );
     assert!(
-        calls.contains("--home-dir /var/lib/pangolin"),
+        calls.contains("--home-dir /var/lib/kynofront"),
         "the user's home has to be the state directory:\n{calls}"
     );
     assert!(
@@ -2055,7 +2084,7 @@ fn the_preinstall_creates_the_system_user_once() {
     );
 }
 
-/// An existing `pangolin` user is left alone.
+/// An existing `kynofront` user is left alone.
 ///
 /// The Ansible role and the one-line installer create that user, so a
 /// host that already has one is the normal case: the package has to
@@ -2089,7 +2118,7 @@ fn the_preinstall_leaves_an_existing_user_alone() {
 /// can take over without an outage.
 #[test]
 fn the_preremove_leaves_the_service_running_during_an_upgrade() {
-    let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
 
     for argument in ["upgrade", "1"] {
         let output = sandbox.run("preremove.sh", &[argument]);
@@ -2115,14 +2144,14 @@ fn the_preremove_leaves_the_service_running_during_an_upgrade() {
     assert!(
         sandbox
             .calls()
-            .contains("systemctl stop pangolin-ngx.service"),
+            .contains("systemctl stop kyno-front.service"),
         "a removal must stop the service:\n{}",
         sandbox.calls()
     );
     assert!(
         sandbox
             .calls()
-            .contains("systemctl disable pangolin-ngx.service"),
+            .contains("systemctl disable kyno-front.service"),
         "a removal must take the service out of the boot sequence:\n{}",
         sandbox.calls()
     );
@@ -2135,10 +2164,10 @@ fn the_preremove_leaves_the_service_running_during_an_upgrade() {
 /// non-empty directory is left alone by dpkg anyway.
 #[test]
 fn the_postremove_reports_the_state_it_leaves_behind() {
-    let sandbox = Sandbox::with_units(&["pangolin-ngx.service"]);
-    let state = sandbox.root().join("var/lib/pangolin");
+    let sandbox = Sandbox::with_units(&["kyno-front.service"]);
+    let state = sandbox.root().join("var/lib/kynofront");
     fs::create_dir_all(&state).expect("create the state directory");
-    fs::write(state.join("pangolin.db"), "sqlite").expect("write the database");
+    fs::write(state.join("kynofront.db"), "sqlite").expect("write the database");
 
     let output = sandbox.run("postremove.sh", &["remove"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -2149,11 +2178,11 @@ fn the_postremove_reports_the_state_it_leaves_behind() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        state.join("pangolin.db").exists(),
+        state.join("kynofront.db").exists(),
         "the database must survive the uninstall"
     );
     assert!(
-        stdout.contains("/var/lib/pangolin"),
+        stdout.contains("/var/lib/kynofront"),
         "the postremove must name the directory it left behind:\n{stdout}"
     );
 }

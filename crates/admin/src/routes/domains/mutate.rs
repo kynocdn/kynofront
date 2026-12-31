@@ -18,7 +18,7 @@ use crate::{App, redirect_response};
 
 use std::collections::HashMap;
 
-use pangolin_core::types::{ChallengeKind, Domain};
+use kyno_core::types::{ChallengeKind, Domain};
 
 type Resp = Response<Full<Bytes>>;
 
@@ -35,7 +35,7 @@ pub struct DomainForm {
 
 /// Parse and validate a domain form.
 ///
-/// The same parser serves the HTML form and the KynoCDN Console-facing JSON
+/// The same parser serves the HTML form and the KynoDash-facing JSON
 /// API (issue #185) — a submission the form rejects is rejected here
 /// too, with the same message.
 ///
@@ -68,7 +68,7 @@ pub fn parse_domain_form(
     if site_name.is_empty() {
         return Err(lang.t("domains.error.select_site").into_owned());
     }
-    if existing.is_none() && !pangolin_core::is_valid_domain(domain) {
+    if existing.is_none() && !kyno_core::is_valid_domain(domain) {
         return Err(lang.t("domains.error.invalid_format").into_owned());
     }
     let dns_provider = params
@@ -207,11 +207,7 @@ async fn domain_save_target(app: &Arc<App>, next_site: Option<&str>) -> String {
     // The read runs on the blocking pool (issue #254).
     let key = name.to_string();
     let exists = app
-        .with_db_or(move |db| {
-            pangolin_core::db::get_site(db, &key)
-                .unwrap_or(None)
-                .is_some()
-        })
+        .with_db_or(move |db| kyno_core::db::get_site(db, &key).unwrap_or(None).is_some())
         .await;
     if exists {
         format!("/site/{}/domains", urlencoding::encode(name))
@@ -241,7 +237,7 @@ pub async fn handle_create(
                 &domain_for_db,
                 None,
                 &|name| {
-                    pangolin_core::db::get_dns_provider(conn, name)
+                    kyno_core::db::get_dns_provider(conn, name)
                         .unwrap_or(None)
                         .is_some()
                 },
@@ -270,7 +266,7 @@ pub async fn handle_create(
         }
     };
 
-    let d = pangolin_core::types::Domain {
+    let d = kyno_core::types::Domain {
         domain,
         site_name: parsed.site_name,
         enabled: parsed.enabled,
@@ -287,7 +283,7 @@ pub async fn handle_create(
     let cert_dir = app.cert_manager.cert_dir.clone();
     let result = app
         .with_db_res(move |db| {
-            let result = pangolin_core::db::upsert_domain(db, &d);
+            let result = kyno_core::db::upsert_domain(db, &d);
             // Phase-1 lifecycle write (issue #45): an auto-issue domain gets a
             // Pending placeholder row in `certs` immediately, so the dashboard
             // and `/certs` table reflect the operator's intent before the
@@ -296,7 +292,7 @@ pub async fn handle_create(
             // so the operator's history isn't clobbered by a re-save of the
             // domain form.
             if matches!(result, Ok(())) && d.auto_issue {
-                let _ = pangolin_core::db::ensure_pending_cert_row(db, &d.domain, &cert_dir);
+                let _ = kyno_core::db::ensure_pending_cert_row(db, &d.domain, &cert_dir);
             }
             // fix/cert_www: refresh the domain → cert link cache. If the
             // upsert succeeded, recompute this domain's link (it may have
@@ -362,7 +358,7 @@ pub async fn handle_update(
     let existing = {
         // The read runs on the blocking pool (issue #254).
         let key = domain_pk.clone();
-        app.with_db_or(move |db| pangolin_core::db::get_domain(db, &key).unwrap_or(None))
+        app.with_db_or(move |db| kyno_core::db::get_domain(db, &key).unwrap_or(None))
             .await
     };
     let Some(existing) = existing else {
@@ -383,7 +379,7 @@ pub async fn handle_update(
                 &domain_for_db,
                 Some(&existing_for_db),
                 &|name| {
-                    pangolin_core::db::get_dns_provider(conn, name)
+                    kyno_core::db::get_dns_provider(conn, name)
                         .unwrap_or(None)
                         .is_some()
                 },
@@ -417,7 +413,7 @@ pub async fn handle_update(
         }
     };
 
-    let updated = pangolin_core::types::Domain {
+    let updated = kyno_core::types::Domain {
         domain: existing.domain.clone(),
         site_name: parsed.site_name,
         enabled: parsed.enabled,
@@ -435,14 +431,14 @@ pub async fn handle_update(
     let cert_dir = app.cert_manager.cert_dir.clone();
     let result = app
         .with_db_res(move |db| {
-            let result = pangolin_core::db::upsert_domain(db, &updated);
+            let result = kyno_core::db::upsert_domain(db, &updated);
             // Phase-1 lifecycle write (issue #45): if the operator turned
             // auto-issue on (or left it on) and there's no cert row yet, plant
             // a Pending placeholder so the dashboard reflects intent before
             // the background ACME loop ticks. The helper is idempotent so
             // pre-existing rows (Issued, Failed, …) are preserved.
             if matches!(result, Ok(())) && updated.auto_issue {
-                let _ = pangolin_core::db::ensure_pending_cert_row(db, &updated.domain, &cert_dir);
+                let _ = kyno_core::db::ensure_pending_cert_row(db, &updated.domain, &cert_dir);
             }
             // fix/cert_www: refresh the cert link. See handle_create for
             // the rationale; same warning-on-failure pattern.
@@ -494,7 +490,7 @@ async fn render_edit_page_with_error(
     domain_pk: &str,
     error: &str,
     csrf: &str,
-    existing: &pangolin_core::types::Domain,
+    existing: &kyno_core::types::Domain,
     values: &FormValues,
     lang: Lang,
 ) -> http::Result<Resp> {
@@ -503,8 +499,8 @@ async fn render_edit_page_with_error(
     let (sites, dns_providers) = app
         .with_db_or(|db| {
             (
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
-                pangolin_core::db::list_dns_providers(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_dns_providers(db).unwrap_or_default(),
             )
         })
         .await;
@@ -560,8 +556,8 @@ async fn render_create_page_with_error(
     let (sites, dns_providers) = app
         .with_db_or(|db| {
             (
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
-                pangolin_core::db::list_dns_providers(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_dns_providers(db).unwrap_or_default(),
             )
         })
         .await;
@@ -623,7 +619,7 @@ pub async fn handle_delete(
     {
         let key = d.clone();
         let _ = app
-            .with_db_res(move |db| pangolin_core::db::delete_domain(db, &key))
+            .with_db_res(move |db| kyno_core::db::delete_domain(db, &key))
             .await;
         // fix/cert_www: drop this domain's link from the cache. Any
         // cert row that previously covered it is left in place — the
@@ -648,7 +644,7 @@ pub async fn api_handle_delete(
     }
     let key = domain.clone();
     let _ = app
-        .with_db_res(move |db| pangolin_core::db::delete_domain(db, &key))
+        .with_db_res(move |db| kyno_core::db::delete_domain(db, &key))
         .await;
     // fix/cert_www: see handle_delete above.
     app.cert_links.remove_domain(&domain);

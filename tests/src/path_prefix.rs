@@ -2,7 +2,7 @@
 //!
 //! Covers: tests/CHECKLIST.md → Path Prefix (2 tests)
 //!
-//! Tests that ngx forwards request paths correctly when backend has a path prefix.
+//! Tests that front forwards request paths correctly when backend has a path prefix.
 //!
 //! Per README behavior for `backend: http://host/prefix`:
 //!   GET /users     → forwards to http://host/prefix/users
@@ -12,12 +12,12 @@
 //!   GET /users     → forwards to http://host/prefix/users (no double-slash)
 //!
 //! These tests verify Indexes domain routing + parse_backend extraction.
-//! The actual path-rewriting happens in ngx proxy; we test the upstream logic.
+//! The actual path-rewriting happens in front proxy; we test the upstream logic.
 
 use chrono::Utc;
-use pangolin_core::index::{Indexes, lookup_site};
-use pangolin_core::parse::parse_backend;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::index::{Indexes, lookup_site};
+use kyno_core::parse::parse_backend;
+use kyno_core::types::{Domain, HostMode, Site};
 
 fn make_site(name: &str, backend: &str) -> Site {
     Site {
@@ -68,7 +68,7 @@ fn path_prefix_no_trailing_slash() {
     assert_eq!(tun_name, "");
     assert_eq!(url, "http://127.0.0.1:8080/api");
 
-    // The URL contains /api prefix — ngx proxy must strip /api when forwarding
+    // The URL contains /api prefix — front proxy must strip /api when forwarding
     // We verify the site backend has the prefix
     assert_eq!(result.unwrap().backend, "http://127.0.0.1:8080/api");
 }

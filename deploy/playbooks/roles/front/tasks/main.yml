@@ -1,0 +1,107 @@
+---
+# The .env → Ansible bridge lives in the parent playbook's `vars:`
+# block (`deploy/playbooks/front.yml`), not here. `vars:` is a play-
+# level keyword and is not allowed inside a task file.
+#
+# Upload first, restart last — old binary keeps serving through
+# the upload, downtime is a single restart. Binary gets a single
+# rolling `.bak`, not a timestamped stack.
+
+- name: Check if kynofront user exists
+  # The kynofront user is shared with the tun role. On a host that
+  # already runs tun, that user is held by the `kyno-tun`
+  # process — calling `usermod` against it (e.g. to align home or
+  # shell) would fail. So we only create it if it's missing, and we
+  # do not try to align any attributes; the systemd unit's `User=`
+  # and `WorkingDirectory=` are what actually control service
+  # execution, the passwd fields are irrelevant.
+  ansible.builtin.getent:
+    database: passwd
+    key: kynofront
+  # `getent` returns success even when the key is missing — the
+  # only signal is `ansible_facts.getent_passwd` not containing
+  # the user. `failed_when: false` is kept so a transport error
+  # doesn't mask the lookup; the `when:` below does the actual
+  # existence check.
+  failed_when: false
+  changed_when: false
+
+- name: Create kynofront user (only if absent)
+  become: true
+  user:
+    name: kynofront
+    state: present
+    system: yes
+  when: "'kynofront' not in (ansible_facts.getent_passwd | default({}))"
+
+- name: Create workdir
+  become: true
+  file:
+    path: /usr/local/kynofront
+    state: directory
+    owner: kynofront
+    group: kynofront
+    mode: 0755
+
+- name: Create data directory
+  become: true
+  file:
+    path: /usr/local/kynofront/data
+    state: directory
+    owner: kynofront
+    group: kynofront
+    mode: 0755
+
+- name: Create certs directory
+  become: true
+  file:
+    path: /usr/local/kynofront/certs
+    state: directory
+    owner: kynofront
+    group: kynofront
+    mode: 0755
+
+- name: Backup existing front binary to .bak
+  ansible.builtin.include_tasks: ../../common/tasks/backup-rolling-binary.yml
+  vars:
+    binary_name: kyno-front
+
+- name: Upload front binary
+  become: true
+  copy:
+    src: "{{ playbook_dir }}/../../build/output/kyno-front"
+    dest: /usr/local/kynofront/kyno-front
+    owner: kynofront
+    group: kynofront
+    mode: 0755
+  notify: restart front
+
+- name: Upload front config
+  become: true
+  template:
+    src: front.yml.j2
+    dest: /usr/local/kynofront/front.yml
+    owner: kynofront
+    group: kynofront
+    mode: 0644
+  notify: restart front
+
+- name: Upload front systemd service
+  become: true
+  copy:
+    src: front.service
+    dest: /etc/systemd/system/kyno-front.service
+  notify:
+    - reload systemd
+    - restart front
+
+- name: Enable front service
+  # Boot-time enable only; the trailing `restart front` handler is
+  # the single source of truth for "start the service" — both
+  # fresh install and binary refresh route through it. This task
+  # intentionally has no `state:` so an idempotent no-op deploy
+  # doesn't silently start a service the operator left down.
+  ansible.builtin.systemd:
+    name: kyno-front
+    enabled: true
+    masked: no

@@ -5,21 +5,21 @@
 //! is gone within seconds of the save, and the file of today is still
 //! there.
 //!
-//! Prerequisite: `make build` (or `cargo build --release -p ngx -p tun`).
+//! Prerequisite: `make build` (or `cargo build --release -p front -p tun`).
 
 use std::time::Duration;
 
 use chrono::NaiveDate;
 
 use crate::admin_harness::AdminClient;
-use crate::harness::{NgxProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, init_kynofront_db};
 
 /// The access log's directory of the running gateway.
 ///
 /// The binary runs with its working directory in the test's tempdir,
 /// so the default `./logs/access` lands there.
-fn access_log_dir(ngx: &NgxProcess) -> std::path::PathBuf {
-    ngx.work_dir().join("logs/access")
+fn access_log_dir(front: &FrontProcess) -> std::path::PathBuf {
+    front.work_dir().join("logs/access")
 }
 
 /// Plant a per-day file in the access log's directory.
@@ -54,8 +54,8 @@ async fn wait_for_removal(path: &std::path::Path) -> bool {
 /// and outside the window of one day the operator is about to save.
 #[tokio::test]
 async fn the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retention() {
-    let ngx = NgxProcess::start(init_pangolin_db).await;
-    let dir = access_log_dir(&ngx);
+    let front = FrontProcess::start(init_kynofront_db).await;
+    let dir = access_log_dir(&front);
     let today = chrono::Utc::now().date_naive();
     let expired = plant(&dir, today - chrono::Duration::days(3));
     let current = plant(&dir, today);
@@ -63,7 +63,7 @@ async fn the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retentio
     // of seven days keeps a three-day-old file.
     assert!(expired.exists(), "the file is there before the save");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let csrf = client
         .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())
@@ -97,19 +97,20 @@ async fn the_gateway_deletes_an_expired_file_after_the_operator_saves_a_retentio
 /// the active one — exactly where the worker looks for it.
 #[tokio::test]
 async fn the_gateway_deletes_a_rolled_process_log_file_after_the_operator_saves_a_retention() {
-    let ngx = NgxProcess::start_with_log_config(init_pangolin_db, "file: \"pangolin.log\"").await;
-    let dir = ngx.work_dir();
+    let front =
+        FrontProcess::start_with_log_config(init_kynofront_db, "file: \"kynofront.log\"").await;
+    let dir = front.work_dir();
     let today = chrono::Utc::now().date_naive();
     // A rolled file of two days ago: inside the default window of
     // thirty days, and outside the window of one day the operator is
     // about to save.
     let rolled = dir.join(format!(
-        "pangolin.log.{}",
+        "kynofront.log.{}",
         today - chrono::Duration::days(2)
     ));
     std::fs::write(&rolled, "{}\n").expect("plant the rolled file");
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let csrf = client
         .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())
@@ -133,7 +134,7 @@ async fn the_gateway_deletes_a_rolled_process_log_file_after_the_operator_saves_
         "the rolled file that fell out of the retention window is gone"
     );
     assert!(
-        dir.join("pangolin.log").exists(),
+        dir.join("kynofront.log").exists(),
         "the active file is not a candidate — it carries no date"
     );
 }
@@ -144,12 +145,12 @@ async fn the_gateway_deletes_a_rolled_process_log_file_after_the_operator_saves_
 /// year old survives the pass the write triggers.
 #[tokio::test]
 async fn a_retention_of_zero_keeps_the_old_files() {
-    let ngx = NgxProcess::start(init_pangolin_db).await;
-    let dir = access_log_dir(&ngx);
+    let front = FrontProcess::start(init_kynofront_db).await;
+    let dir = access_log_dir(&front);
     let today = chrono::Utc::now().date_naive();
     let old = plant(&dir, today - chrono::Duration::days(365));
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.unwrap();
     let csrf = client
         .csrf_token(&client.get("/settings").await.unwrap().text().await.unwrap())

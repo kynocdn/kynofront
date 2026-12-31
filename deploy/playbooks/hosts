@@ -1,4 +1,4 @@
-[ngx]
+[front]
 ny-us ansible_host=ny-us ansible_user=yaitoo 
 sh-ali ansible_host=sh-ali ansible_user=ecs-user 
 la-us ansible_host=la-us ansible_user=yaitoo 
@@ -6,8 +6,13 @@ sv-us ansible_host=sv-us ansible_user=yaitoo
 sj-us ansible_host=sj-us ansible_user=yaitoo
 
 
-[ngx:vars]
+[front:vars]
 ansible_python_interpreter=auto_silent
+front_port_http=80
+front_port_https=0
+front_log_level=info
+front_acme=false
+front_acme_email=
 
 [tun]
 xiajie ansible_host=xiajie ansible_user=dayi 
@@ -16,13 +21,6 @@ xiage ansible_host=xiage ansible_user=devin
 
 [tun:vars]
 ansible_python_interpreter=auto_silent
-
-# ngx defaults
-ngx_port_http=80
-ngx_port_https=0
-ngx_log_level=info
-ngx_acme=false
-ngx_acme_email=
 
 # tun defaults
 tun_server=0.0.0.0:9001

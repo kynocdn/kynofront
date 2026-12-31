@@ -1,4 +1,4 @@
-//! Entry point for the Pangolin tunnel client.
+//! Entry point for the KynoFront tunnel client.
 //!
 //! Loads its config from `tun.yml` (path overridable via `--config`).
 //! The previous CLI-only mode (`--server` / `--token` / `--name`) has
@@ -25,12 +25,12 @@ mod config;
 mod test_env;
 
 use config::TunConfig;
-use pangolin_core::init_logger;
+use kyno_core::init_logger;
 use pangolin_tun::{TunSettings, TunnelClient};
 use tun::instance_lock::{self, InstanceLock, LockError};
 
 #[derive(Debug, clap::Parser)]
-#[command(name = "tun")]
+#[command(name = "kyno-tun")]
 #[command(about = env!("CARGO_PKG_DESCRIPTION"))]
 // The release workflow asserts that `--version` reports the tag the
 // binary was built from (see docs/release.md), so the string is the

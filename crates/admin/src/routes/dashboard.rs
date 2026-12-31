@@ -37,15 +37,15 @@ pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp
     let (sites, domains, tuns, certs, cert_counts) = match app
         .with_db(|db| {
             (
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
-                pangolin_core::db::list_domains(db).unwrap_or_default(),
-                pangolin_core::db::list_tuns(db).unwrap_or_default(),
-                pangolin_core::db::list_certs(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_domains(db).unwrap_or_default(),
+                kyno_core::db::list_tuns(db).unwrap_or_default(),
+                kyno_core::db::list_certs(db).unwrap_or_default(),
                 // Per-status counts for the new Certs card badges
                 // (issue #45). The helper returns every variant
                 // (zero-valued if absent), so the template doesn't
                 // have to special-case missing keys.
-                pangolin_core::db::count_certs_by_status(db).unwrap_or_default(),
+                kyno_core::db::count_certs_by_status(db).unwrap_or_default(),
             )
         })
         .await
@@ -67,15 +67,15 @@ pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp
 
     let online_tuns = tuns.iter().filter(|t| t.online).count();
     let cert_in_flight_count = cert_counts
-        .get(&pangolin_core::CertStatus::Pending)
+        .get(&kyno_core::CertStatus::Pending)
         .copied()
         .unwrap_or(0)
         + cert_counts
-            .get(&pangolin_core::CertStatus::Issuing)
+            .get(&kyno_core::CertStatus::Issuing)
             .copied()
             .unwrap_or(0);
     let cert_failed_count = cert_counts
-        .get(&pangolin_core::CertStatus::Failed)
+        .get(&kyno_core::CertStatus::Failed)
         .copied()
         .unwrap_or(0);
 
@@ -139,13 +139,13 @@ pub fn blocked_rows(app: &Arc<App>, lang: Lang) -> Vec<BlockedRow> {
             rule_blocks: c.rule_blocks,
             throttled: c.throttled,
             // Where the block came from — the local limiter or a peer
-            // the KynoCDN Console handed down (issue #437). The wording
+            // the KynoDash handed down (issue #437). The wording
             // comes from the catalog, never from Rust.
             source: match c.source {
-                pangolin_core::ratelimit::BlockSource::Local => {
+                kyno_core::ratelimit::BlockSource::Local => {
                     lang.t("dashboard.blocked.source_local").into_owned()
                 }
-                pangolin_core::ratelimit::BlockSource::Peer => {
+                kyno_core::ratelimit::BlockSource::Peer => {
                     lang.t("dashboard.blocked.source_peer").into_owned()
                 }
             },
@@ -158,17 +158,17 @@ pub fn blocked_rows(app: &Arc<App>, lang: Lang) -> Vec<BlockedRow> {
 /// Convert an `EventBuffer` entry into the template-friendly
 /// [`ActivityRow`]. Kept here (and not on `EventType`) because the
 /// `kind`/`is_error`/`message` labels are admin-UI vocabulary and
-/// `pangolin-core` shouldn't grow opinions about that.
+/// `kyno-core` shouldn't grow opinions about that.
 ///
 /// The message wording comes from the language catalog; the `kind` tag
 /// stays a technical identifier, because the template picks the pill
 /// colour off it.
 fn activity_row(
-    e: pangolin_core::Event,
+    e: kyno_core::Event,
     now: chrono::DateTime<chrono::Utc>,
     lang: Lang,
 ) -> ActivityRow {
-    use pangolin_core::EventType::*;
+    use kyno_core::EventType::*;
     let when = crate::templates::relative_time(e.timestamp, now, lang);
     let (kind, message, is_error) = match e.event {
         TunConnected { name } => (

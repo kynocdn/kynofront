@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}{{ lang.t("logs_tun.page_title") }} — Pangolin{% endblock %}
+{% block title %}{{ lang.t("logs_tun.page_title") }} — KynoFront{% endblock %}
 
 {% block content %}
 <main class="min-w-0 w-full px-4 py-6 md:px-6 lg:px-8">
@@ -57,14 +57,14 @@
   </div>
 
   <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">
-    {{ lang.t("logs_tun.footnote_1") }} <code>log.tun.recent</code>{{ lang.t("logs_tun.footnote_2") }} <code>log.tun.capacity</code>{{ lang.t("logs_tun.footnote_3") }} <code>pangolin-ngx</code> {{ lang.t("logs_tun.footnote_4") }}
+    {{ lang.t("logs_tun.footnote_1") }} <code>log.tun.recent</code>{{ lang.t("logs_tun.footnote_2") }} <code>log.tun.capacity</code>{{ lang.t("logs_tun.footnote_3") }} <code>kyno-front</code> {{ lang.t("logs_tun.footnote_4") }}
   </p>
 </main>
 
 <script>
 (function() {
   "use strict";
-  const I18N = window.__PANGOLIN_I18N || {};
+  const I18N = window.__KYNO_FRONT_I18N || {};
   // ── Status pill ────────────────────────────────────────────────────────
   const statusDot = document.getElementById("logs-status-dot");
   const statusText = document.getElementById("logs-status-text");

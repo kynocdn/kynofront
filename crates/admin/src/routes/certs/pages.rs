@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::Response;
 use http_body_util::Full;
-use pangolin_core::CertStatus;
+use kyno_core::CertStatus;
 
 use crate::App;
 use crate::i18n::Lang;
@@ -27,7 +27,7 @@ fn ok_html(body: String) -> http::Result<Resp> {
 /// `status_filter` is the raw value of the `status` query parameter,
 /// or `None` when no filter is requested. A comma-separated list
 /// (`status=pending,issuing`) is parsed into multiple [`CertStatus`]
-/// values and forwarded to [`pangolin_core::db::list_certs_by_status`];
+/// values and forwarded to [`kyno_core::db::list_certs_by_status`];
 /// unknown values are silently dropped (the chip-bar in the template
 /// only emits valid ones, and an operator pasting `status=garbage`
 /// gets the empty-list fallback rather than a 400).
@@ -43,11 +43,11 @@ pub async fn render(
     let (certs, counts) = app
         .with_db_or(move |db| {
             let certs = if parsed.is_empty() {
-                pangolin_core::db::list_certs(db).unwrap_or_default()
+                kyno_core::db::list_certs(db).unwrap_or_default()
             } else {
-                pangolin_core::db::list_certs_by_status(db, &parsed).unwrap_or_default()
+                kyno_core::db::list_certs_by_status(db, &parsed).unwrap_or_default()
             };
-            let counts = pangolin_core::db::count_certs_by_status(db).unwrap_or_default();
+            let counts = kyno_core::db::count_certs_by_status(db).unwrap_or_default();
             (certs, counts)
         })
         .await;
@@ -56,7 +56,7 @@ pub async fn render(
     // pre-formatted relative-time + expires-at. Keeps the template free
     // of Rust path expressions (Askama's expression parser can't follow
     // `crate::templates::relative_time(...)` or
-    // `pangolin_core::CertStatus::Failed`).
+    // `kyno_core::CertStatus::Failed`).
     let rows: Vec<CertRow> = certs
         .iter()
         .map(|c| CertRow::from_cert(c, now, lang))

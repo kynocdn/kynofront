@@ -41,8 +41,8 @@ pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp
     let (domains, sites) = app
         .with_db_or(|db| {
             (
-                pangolin_core::db::list_domains(db).unwrap_or_default(),
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_domains(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
             )
         })
         .await;
@@ -78,8 +78,8 @@ pub async fn render_create_page(
     let (sites, dns_providers) = app
         .with_db_or(|db| {
             (
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
-                pangolin_core::db::list_dns_providers(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_dns_providers(db).unwrap_or_default(),
             )
         })
         .await;
@@ -147,9 +147,9 @@ pub async fn render_edit_page(
     let (sites, dns_providers, existing) = app
         .with_db_or(move |db| {
             (
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
-                pangolin_core::db::list_dns_providers(db).unwrap_or_default(),
-                pangolin_core::db::get_domain(db, &domain_pk).unwrap_or(None),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_dns_providers(db).unwrap_or_default(),
+                kyno_core::db::get_domain(db, &domain_pk).unwrap_or(None),
             )
         })
         .await;
@@ -214,8 +214,8 @@ pub async fn render_for_site(
     let (all_domains, sites) = app
         .with_db_or(|db| {
             (
-                pangolin_core::db::list_domains(db).unwrap_or_default(),
-                pangolin_core::db::list_sites(db).unwrap_or_default(),
+                kyno_core::db::list_domains(db).unwrap_or_default(),
+                kyno_core::db::list_sites(db).unwrap_or_default(),
             )
         })
         .await;

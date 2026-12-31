@@ -1,22 +1,22 @@
 //! Real-binary e2e tests.
 //!
-//! Unlike the rest of `tests/src/*.rs` (which test the `pangolin-core`
+//! Unlike the rest of `tests/src/*.rs` (which test the `kyno-core`
 //! library with in-process mock backends), these tests drive the
-//! **actual `pangolin-ngx` and `pangolin-tun` binaries** the way
+//! **actual `kyno-front` and `kyno-tun` binaries** the way
 //! production would: real subprocesses, real ports, real TLS, real
 //! WebSocket upgrade, real CLI parsing.
 //!
-//! Run with: `cargo test --features integration -p pangolin-integration-tests real_e2e`
+//! Run with: `cargo test --features integration -p kyno-integration-tests real_e2e`
 //!
-//! Prerequisite: `make build` (or `cargo build --release -p ngx -p tun`)
-//! so the binaries exist at `target/release/{ngx,tun}`.
+//! Prerequisite: `make build` (or `cargo build --release -p front -p tun`)
+//! so the binaries exist at `target/release/{front,tun}`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{Duration as ChronoDuration, Utc};
-use pangolin_core::db;
+use kyno_core::db;
 use rusqlite::Connection;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,8 +24,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 
 use crate::harness::{
-    InspectingBackend, KeepAliveBackend, NgxProcess, RecordedRequest, TunProcess, find_double_crlf,
-    init_pangolin_db, raw_request_raw, seed_googlebot_registry,
+    FrontProcess, InspectingBackend, KeepAliveBackend, RecordedRequest, TunProcess,
+    find_double_crlf, init_kynofront_db, raw_request_raw, seed_googlebot_registry,
 };
 
 /// Issue a raw HTTP/1.1 GET to `addr` with the given `Host` header,
@@ -215,12 +215,12 @@ fn seed_tun_with_token(
 ///    prepending the `Host` header — so a request to host
 ///    `yaitoo.cn` with a `tun local → http://127.0.0.1:9020`
 ///    backend ended up at `http://yaitoo.cn/foo?bar` (DNS failure
-///    or wrong-server connection). Fixed by having ngx send the
+///    or wrong-server connection). Fixed by having front send the
 ///    full backend URL (e.g. `http://127.0.0.1:9020/foo?bar`) in
 ///    the `path` field.
 ///
 /// This test catches all three by performing a real HTTP request
-/// end-to-end: client → ngx → tun → backend. A regression on any
+/// end-to-end: client → front → tun → backend. A regression on any
 /// of the three bugs causes the request to hang/timeout.
 #[tokio::test]
 async fn real_e2e_tunnel_http_request_through_tun() {
@@ -231,12 +231,12 @@ async fn real_e2e_tunnel_http_request_through_tun() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         // Backend format: `tun_name:url`. The `office` prefix tells
-        // ngx to route through the "office" tun session. The URL is
+        // front to route through the "office" tun session. The URL is
         // the real destination — the tun client must use it as the
         // origin, NOT the Host header (Bug 3 regression check).
         seed_site(
@@ -248,14 +248,14 @@ async fn real_e2e_tunnel_http_request_through_tun() {
     })
     .await;
 
-    // Spin up a real `pangolin-tun` binary. It connects to ngx's
+    // Spin up a real `kyno-tun` binary. It connects to front's
     // tunnel port, performs the WS handshake + auth, and registers
     // itself in `app.tun_sessions["office"]`. After this returns,
     // every request to host `office.test` is supposed to flow
     // through this tun.
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) =
         raw_request(&addr, "office.test", "POST", "/api/echo?x=1&y=2", b"hello").await;
 
@@ -267,12 +267,12 @@ async fn real_e2e_tunnel_http_request_through_tun() {
         status,
         200,
         "expected 200 from backend via tunnel, got {status} (body={body:?}). \
-         ngx log:\n{}\ntun log:\n(proxied)",
-        ngx.log_string()
+         front log:\n{}\ntun log:\n(proxied)",
+        front.log_string()
     );
 
     // 2) Backend must have actually received the request — proves
-    //    ngx forwarded it through the tun to the configured
+    //    front forwarded it through the tun to the configured
     //    backend, not to some default / wrong host (Bug 3).
     let seen = backend.seen().await;
     assert_eq!(
@@ -281,9 +281,9 @@ async fn real_e2e_tunnel_http_request_through_tun() {
         "backend should have seen exactly 1 request, saw {}. \
          If 0, the request never reached the backend (Bug 3 — \
          wrong URL, or Bug 1/2 — request dropped before sending). \
-         ngx log:\n{}",
+         front log:\n{}",
         seen.len(),
-        ngx.log_string()
+        front.log_string()
     );
     let req = &seen[0];
     assert_eq!(req.method, "POST", "method must survive tunnel");
@@ -315,7 +315,7 @@ async fn real_e2e_tunnel_http_request_through_tun() {
 /// **Issue #61 regression test — host_mode=Backend on the tunnel path.**
 ///
 /// Before the v8 refactor, `host_mode` was applied on the
-/// *direct* path (ngx `upstream_request_filter`) but **not**
+/// *direct* path (front `upstream_request_filter`) but **not**
 /// on the tunnel path: the request was forwarded through
 /// the yamux stream with whatever Host header the client
 /// sent. For SPAs (like kinnit) that route by Host, this
@@ -334,8 +334,8 @@ async fn real_e2e_tunnel_host_mode_backend_overrides_host() {
     let backend_addr = backend.addr().to_string();
     let backend_addr_for_closure = backend_addr.clone();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site_with_host_mode(
@@ -349,15 +349,15 @@ async fn real_e2e_tunnel_host_mode_backend_overrides_host() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _body) = raw_request(&addr, "office.test", "GET", "/chat", b"").await;
     assert_eq!(
         status,
         200,
-        "expected 200, got {status}. ngx log:\n{}\n-- tun log --\n{}",
-        ngx.log_string(),
+        "expected 200, got {status}. front log:\n{}\n-- tun log --\n{}",
+        front.log_string(),
         _tun.log_string()
     );
 
@@ -392,8 +392,8 @@ async fn real_e2e_tunnel_host_mode_passthrough_preserves_host() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site_with_host_mode(
@@ -407,9 +407,9 @@ async fn real_e2e_tunnel_host_mode_passthrough_preserves_host() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _body) = raw_request(&addr, "office.test", "GET", "/api/v1/users?x=1", b"").await;
     assert_eq!(status, 200, "expected 200, got {status}");
 
@@ -457,8 +457,8 @@ async fn real_e2e_tunnel_path_invariant_across_host_modes() {
     ];
     for (i, (mode, path, want_path, want_query)) in cases.iter().enumerate() {
         let backend_addr_for_closure = backend_addr.clone();
-        let ngx = NgxProcess::start(move |db_path| {
-            init_pangolin_db(db_path);
+        let front = FrontProcess::start(move |db_path| {
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site_with_host_mode(
@@ -472,8 +472,8 @@ async fn real_e2e_tunnel_path_invariant_across_host_modes() {
         })
         .await;
 
-        let _tun = TunProcess::start(&ngx, "office", "test-token").await;
-        let addr = format!("127.0.0.1:{}", ngx.http_port);
+        let _tun = TunProcess::start(&front, "office", "test-token").await;
+        let addr = format!("127.0.0.1:{}", front.http_port);
         let (status, _body) = raw_request(&addr, "office.test", "GET", path, b"").await;
         assert_eq!(
             status, 200,
@@ -498,7 +498,7 @@ async fn real_e2e_tunnel_path_invariant_across_host_modes() {
 ///
 /// Symptom (from production): `curl -v http://yaitoo.cn` against a
 /// site whose backend is `tun:http://127.0.0.1:9020` hangs forever —
-/// `pangolin-ngx` logs `PROXY: Tunnel routing: yaitoo.cn → tun local`
+/// `kyno-front` logs `PROXY: Tunnel routing: yaitoo.cn → tun local`
 /// and then nothing further, while the yamux session emits its 30 s
 /// keep-alive pings.
 ///
@@ -534,8 +534,8 @@ async fn real_e2e_tunnel_get_without_content_length() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -547,9 +547,9 @@ async fn real_e2e_tunnel_get_without_content_length() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     // GET with NO `Content-Length`, NO `Transfer-Encoding`, NO body.
     // Pre-fix this hung the entire request flow; the 5 s read timeout
     // in `raw_request_no_content_length` would surface it as a panic.
@@ -560,20 +560,20 @@ async fn real_e2e_tunnel_get_without_content_length() {
         status,
         200,
         "GET without Content-Length must complete (not hang). \
-         got status={status}, body={body:?}. ngx log:\n{}",
-        ngx.log_string()
+         got status={status}, body={body:?}. front log:\n{}",
+        front.log_string()
     );
 
-    // Backend must have actually received the request — proves ngx
+    // Backend must have actually received the request — proves front
     // forwarded it through the tun rather than silently dropping it
     // on the way.
     let seen = backend.seen().await;
     assert_eq!(
         seen.len(),
         1,
-        "backend should have seen exactly 1 request, saw {}. ngx log:\n{}",
+        "backend should have seen exactly 1 request, saw {}. front log:\n{}",
         seen.len(),
-        ngx.log_string()
+        front.log_string()
     );
     assert_eq!(seen[0].method, "GET");
     assert_eq!(seen[0].path, "/");
@@ -603,8 +603,8 @@ async fn real_e2e_tunnel_reuses_the_pooled_connection() {
     let backend = KeepAliveBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -616,17 +616,17 @@ async fn real_e2e_tunnel_reuses_the_pooled_connection() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     for path in ["/one", "/two"] {
         let (status, body) = raw_get(&addr, "office.test", path).await;
         assert_eq!(
             status,
             200,
             "the request to {path} must complete, got status={status}, body={body:?}. \
-             ngx log:\n{}",
-            ngx.log_string()
+             front log:\n{}",
+            front.log_string()
         );
     }
 
@@ -634,9 +634,9 @@ async fn real_e2e_tunnel_reuses_the_pooled_connection() {
     assert_eq!(
         seen.len(),
         2,
-        "the backend must have served both requests, saw {}. ngx log:\n{}",
+        "the backend must have served both requests, saw {}. front log:\n{}",
         seen.len(),
-        ngx.log_string()
+        front.log_string()
     );
 
     assert_eq!(
@@ -709,10 +709,10 @@ async fn real_e2e_tunnel_preserves_multiple_set_cookie() {
         }
     });
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site(
@@ -725,7 +725,7 @@ async fn real_e2e_tunnel_preserves_multiple_set_cookie() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
     // Issue a raw HTTP/1.1 request and capture the full raw response
     // bytes (we want to count *wire* Set-Cookie lines, not parse
@@ -736,11 +736,11 @@ async fn real_e2e_tunnel_preserves_multiple_set_cookie() {
     use tokio::net::TcpStream;
     use tokio::time::{Duration, timeout};
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let mut stream = timeout(Duration::from_secs(5), TcpStream::connect(&addr))
         .await
-        .expect("connect to ngx (5s timeout)")
-        .expect("connect to ngx");
+        .expect("connect to front (5s timeout)")
+        .expect("connect to front");
     let req = b"GET / HTTP/1.1\r\nHost: office.test\r\nConnection: close\r\n\r\n";
     stream.write_all(req).await.expect("write request");
     let mut buf = Vec::new();
@@ -817,8 +817,8 @@ async fn real_e2e_tunnel_h2_path_preserved() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -834,14 +834,14 @@ async fn real_e2e_tunnel_h2_path_preserved() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
     // Generate a self-signed ECDSA cert for `office.test` and install
     // it as `{cert_dir}/office.test` in autocert DirCache blob layout
     // (key PEM, then cert chain). Mirrors `real_e2e_h2_authority_fallback`
     // — the cert pipeline doesn't care that the request is going through
     // the tunnel rather than direct backend.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let cert_path = cert_dir.join("office.test");
     let status = std::process::Command::new("openssl")
         .args([
@@ -874,7 +874,7 @@ async fn real_e2e_tunnel_h2_path_preserved() {
 
     // `--http2` (no `--http2-prior-knowledge`): curl honours the
     // server's ALPN advertisement. The dynamic ALPN callback in
-    // `crates/ngx/src/tls.rs` offers h2 for a QUIC-tunneled site and
+    // `crates/front/src/tls.rs` offers h2 for a QUIC-tunneled site and
     // h1 for a WebSocket-tunneled one, so the protocol this request
     // ends up on depends on the transport the tun picked. The test
     // does not care: it pins the *path* the backend sees, and that
@@ -883,7 +883,7 @@ async fn real_e2e_tunnel_h2_path_preserved() {
     //
     // `--resolve` so we don't touch /etc/hosts; `--insecure` because
     // the cert is self-signed.
-    let url = format!("https://office.test:{}/api/profile?id=42", ngx.tls_port);
+    let url = format!("https://office.test:{}/api/profile?id=42", front.tls_port);
     let output = tokio::process::Command::new("curl")
         .arg("--http2")
         .arg("--insecure")
@@ -896,7 +896,7 @@ async fn real_e2e_tunnel_h2_path_preserved() {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\n")
         .arg("--resolve")
-        .arg(format!("office.test:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("office.test:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -914,9 +914,9 @@ async fn real_e2e_tunnel_h2_path_preserved() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let (_body, meta) = stdout.split_once("HTTP_CODE:").unwrap_or_else(|| {
         panic!(
-            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
+            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
             output.status,
-            ngx.log_string()
+            front.log_string()
         )
     });
     let status: u16 = meta
@@ -932,8 +932,8 @@ async fn real_e2e_tunnel_h2_path_preserved() {
         "HTTPS+H2 → tunnel should return 200, got {status}. \
          If 404, the proxy probably built the backend URL from a full \
          URI (https://office.test/api/profile?id=42) and the backend \
-         didn't recognise it. stdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
-        ngx.log_string()
+         didn't recognise it. stdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
+        front.log_string()
     );
 
     // The decisive assertion: the backend must have seen the path
@@ -942,9 +942,9 @@ async fn real_e2e_tunnel_h2_path_preserved() {
     assert_eq!(
         seen.len(),
         1,
-        "backend should have seen exactly 1 request, saw {}. ngx log:\n{}",
+        "backend should have seen exactly 1 request, saw {}. front log:\n{}",
         seen.len(),
-        ngx.log_string()
+        front.log_string()
     );
     assert_eq!(
         seen[0].path, "/api/profile",
@@ -972,7 +972,7 @@ async fn real_e2e_tunnel_h2_path_preserved() {
 /// pingora fall back to `400 Bad Request: missing required Host
 /// header`.
 ///
-/// Post-fix: `crates/ngx/src/tls.rs` installs a per-SNI ALPN
+/// Post-fix: `crates/front/src/tls.rs` installs a per-SNI ALPN
 /// callback that offers h2 only where it is safe — a direct site, or
 /// a tunnel whose session runs on the QUIC transport (issue #210).
 /// The WebSocket/TCP fallback still layers `tokio-yamux` over the
@@ -999,8 +999,8 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -1019,11 +1019,11 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
     // The tun is pinned to the **WebSocket/TCP fallback** — the
     // transport that still layers yamux over the WebSocket, and the
     // one the h1-only policy is about.
-    let _tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "tcp").await;
+    let _tun = TunProcess::start_with_transport(&front, "office", "test-token", "tcp").await;
 
     // Issue a self-signed cert for `office.test` and install it in
     // the per-test cert dir.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let cert_path = cert_dir.join("office.test");
     let status = std::process::Command::new("openssl")
         .args([
@@ -1062,7 +1062,7 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
     // downgrade to h1. `%{http_version}` reports the protocol the
     // client ended up with, so the downgrade is asserted even when
     // the running curl cannot print the ALPN line.
-    let url = format!("https://office.test:{}/api/profile?id=42", ngx.tls_port);
+    let url = format!("https://office.test:{}/api/profile?id=42", front.tls_port);
     let output = tokio::process::Command::new("curl")
         .arg("--http2")
         .arg("-v")
@@ -1075,7 +1075,7 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\nHTTP_VERSION:%{http_version}\n")
         .arg("--resolve")
-        .arg(format!("office.test:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("office.test:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -1094,9 +1094,9 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
 
     let (body, meta) = stdout.split_once("HTTP_CODE:").unwrap_or_else(|| {
         panic!(
-            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
+            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
             output.status,
-            ngx.log_string()
+            front.log_string()
         )
     });
     let status: u16 = meta
@@ -1111,8 +1111,8 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
         200,
         "h2 + tunnel site must auto-fallback to h1 and return 200; got {status}. \
          Pre-fix this was a 400 Bad Request from pingora. \
-         body: {body}\nstderr: {stderr}\nngx log:\n{}",
-        ngx.log_string()
+         body: {body}\nstderr: {stderr}\nfront log:\n{}",
+        front.log_string()
     );
 
     // The protocol the client actually got. `%{http_version}` is the
@@ -1127,8 +1127,8 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
         "1.1",
         "a tunnel on the WebSocket/TCP fallback must stay on HTTP/1.1; \
          the client negotiated {version:?}. \
-         stderr: {stderr}\nngx log:\n{}",
-        ngx.log_string()
+         stderr: {stderr}\nfront log:\n{}",
+        front.log_string()
     );
 
     // Look for curl's ALPN negotiation line. Curl's wording varies across
@@ -1159,14 +1159,14 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
             server_alpn_line.contains("http/1.1"),
             "server did not accept http/1.1 for the tunnel site; \
              ALPN override did not work. line: {server_alpn_line}\n\
-             stderr:\n{stderr}\nngx log:\n{}",
-            ngx.log_string()
+             stderr:\n{stderr}\nfront log:\n{}",
+            front.log_string()
         );
         assert!(
             !server_alpn_line.contains("h2"),
             "server accepted h2 for a tunnel site; ALPN override did not work. \
-             line: {server_alpn_line}\nstderr:\n{stderr}\nngx log:\n{}",
-            ngx.log_string()
+             line: {server_alpn_line}\nstderr:\n{stderr}\nfront log:\n{}",
+            front.log_string()
         );
     } else {
         // No "server accepted" line — curl is probably a build that only
@@ -1187,9 +1187,9 @@ async fn real_e2e_h2_tunnel_tcp_fallback_stays_on_http11() {
     assert_eq!(
         seen.len(),
         1,
-        "backend should have seen exactly 1 request, saw {}. ngx log:\n{}",
+        "backend should have seen exactly 1 request, saw {}. front log:\n{}",
         seen.len(),
-        ngx.log_string()
+        front.log_string()
     );
     assert_eq!(seen[0].path, "/api/profile");
     assert_eq!(seen[0].query, "id=42");
@@ -1210,8 +1210,8 @@ async fn real_e2e_h2_direct_backend_keeps_h2() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // No `tun` here — this site has a direct backend.
         seed_site(&conn, "direct-site", &format!("http://{backend_addr}"));
@@ -1224,7 +1224,7 @@ async fn real_e2e_h2_direct_backend_keeps_h2() {
     .await;
 
     // Self-signed cert for direct.test.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let cert_path = cert_dir.join("direct.test");
     let status = std::process::Command::new("openssl")
         .args([
@@ -1261,7 +1261,7 @@ async fn real_e2e_h2_direct_backend_keeps_h2() {
     // exercise the h2 hot path end-to-end: the request must
     // succeed and the backend must have seen an h2-style request
     // (path preserved byte-exact — see PR #43 regression).
-    let url = format!("https://direct.test:{}/api/profile?id=42", ngx.tls_port);
+    let url = format!("https://direct.test:{}/api/profile?id=42", front.tls_port);
     let output = tokio::process::Command::new("curl")
         .arg("--http2")
         .arg("--http2-prior-knowledge")
@@ -1275,7 +1275,7 @@ async fn real_e2e_h2_direct_backend_keeps_h2() {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\n")
         .arg("--resolve")
-        .arg(format!("direct.test:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("direct.test:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -1294,9 +1294,9 @@ async fn real_e2e_h2_direct_backend_keeps_h2() {
 
     let (_body, meta) = stdout.split_once("HTTP_CODE:").unwrap_or_else(|| {
         panic!(
-            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
+            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
             output.status,
-            ngx.log_string()
+            front.log_string()
         )
     });
     let status: u16 = meta
@@ -1311,8 +1311,8 @@ async fn real_e2e_h2_direct_backend_keeps_h2() {
         200,
         "h2 + http-direct site must return 200. got {status}. \
          Pre-fix-style regressions (path mangling) would 404 here. \
-         stderr: {stderr}\nngx log:\n{}",
-        ngx.log_string()
+         stderr: {stderr}\nfront log:\n{}",
+        front.log_string()
     );
 
     let seen = backend.seen().await;
@@ -1347,15 +1347,15 @@ async fn real_e2e_tunnel_file_backend_is_refused() {
     // tun to serve. The path passed to seed_site must be the
     // **absolute** path (file:/// requires absolute).
     let static_dir = tempfile::Builder::new()
-        .prefix("pangolin-e2e-tunnel-file-")
+        .prefix("kynofront-e2e-tunnel-file-")
         .tempdir()
         .expect("tempdir for tunnel file backend");
     let index_path = static_dir.path().join("index.html");
     std::fs::write(&index_path, "tunnel-served-static-file").expect("write index.html");
     let backend_url = format!("file://{}", static_dir.path().display());
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(&conn, "file-site", &format!("office:{backend_url}"));
@@ -1363,9 +1363,9 @@ async fn real_e2e_tunnel_file_backend_is_refused() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     // The tunnel relays bytes to a host:port — there is nothing to
     // dial for a local file, so the gateway refuses the backend
     // instead of hanging or answering with something misleading.
@@ -1373,21 +1373,21 @@ async fn real_e2e_tunnel_file_backend_is_refused() {
     assert_eq!(
         status,
         501,
-        "a tunnelled file:// backend must be refused with 501. ngx log:\n{}",
-        ngx.log_string()
+        "a tunnelled file:// backend must be refused with 501. front log:\n{}",
+        front.log_string()
     );
     // The log is captured asynchronously, so the line may not have
     // been read yet when the response arrived — wait for it instead of
     // racing the capture task.
     assert!(
         crate::harness::wait_for_log(
-            &ngx.log,
+            &front.log,
             "refused a file:// backend",
             std::time::Duration::from_secs(5)
         )
         .await,
         "the gateway must log the refusal, got:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 }
 
@@ -1395,8 +1395,8 @@ async fn real_e2e_tunnel_file_backend_is_refused() {
 /// and a site/domain mapping to it, then GETs via the public proxy.
 #[tokio::test]
 async fn real_e2e_static_file() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1412,14 +1412,14 @@ async fn real_e2e_static_file() {
     // URL is always `127.0.0.1:port` (the harness refuses to put a
     // fake host in the URL because reqwest would DNS-resolve it to
     // some public IP); the proxy routes by the `Host` header.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_get(&addr, "static.example.com", "/").await;
     assert_eq!(status, 200, "expected 200, got {}: {}", status, body);
     assert!(
         body.contains("hello world"),
         "expected 'hello world' in body, got: {} (binary log: {})",
         body,
-        ngx.log_string()
+        front.log_string()
     );
 }
 
@@ -1443,8 +1443,8 @@ fn static_file_bytes(size: usize) -> Vec<u8> {
 async fn real_e2e_static_file_large_file_streams() {
     let size = 4 * 1024 * 1024;
     let content = static_file_bytes(size);
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1456,11 +1456,11 @@ async fn real_e2e_static_file_large_file_streams() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The whole file.
     let resp = raw_request_raw(&addr, "static.example.com", "GET", "/big.bin", b"", &[]).await;
-    assert_eq!(resp.status, 200, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(resp.status, 200, "front log:\n{}", front.log_string());
     assert_eq!(resp.header("Content-Length"), Some("4194304"));
     assert_eq!(
         resp.body.len(),
@@ -1479,7 +1479,7 @@ async fn real_e2e_static_file_large_file_streams() {
         &[("Range", "bytes=100-199")],
     )
     .await;
-    assert_eq!(resp.status, 206, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(resp.status, 206, "front log:\n{}", front.log_string());
     assert_eq!(resp.header("Content-Range"), Some("bytes 100-199/4194304"));
     assert_eq!(resp.body, content[100..200].to_vec());
 
@@ -1498,8 +1498,8 @@ async fn real_e2e_static_file_large_file_streams() {
 /// A HEAD carries the headers a GET would carry, and no body.
 #[tokio::test]
 async fn real_e2e_static_file_head() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1511,9 +1511,9 @@ async fn real_e2e_static_file_head() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let resp = raw_request_raw(&addr, "static.example.com", "HEAD", "/a.txt", b"", &[]).await;
-    assert_eq!(resp.status, 200, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(resp.status, 200, "front log:\n{}", front.log_string());
     assert_eq!(
         resp.header("Content-Length"),
         Some("11"),
@@ -1530,8 +1530,8 @@ async fn real_e2e_static_file_head() {
 /// satisfied: the answer is a 416 that says how long the file is.
 #[tokio::test]
 async fn real_e2e_static_file_range_not_satisfiable() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1543,7 +1543,7 @@ async fn real_e2e_static_file_range_not_satisfiable() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let resp = raw_request_raw(
         &addr,
         "static.example.com",
@@ -1553,7 +1553,7 @@ async fn real_e2e_static_file_range_not_satisfiable() {
         &[("Range", "bytes=100-200")],
     )
     .await;
-    assert_eq!(resp.status, 416, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(resp.status, 416, "front log:\n{}", front.log_string());
     assert_eq!(resp.header("Content-Range"), Some("bytes */11"));
 }
 
@@ -1561,8 +1561,8 @@ async fn real_e2e_static_file_range_not_satisfiable() {
 /// says which ones are.
 #[tokio::test]
 async fn real_e2e_static_file_method_not_allowed() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1574,9 +1574,9 @@ async fn real_e2e_static_file_method_not_allowed() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let resp = raw_request_raw(&addr, "static.example.com", "POST", "/a.txt", b"", &[]).await;
-    assert_eq!(resp.status, 405, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(resp.status, 405, "front log:\n{}", front.log_string());
     assert_eq!(resp.header("Allow"), Some("GET, HEAD"));
 }
 
@@ -1584,8 +1584,8 @@ async fn real_e2e_static_file_method_not_allowed() {
 /// whose name carries a space is reachable.
 #[tokio::test]
 async fn real_e2e_static_file_percent_encoded_path() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1597,9 +1597,9 @@ async fn real_e2e_static_file_percent_encoded_path() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let resp = raw_request_raw(&addr, "static.example.com", "GET", "/a%20b.txt", b"", &[]).await;
-    assert_eq!(resp.status, 200, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(resp.status, 200, "front log:\n{}", front.log_string());
     assert_eq!(resp.body, b"hello world".to_vec());
 }
 
@@ -1607,8 +1607,8 @@ async fn real_e2e_static_file_percent_encoded_path() {
 /// answered with a 304.
 #[tokio::test]
 async fn real_e2e_static_file_conditional_get() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let backend = format!("file://{}/data/static", db_path.parent().unwrap().display());
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "static-site", &backend);
@@ -1620,9 +1620,9 @@ async fn real_e2e_static_file_conditional_get() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let first = raw_request_raw(&addr, "static.example.com", "GET", "/a.txt", b"", &[]).await;
-    assert_eq!(first.status, 200, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(first.status, 200, "front log:\n{}", front.log_string());
     let etag = first
         .header("ETag")
         .expect("the response carries an ETag")
@@ -1637,7 +1637,7 @@ async fn real_e2e_static_file_conditional_get() {
         &[("If-None-Match", etag.as_str())],
     )
     .await;
-    assert_eq!(second.status, 304, "ngx log:\n{}", ngx.log_string());
+    assert_eq!(second.status, 304, "front log:\n{}", front.log_string());
     assert!(
         second.body.is_empty(),
         "a 304 must not carry a body, got {} bytes",
@@ -1646,8 +1646,8 @@ async fn real_e2e_static_file_conditional_get() {
 }
 
 /// The "tunnel is wired up" test from CHECKLIST.md: a real
-/// `pangolin-ngx` + real `pangolin-tun` with a valid token. The tun
-/// performs the WebSocket upgrade + auth handshake, ngx marks the
+/// `kyno-front` + real `kyno-tun` with a valid token. The tun
+/// performs the WebSocket upgrade + auth handshake, front marks the
 /// tun online in the in-memory `tun_sessions` registry, and the
 /// admin API can then list the online tun.
 ///
@@ -1659,14 +1659,14 @@ async fn real_e2e_static_file_conditional_get() {
 /// production check that no other test in this repo exercises.
 #[tokio::test]
 async fn real_e2e_tunnel_full() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
     })
     .await;
 
-    let tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let tun = TunProcess::start(&front, "office", "test-token").await;
     let log = tun.log_string();
     assert!(
         log.contains("connected to ngx"),
@@ -1680,14 +1680,14 @@ async fn real_e2e_tunnel_full() {
     // along with the JSON API itself in the dashboard URL refactor
     // (see issue #31); the UI HTML page is now the only way to read
     // this state externally.
-    let admin = crate::admin_harness::AdminClient::new(&ngx);
+    let admin = crate::admin_harness::AdminClient::new(&front);
     admin.login("admin", "admin").await.expect("login");
     let resp = admin.get("/tun").await.expect("GET /tun");
     assert_eq!(
         resp.status().as_u16(),
         200,
         "admin /tun non-200: {}",
-        ngx.log_string()
+        front.log_string()
     );
     let body = resp.text().await.expect("read body");
     assert!(
@@ -1712,16 +1712,16 @@ async fn real_e2e_tunnel_full() {
 /// had dropped it.
 #[tokio::test]
 async fn real_e2e_two_sessions_of_one_tunnel_node_coexist() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
     })
     .await;
 
     // Two real tun processes, one name, one token.
-    let first = TunProcess::start(&ngx, "office", "test-token").await;
-    let second = TunProcess::start(&ngx, "office", "test-token").await;
+    let first = TunProcess::start(&front, "office", "test-token").await;
+    let second = TunProcess::start(&front, "office", "test-token").await;
     assert!(
         first.log_string().contains("connected to ngx"),
         "the first tun did not connect"
@@ -1731,7 +1731,7 @@ async fn real_e2e_two_sessions_of_one_tunnel_node_coexist() {
         "the second tun did not connect"
     );
 
-    let admin = crate::admin_harness::AdminClient::new(&ngx);
+    let admin = crate::admin_harness::AdminClient::new(&front);
     admin.login("admin", "admin").await.expect("login");
 
     // The fragment the page polls lists both sessions: one Active and
@@ -1769,7 +1769,7 @@ async fn real_e2e_two_sessions_of_one_tunnel_node_coexist() {
 
     // The gateway did not record a failure for the second connection:
     // a second session under the same name is not an error any more.
-    let log = ngx.log_string();
+    let log = front.log_string();
     assert!(
         !log.contains("duplicate name"),
         "the gateway must not refuse a second session: {log}"
@@ -1784,17 +1784,17 @@ async fn real_e2e_two_sessions_of_one_tunnel_node_coexist() {
 /// checks that both exist.
 #[tokio::test]
 async fn real_e2e_the_operator_can_select_the_active_session() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
     })
     .await;
 
-    let _first = TunProcess::start(&ngx, "office", "test-token").await;
-    let _second = TunProcess::start(&ngx, "office", "test-token").await;
+    let _first = TunProcess::start(&front, "office", "test-token").await;
+    let _second = TunProcess::start(&front, "office", "test-token").await;
 
-    let admin = crate::admin_harness::AdminClient::new(&ngx);
+    let admin = crate::admin_harness::AdminClient::new(&front);
     admin.login("admin", "admin").await.expect("login");
 
     let body = admin
@@ -1845,7 +1845,7 @@ async fn real_e2e_the_operator_can_select_the_active_session() {
         resp.status().as_u16(),
         200,
         "the activation failed: {}",
-        ngx.log_string()
+        front.log_string()
     );
     let body = resp.text().await.expect("read body");
     assert!(body.contains("Active"), "{body}");
@@ -1885,8 +1885,8 @@ async fn real_e2e_the_operator_can_select_the_active_session() {
 /// ever promoted.
 #[tokio::test]
 async fn real_e2e_the_operator_can_disconnect_the_active_session() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
     })
@@ -1898,10 +1898,10 @@ async fn real_e2e_the_operator_can_disconnect_the_active_session() {
     // closer closes the connection, and the connection's own end
     // resolves the wait — the bug this test pins was on the TCP path
     // only.
-    let _first = TunProcess::start_with_transport(&ngx, "office", "test-token", "tcp").await;
-    let _second = TunProcess::start_with_transport(&ngx, "office", "test-token", "tcp").await;
+    let _first = TunProcess::start_with_transport(&front, "office", "test-token", "tcp").await;
+    let _second = TunProcess::start_with_transport(&front, "office", "test-token", "tcp").await;
 
-    let admin = crate::admin_harness::AdminClient::new(&ngx);
+    let admin = crate::admin_harness::AdminClient::new(&front);
     admin.login("admin", "admin").await.expect("login");
 
     let body = admin
@@ -1950,7 +1950,7 @@ async fn real_e2e_the_operator_can_disconnect_the_active_session() {
         resp.status().as_u16(),
         200,
         "the disconnect failed: {}",
-        ngx.log_string()
+        front.log_string()
     );
 
     // The session leaves the registry — the node keeps the other one,
@@ -1990,7 +1990,7 @@ async fn real_e2e_the_operator_can_disconnect_the_active_session() {
     );
 }
 
-/// Auth rejection: `pangolin-tun` connecting with an expired token.
+/// Auth rejection: `kyno-tun` connecting with an expired token.
 /// The gateway refuses the session: it never logs the "tun office
 /// connected" line (the server-side log line emitted only after
 /// `validate_token` passes) and it says why in its own log.
@@ -2000,8 +2000,8 @@ async fn real_e2e_the_operator_can_disconnect_the_active_session() {
 /// is the gateway's half of the handshake.
 #[tokio::test]
 async fn real_e2e_tunnel_token_rejected() {
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // v2: the tun row carries the token AND its expiry. An
         // expired token is now `expires_at` in the past on the
@@ -2014,13 +2014,13 @@ async fn real_e2e_tunnel_token_rejected() {
     // Keep the handle bound (`let _tun`, not `let _`): dropping it
     // kills the tun before the handshake, and the gateway would
     // never see a session to refuse.
-    let _tun = TunProcess::start(&ngx, "office", "expired-token").await;
+    let _tun = TunProcess::start(&front, "office", "expired-token").await;
     // The gateway must have refused the session, not merely stayed
     // silent — the refusal is the gateway's own log line. The log is
     // captured asynchronously, so wait for the line instead of racing
     // the capture task.
     crate::tunnel_transport::assert_log_contains(
-        &ngx.log,
+        &front.log,
         "gateway",
         "tunnel auth failed for office",
     )
@@ -2029,11 +2029,11 @@ async fn real_e2e_tunnel_token_rejected() {
     // either: "tun office connected" is logged only after
     // `validate_token` passes. Checked *after* the refusal so the
     // snapshot is not racing the capture task.
-    let ngx_log = ngx.log_string();
+    let front_log = front.log_string();
     assert!(
-        !ngx_log.contains("tun office connected"),
-        "ngx accepted a tun with an expired token. ngx log:\n{}",
-        ngx_log
+        !front_log.contains("tun office connected"),
+        "front accepted a tun with an expired token. front log:\n{}",
+        front_log
     );
 }
 
@@ -2442,15 +2442,15 @@ async fn write_ws_frame(stream: &mut TcpStream, frame: &RecordedWsFrame) -> std:
 async fn real_e2e_proxy_forwards_all_methods_on_api_path() {
     let backend = EchoBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "echo-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "echo.test", "echo-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // All five core HTTP verbs, each on a /api/ path.  The proxy
     // must let every one through to the upstream.  We also cover
@@ -2475,8 +2475,8 @@ async fn real_e2e_proxy_forwards_all_methods_on_api_path() {
         assert_eq!(
             status,
             200,
-            "{method} {path} expected 200, got {status} (body={body:?}). ngx log:\n{}",
-            ngx.log_string()
+            "{method} {path} expected 200, got {status} (body={body:?}). front log:\n{}",
+            front.log_string()
         );
         // Backend must have actually received the request (proves
         // the request reached the upstream, not just the proxy).
@@ -2518,15 +2518,15 @@ async fn real_e2e_proxy_forwards_all_methods_on_api_path() {
 async fn real_e2e_proxy_forwards_request_body() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "body-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "body.test", "body-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Two payloads of different sizes (the second is larger than
     // the typical single-read buffer to verify Content-Length-driven
@@ -2565,15 +2565,15 @@ async fn real_e2e_proxy_forwards_request_body() {
 async fn real_e2e_proxy_preserves_query_string() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "q-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "q.test", "q-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _) = raw_request(
         &addr,
         "q.test",
@@ -2600,15 +2600,15 @@ async fn real_e2e_proxy_preserves_query_string() {
 async fn real_e2e_proxy_forwards_authorization_and_cookies() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "auth-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "auth.test", "auth-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Use a low-level raw request so we can set Cookie + Authorization
     // headers exactly.  raw_request doesn't take headers, so we
@@ -2656,7 +2656,7 @@ async fn real_e2e_proxy_forwards_authorization_and_cookies() {
     assert_eq!(h("X-Api-Key"), "sk-test-1234567890");
 }
 
-/// The core feature of pangolin: the proxy routes by `Host` header.
+/// The core feature of kynofront: the proxy routes by `Host` header.
 /// Spin up TWO backends, register TWO domains, and verify that
 /// requests to each domain land at the right backend (and not
 /// the other one).
@@ -2668,8 +2668,8 @@ async fn real_e2e_proxy_routes_hosts_to_different_backends() {
     let a_addr = backend_a.addr().to_string();
     let b_addr = backend_b.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "site-a", &format!("http://{a_addr}"));
         seed_domain(&conn, "a.example.com", "site-a");
@@ -2678,7 +2678,7 @@ async fn real_e2e_proxy_routes_hosts_to_different_backends() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Request to a.example.com → backend_a only.
     let (status_a, _) = raw_request(&addr, "a.example.com", "GET", "/", b"").await;
@@ -2711,15 +2711,15 @@ async fn real_e2e_proxy_propagates_backend_error_codes() {
         let backend =
             InspectingBackend::start_with(status, "application/json", body.as_bytes()).await;
 
-        let ngx = NgxProcess::start(|db_path| {
-            init_pangolin_db(db_path);
+        let front = FrontProcess::start(|db_path| {
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "err-site", &format!("http://{}", backend.addr()));
             seed_domain(&conn, "err.test", "err-site");
         })
         .await;
 
-        let addr = format!("127.0.0.1:{}", ngx.http_port);
+        let addr = format!("127.0.0.1:{}", front.http_port);
         let (got_status, got_body) =
             raw_request(&addr, "err.test", "GET", "/api/whatever", b"").await;
         assert_eq!(
@@ -2741,33 +2741,33 @@ async fn real_e2e_proxy_propagates_backend_error_codes() {
 ///   - `X-Forwarded-Proto: <http|https>`
 ///   - `X-Forwarded-Host: <original_public_host>`
 ///
-/// and the visitor's own address travels in the four `P-*`
-/// gateway headers (`P-Client-Ip`, `P-Known-Bot`,
-/// `P-Client-Country`, `P-Client-Region` — issue #115).
+/// and the visitor's own address travels in the four `Kyno-*`
+/// gateway headers (`Kyno-Client-Ip`, `Kyno-Known-Bot`,
+/// `Kyno-Client-Country`, `Kyno-Client-Region` — issue #115).
 ///
 /// These are the headers every well-behaved upstream
 /// (frtpilot, kinnit, standard nginx) inspects.
 ///
 /// Implementation note: the `X-Forwarded-*` injection lives in
-/// `pangolin_core::apply_proxy_policy` so the direct path
-/// (ngx → upstream TCP) and the tunnel path (ngx → tun →
+/// `kyno_core::apply_proxy_policy` so the direct path
+/// (front → upstream TCP) and the tunnel path (front → tun →
 /// upstream) are both covered. The TCP peer is detected
-/// from `session.client_addr()` on the ngx side and added to the
+/// from `session.client_addr()` on the front side and added to the
 /// upstream request on the gateway — since issue #153 the tun
 /// forwards the bytes unchanged.
 #[tokio::test]
 async fn real_e2e_proxy_adds_x_forwarded_for() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "xff-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "xff.test", "xff-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     // We don't control the local source IP from the test client
     // (it'll be 127.0.0.1 by definition), but we can verify the
     // header is PRESENT and contains a syntactically valid IP.
@@ -2800,7 +2800,7 @@ async fn real_e2e_proxy_adds_x_forwarded_for() {
 /// host_mode × transport pair) and verifies the headers
 /// (X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host)
 /// appear on every backend request, that `X-Real-IP` is gone
-/// (issue #115) and that the four `P-*` gateway headers are
+/// (issue #115) and that the four `Kyno-*` gateway headers are
 /// present exactly once.
 #[tokio::test]
 async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
@@ -2810,13 +2810,13 @@ async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
     let tun_pt = InspectingBackend::start().await;
     let tun_bk = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let direct_pt_addr = direct_pt.addr().to_string();
         let direct_bk_addr = direct_bk.addr().to_string();
         let tun_pt_addr = tun_pt.addr().to_string();
         let tun_bk_addr = tun_bk.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site(&conn, "site-direct-pt", &format!("http://{direct_pt_addr}"));
@@ -2843,8 +2843,8 @@ async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Each case: (host, expected_backend, expected_xfp, expect_xfh)
     // We pass the InspectingBackend ref directly so the test
@@ -2879,7 +2879,7 @@ async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
             h("X-Forwarded-For")
         );
         // `X-Real-IP` was removed in issue #115: the client IP has
-        // exactly one name now — `P-Client-Ip`.
+        // exactly one name now — `Kyno-Client-Ip`.
         assert!(
             !last
                 .headers
@@ -2890,10 +2890,10 @@ async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
         );
         // The four gateway headers must be present exactly once.
         for name in [
-            "P-Known-Bot",
-            "P-Client-Ip",
-            "P-Client-Country",
-            "P-Client-Region",
+            "Kyno-Known-Bot",
+            "Kyno-Client-Ip",
+            "Kyno-Client-Country",
+            "Kyno-Client-Region",
         ] {
             let count = last
                 .headers
@@ -2905,24 +2905,24 @@ async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
         // direct mode → the TCP peer is the visitor, the geo values
         // stay empty.
         assert_eq!(
-            h("P-Client-Ip"),
+            h("Kyno-Client-Ip"),
             "127.0.0.1",
-            "{host}: P-Client-Ip must be the peer IP in direct mode"
+            "{host}: Kyno-Client-Ip must be the peer IP in direct mode"
         );
         assert_eq!(
-            h("P-Known-Bot"),
+            h("Kyno-Known-Bot"),
             "",
-            "{host}: P-Known-Bot must be empty without a verified bot"
+            "{host}: Kyno-Known-Bot must be empty without a verified bot"
         );
         assert_eq!(
-            h("P-Client-Country"),
+            h("Kyno-Client-Country"),
             "",
-            "{host}: P-Client-Country must be empty in direct mode"
+            "{host}: Kyno-Client-Country must be empty in direct mode"
         );
         assert_eq!(
-            h("P-Client-Region"),
+            h("Kyno-Client-Region"),
             "",
-            "{host}: P-Client-Region must be empty in direct mode"
+            "{host}: Kyno-Client-Region must be empty in direct mode"
         );
         assert_eq!(
             h("X-Forwarded-Proto"),
@@ -2938,14 +2938,14 @@ async fn real_e2e_proxy_injects_x_forwarded_headers_all_paths() {
 }
 
 // ---------------------------------------------------------------------------
-// Gateway headers (issue #115) — the four `P-*` headers.
+// Gateway headers (issue #115) — the four `Kyno-*` headers.
 // ---------------------------------------------------------------------------
 
 /// Issue a raw HTTP/1.1 GET with extra request headers, returning
 /// the response status.
 ///
 /// The gateway-header tests need to send first-level headers
-/// (`CF-Connecting-IP`, …) and *forged* `P-*` headers, so the
+/// (`CF-Connecting-IP`, …) and *forged* `Kyno-*` headers, so the
 /// shared `raw_request` helper (which sends a fixed header set) is
 /// not enough.
 async fn raw_request_with_headers(
@@ -2996,34 +2996,34 @@ fn header_value(req: &RecordedRequest, name: &str) -> String {
 /// A client that sends the gateway header names itself must not be
 /// able to influence what the backend sees: every occurrence is
 /// stripped and exactly one copy of each header — carrying
-/// pangolin's value — is forwarded (R3).
+/// kynofront's value — is forwarded (R3).
 #[tokio::test]
 async fn real_e2e_gateway_headers_replace_client_supplied_values() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
-            seed_site(&conn, "pgl-site", &format!("http://{addr}"));
-            seed_domain(&conn, "pgl.test", "pgl-site");
+            seed_site(&conn, "kyno-site", &format!("http://{addr}"));
+            seed_domain(&conn, "kyno.test", "kyno-site");
         }
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let status = raw_request_with_headers(
         &addr,
-        "pgl.test",
+        "kyno.test",
         "/api/x",
         &[
             // The same name twice, with different cases.
-            ("P-Client-Ip", "9.9.9.9"),
-            ("p-client-ip", "8.8.8.8"),
-            ("P-Known-Bot", "1"),
-            ("P-Client-Country", "DE"),
-            ("P-Client-Region", "BE"),
+            ("Kyno-Client-Ip", "9.9.9.9"),
+            ("kyno-client-ip", "8.8.8.8"),
+            ("Kyno-Known-Bot", "1"),
+            ("Kyno-Client-Country", "DE"),
+            ("Kyno-Client-Region", "BE"),
         ],
     )
     .await;
@@ -3032,10 +3032,10 @@ async fn real_e2e_gateway_headers_replace_client_supplied_values() {
     let seen = backend.seen().await;
     let last = seen.last().expect("backend saw request");
     for name in [
-        "P-Known-Bot",
-        "P-Client-Ip",
-        "P-Client-Country",
-        "P-Client-Region",
+        "Kyno-Known-Bot",
+        "Kyno-Client-Ip",
+        "Kyno-Client-Country",
+        "Kyno-Client-Region",
     ] {
         assert_eq!(
             header_count(last, name),
@@ -3047,24 +3047,24 @@ async fn real_e2e_gateway_headers_replace_client_supplied_values() {
     // direct mode → the TCP peer is the visitor and the geo values
     // stay empty (a client cannot smuggle them in).
     assert_eq!(
-        header_value(last, "P-Client-Ip"),
+        header_value(last, "Kyno-Client-Ip"),
         "127.0.0.1",
-        "the forged P-Client-Ip must be replaced by pangolin's value"
+        "the forged Kyno-Client-Ip must be replaced by kynofront's value"
     );
     assert_eq!(
-        header_value(last, "P-Known-Bot"),
+        header_value(last, "Kyno-Known-Bot"),
         "",
-        "the forged P-Known-Bot must be replaced by pangolin's value"
+        "the forged Kyno-Known-Bot must be replaced by kynofront's value"
     );
     assert_eq!(
-        header_value(last, "P-Client-Country"),
+        header_value(last, "Kyno-Client-Country"),
         "",
-        "the forged P-Client-Country must be replaced by pangolin's value"
+        "the forged Kyno-Client-Country must be replaced by kynofront's value"
     );
     assert_eq!(
-        header_value(last, "P-Client-Region"),
+        header_value(last, "Kyno-Client-Region"),
         "",
-        "the forged P-Client-Region must be replaced by pangolin's value"
+        "the forged Kyno-Client-Region must be replaced by kynofront's value"
     );
 }
 
@@ -3074,18 +3074,18 @@ async fn real_e2e_gateway_headers_replace_client_supplied_values() {
 async fn real_e2e_gateway_headers_read_cloudflare_first_level_headers() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
-            seed_site(&conn, "pgl-cf-site", &format!("http://{addr}"));
-            seed_domain(&conn, "pgl-cf.test", "pgl-cf-site");
+            seed_site(&conn, "kyno-cf-site", &format!("http://{addr}"));
+            seed_domain(&conn, "kyno-cf.test", "kyno-cf-site");
             db::update_system_config(
                 &conn,
-                &pangolin_core::SystemConfig {
-                    provider: pangolin_core::ProviderKey::Cloudflare,
-                    pgl_headers_enabled: true,
+                &kyno_core::SystemConfig {
+                    provider: kyno_core::ProviderKey::Cloudflare,
+                    kyno_headers_enabled: true,
                     client_ip_header: None,
                     client_country_header: None,
                     client_region_header: None,
@@ -3099,17 +3099,17 @@ async fn real_e2e_gateway_headers_read_cloudflare_first_level_headers() {
                     synced_revision: 0,
                     updated_at: Utc::now(),
                 },
-                pangolin_core::ConfigWriteSource::Admin,
+                kyno_core::ConfigWriteSource::Admin,
             )
             .expect("seed system config");
         }
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let status = raw_request_with_headers(
         &addr,
-        "pgl-cf.test",
+        "kyno-cf.test",
         "/api/x",
         &[
             ("CF-Connecting-IP", "203.0.113.7"),
@@ -3122,9 +3122,9 @@ async fn real_e2e_gateway_headers_read_cloudflare_first_level_headers() {
 
     let seen = backend.seen().await;
     let last = seen.last().expect("backend saw request");
-    assert_eq!(header_value(last, "P-Client-Ip"), "203.0.113.7");
-    assert_eq!(header_value(last, "P-Client-Country"), "DE");
-    assert_eq!(header_value(last, "P-Client-Region"), "BE");
+    assert_eq!(header_value(last, "Kyno-Client-Ip"), "203.0.113.7");
+    assert_eq!(header_value(last, "Kyno-Client-Country"), "DE");
+    assert_eq!(header_value(last, "Kyno-Client-Region"), "BE");
 }
 
 /// In `custom_lb` mode the operator names the first-level header
@@ -3133,18 +3133,18 @@ async fn real_e2e_gateway_headers_read_cloudflare_first_level_headers() {
 async fn real_e2e_gateway_headers_read_custom_lb_first_level_headers() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
-            seed_site(&conn, "pgl-lb-site", &format!("http://{addr}"));
-            seed_domain(&conn, "pgl-lb.test", "pgl-lb-site");
+            seed_site(&conn, "kyno-lb-site", &format!("http://{addr}"));
+            seed_domain(&conn, "kyno-lb.test", "kyno-lb-site");
             db::update_system_config(
                 &conn,
-                &pangolin_core::SystemConfig {
-                    provider: pangolin_core::ProviderKey::CustomLb,
-                    pgl_headers_enabled: true,
+                &kyno_core::SystemConfig {
+                    provider: kyno_core::ProviderKey::CustomLb,
+                    kyno_headers_enabled: true,
                     client_ip_header: Some("X-Client-IP".into()),
                     client_country_header: Some("X-Client-Country".into()),
                     client_region_header: None,
@@ -3158,17 +3158,17 @@ async fn real_e2e_gateway_headers_read_custom_lb_first_level_headers() {
                     synced_revision: 0,
                     updated_at: Utc::now(),
                 },
-                pangolin_core::ConfigWriteSource::Admin,
+                kyno_core::ConfigWriteSource::Admin,
             )
             .expect("seed system config");
         }
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let status = raw_request_with_headers(
         &addr,
-        "pgl-lb.test",
+        "kyno-lb.test",
         "/api/x",
         &[
             ("X-Client-IP", "198.51.100.9"),
@@ -3183,13 +3183,13 @@ async fn real_e2e_gateway_headers_read_custom_lb_first_level_headers() {
     let seen = backend.seen().await;
     let last = seen.last().expect("backend saw request");
     assert_eq!(
-        header_value(last, "P-Client-Ip"),
+        header_value(last, "Kyno-Client-Ip"),
         "198.51.100.9",
         "custom_lb must read the configured client_ip_header"
     );
-    assert_eq!(header_value(last, "P-Client-Country"), "FR");
+    assert_eq!(header_value(last, "Kyno-Client-Country"), "FR");
     assert_eq!(
-        header_value(last, "P-Client-Region"),
+        header_value(last, "Kyno-Client-Region"),
         "",
         "an unconfigured region key yields an empty value"
     );
@@ -3206,31 +3206,31 @@ async fn real_e2e_tunnel_ws_upgrade_carries_gateway_headers() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site(
                 &conn,
-                "office-ws-pgl-site",
+                "office-ws-kyno-site",
                 &format!("office:http://{backend_addr}"),
             );
-            seed_domain(&conn, "office.test", "office-ws-pgl-site");
+            seed_domain(&conn, "office.test", "office-ws-kyno-site");
         }
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let (mut ws, response) = open_ws_client(ngx.http_port, "office.test", "/chat").await;
+    let (mut ws, response) = open_ws_client(front.http_port, "office.test", "/chat").await;
     assert_eq!(
         response.status().as_u16(),
         101,
-        "tun WS relay must answer 101, got {}\nngx log:\n{}\n-- tun log --\n{}",
+        "tun WS relay must answer 101, got {}\nfront log:\n{}\n-- tun log --\n{}",
         response.status(),
-        ngx.log_string(),
+        front.log_string(),
         _tun.log_string()
     );
 
@@ -3254,10 +3254,10 @@ async fn real_e2e_tunnel_ws_upgrade_carries_gateway_headers() {
             .map(|(_, v)| v.clone())
     };
     for name in [
-        "P-Known-Bot",
-        "P-Client-Ip",
-        "P-Client-Country",
-        "P-Client-Region",
+        "Kyno-Known-Bot",
+        "Kyno-Client-Ip",
+        "Kyno-Client-Country",
+        "Kyno-Client-Region",
     ] {
         assert_eq!(
             h.headers
@@ -3270,7 +3270,7 @@ async fn real_e2e_tunnel_ws_upgrade_carries_gateway_headers() {
         );
     }
     assert_eq!(
-        header_lookup("P-Client-Ip").as_deref(),
+        header_lookup("Kyno-Client-Ip").as_deref(),
         Some("127.0.0.1"),
         "the WS upgrade must carry the resolved client IP"
     );
@@ -3288,25 +3288,25 @@ async fn real_e2e_tunnel_ws_upgrade_carries_gateway_headers() {
 async fn real_e2e_gateway_headers_reach_the_backend_through_the_tunnel() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
-            seed_site(&conn, "pgl-tun-site", &format!("office:http://{addr}"));
-            seed_domain(&conn, "pgl-tun.test", "pgl-tun-site");
+            seed_site(&conn, "kyno-tun-site", &format!("office:http://{addr}"));
+            seed_domain(&conn, "kyno-tun.test", "kyno-tun-site");
         }
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let status = raw_request_with_headers(
         &addr,
-        "pgl-tun.test",
+        "kyno-tun.test",
         "/api/x",
-        &[("P-Client-Ip", "9.9.9.9")],
+        &[("Kyno-Client-Ip", "9.9.9.9")],
     )
     .await;
     assert_eq!(status, 200, "expected 200, got {status}");
@@ -3314,10 +3314,10 @@ async fn real_e2e_gateway_headers_reach_the_backend_through_the_tunnel() {
     let seen = backend.seen().await;
     let last = seen.last().expect("backend saw request");
     for name in [
-        "P-Known-Bot",
-        "P-Client-Ip",
-        "P-Client-Country",
-        "P-Client-Region",
+        "Kyno-Known-Bot",
+        "Kyno-Client-Ip",
+        "Kyno-Client-Country",
+        "Kyno-Client-Region",
     ] {
         assert_eq!(
             header_count(last, name),
@@ -3327,31 +3327,31 @@ async fn real_e2e_gateway_headers_reach_the_backend_through_the_tunnel() {
         );
     }
     assert_eq!(
-        header_value(last, "P-Client-Ip"),
+        header_value(last, "Kyno-Client-Ip"),
         "127.0.0.1",
         "the tunnel path must carry the same client IP as the direct path"
     );
 }
 
-/// With `pgl_headers_enabled = false` the four headers are not
+/// With `kyno_headers_enabled = false` the four headers are not
 /// added — but their names are still stripped, so a client can never
 /// impersonate them (R14).
 #[tokio::test]
 async fn real_e2e_gateway_headers_disabled_strips_client_values() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
-            seed_site(&conn, "pgl-off-site", &format!("http://{addr}"));
-            seed_domain(&conn, "pgl-off.test", "pgl-off-site");
+            seed_site(&conn, "kyno-off-site", &format!("http://{addr}"));
+            seed_domain(&conn, "kyno-off.test", "kyno-off-site");
             db::update_system_config(
                 &conn,
-                &pangolin_core::SystemConfig {
-                    provider: pangolin_core::ProviderKey::Direct,
-                    pgl_headers_enabled: false,
+                &kyno_core::SystemConfig {
+                    provider: kyno_core::ProviderKey::Direct,
+                    kyno_headers_enabled: false,
                     client_ip_header: None,
                     client_country_header: None,
                     client_region_header: None,
@@ -3365,19 +3365,19 @@ async fn real_e2e_gateway_headers_disabled_strips_client_values() {
                     synced_revision: 0,
                     updated_at: Utc::now(),
                 },
-                pangolin_core::ConfigWriteSource::Admin,
+                kyno_core::ConfigWriteSource::Admin,
             )
             .expect("seed system config");
         }
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let status = raw_request_with_headers(
         &addr,
-        "pgl-off.test",
+        "kyno-off.test",
         "/api/x",
-        &[("P-Client-Ip", "9.9.9.9"), ("P-Known-Bot", "1")],
+        &[("Kyno-Client-Ip", "9.9.9.9"), ("Kyno-Known-Bot", "1")],
     )
     .await;
     assert_eq!(status, 200, "expected 200, got {status}");
@@ -3385,10 +3385,10 @@ async fn real_e2e_gateway_headers_disabled_strips_client_values() {
     let seen = backend.seen().await;
     let last = seen.last().expect("backend saw request");
     for name in [
-        "P-Known-Bot",
-        "P-Client-Ip",
-        "P-Client-Country",
-        "P-Client-Region",
+        "Kyno-Known-Bot",
+        "Kyno-Client-Ip",
+        "Kyno-Client-Country",
+        "Kyno-Client-Region",
     ] {
         assert_eq!(
             header_count(last, name),
@@ -3401,14 +3401,14 @@ async fn real_e2e_gateway_headers_disabled_strips_client_values() {
 
 /// X-Forwarded-For must be appended, not replaced, when an
 /// upstream proxy has already added one.  This preserves the
-/// chain so a multi-hop setup (CDN → pangolin → origin) still
+/// chain so a multi-hop setup (CDN → kynofront → origin) still
 /// shows the full path.
 #[tokio::test]
 async fn real_e2e_proxy_appends_to_existing_x_forwarded_for() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(
             &conn,
@@ -3419,7 +3419,7 @@ async fn real_e2e_proxy_appends_to_existing_x_forwarded_for() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     // Build a raw request that includes an existing X-Forwarded-For.
     let mut stream = TcpStream::connect(&addr).await.expect("connect");
     let req = b"GET /api/x HTTP/1.1\r\n\
@@ -3463,10 +3463,10 @@ async fn real_e2e_proxy_injects_x_forwarded_proto_https_for_tls() {
     let backend = InspectingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "xfp-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "xfp.test", "xfp-site");
@@ -3474,9 +3474,9 @@ async fn real_e2e_proxy_injects_x_forwarded_proto_https_for_tls() {
         }
     })
     .await;
-    let _ = install_test_cert(&ngx.cert_dir(), "xfp.test");
+    let _ = install_test_cert(&front.cert_dir(), "xfp.test");
 
-    let url = format!("https://xfp.test:{}/api/x", ngx.tls_port);
+    let url = format!("https://xfp.test:{}/api/x", front.tls_port);
     let output = tokio::process::Command::new("curl")
         .arg("--insecure")
         .arg("--max-time")
@@ -3487,7 +3487,7 @@ async fn real_e2e_proxy_injects_x_forwarded_proto_https_for_tls() {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\n")
         .arg("--resolve")
-        .arg(format!("xfp.test:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("xfp.test:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -3558,15 +3558,15 @@ async fn real_e2e_proxy_forwards_response_headers() {
         }
     });
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "hdr-site", &format!("http://{addr}"));
         seed_domain(&conn, "hdr.test", "hdr-site");
     })
     .await;
 
-    let proxy_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let proxy_addr = format!("127.0.0.1:{}", front.http_port);
     // Read the full response headers + body.
     let mut stream = TcpStream::connect(&proxy_addr).await.expect("connect");
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -3644,15 +3644,15 @@ async fn real_e2e_proxy_forwards_cors_preflight() {
         }
     });
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "cors-site", &format!("http://{addr}"));
         seed_domain(&conn, "cors.test", "cors-site");
     })
     .await;
 
-    let proxy_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let proxy_addr = format!("127.0.0.1:{}", front.http_port);
     let mut stream = TcpStream::connect(&proxy_addr).await.expect("connect");
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let req = "OPTIONS /api/widgets HTTP/1.1\r\n\
@@ -3701,21 +3701,21 @@ async fn real_e2e_proxy_returns_502_when_backend_unreachable() {
     let dead_addr = listener.local_addr().unwrap().to_string();
     drop(listener);
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "dead-site", &format!("http://{dead_addr}"));
         seed_domain(&conn, "dead.test", "dead-site");
     })
     .await;
 
-    let proxy_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let proxy_addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _body) = raw_request(&proxy_addr, "dead.test", "GET", "/api/foo", b"").await;
     assert_eq!(
         status,
         502,
-        "expected 502 Bad Gateway when upstream is unreachable, got {status}. ngx log:\n{}",
-        ngx.log_string()
+        "expected 502 Bad Gateway when upstream is unreachable, got {status}. front log:\n{}",
+        front.log_string()
     );
 }
 
@@ -3732,7 +3732,7 @@ async fn real_e2e_proxy_returns_502_when_backend_unreachable() {
 ///    dependency on the workspace's `yaitoo.cn` Let's Encrypt
 ///    cert which would expire and break this test later).
 /// 2. Seed a site mapping for the cert's CN and start the real
-///    `pangolin-ngx` binary with the cert blob in place.
+///    `kyno-front` binary with the cert blob in place.
 /// 3. `curl --http2 --http2-prior-knowledge` over TLS+SNI so the
 ///    request goes out as native H2, exercising the
 ///    `host_from_session` fallback path.
@@ -3761,10 +3761,10 @@ async fn real_e2e_h2_authority_fallback() {
         }
     });
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "h2-site", &format!("http://{backend_addr}"));
             // Domain matches the SNI we'll use in the curl request.
@@ -3784,7 +3784,7 @@ async fn real_e2e_h2_authority_fallback() {
     // (an unrelated toolchain quirk that we sidestep by using
     // the same ECDSA algorithm path that the production cert
     // pipeline uses). Generated fresh per run → never expires.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let cert_path = cert_dir.join("h2test.local");
     let status = std::process::Command::new("openssl")
         .args([
@@ -3831,7 +3831,7 @@ async fn real_e2e_h2_authority_fallback() {
     //
     // `env_remove` strips HTTPS_PROXY/HTTP_PROXY so the user's
     // outbound proxy env vars don't intercept the connection.
-    let url = format!("https://h2test.local:{}/path", ngx.tls_port);
+    let url = format!("https://h2test.local:{}/path", front.tls_port);
     let output = tokio::process::Command::new("curl")
         .arg("--http2")
         .arg("--http2-prior-knowledge") // skip H1→H2 upgrade
@@ -3845,7 +3845,7 @@ async fn real_e2e_h2_authority_fallback() {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\n")
         .arg("--resolve")
-        .arg(format!("h2test.local:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("h2test.local:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -3868,9 +3868,9 @@ async fn real_e2e_h2_authority_fallback() {
         .split_once("HTTP_CODE:")
         .unwrap_or_else(|| {
             panic!(
-                "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
+                "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
                 output.status,
-                ngx.log_string()
+                front.log_string()
             )
         });
     let status: u16 = meta
@@ -3884,13 +3884,13 @@ async fn real_e2e_h2_authority_fallback() {
     assert_eq!(
         status,
         200,
-        "expected 200 OK from backend via H2, got {status}.\nbody: {stdout}\nstderr: {stderr}\nngx log:\n{}",
-        ngx.log_string()
+        "expected 200 OK from backend via H2, got {status}.\nbody: {stdout}\nstderr: {stderr}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         stdout.contains("h2-authority-fallback"),
-        "expected backend marker body, got: {stdout}\nngx log:\n{}",
-        ngx.log_string()
+        "expected backend marker body, got: {stdout}\nfront log:\n{}",
+        front.log_string()
     );
 
     backend_handle.abort();
@@ -3926,8 +3926,8 @@ async fn real_e2e_h2_authority_fallback() {
 async fn real_e2e_acme_http01_challenge_served() {
     let backend = EchoBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // Configure a backend that, if the proxy ever falls through
         // to it, returns 200 with a marker body that does NOT match
@@ -3941,7 +3941,7 @@ async fn real_e2e_acme_http01_challenge_served() {
     // Mimic what `AcmeClient::write_challenge` does during a real
     // issuance: write the key-authorization string to
     // `{cert_dir}/.well-known/acme-challenge/{token}`.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let ch_dir = cert_dir.join(".well-known").join("acme-challenge");
     std::fs::create_dir_all(&ch_dir).expect("mkdir .well-known/acme-challenge");
     let token = "test-token-abc123";
@@ -3953,7 +3953,7 @@ async fn real_e2e_acme_http01_challenge_served() {
     // `acme-site`'s backend and we'd see the EchoBackend's body
     // instead of our challenge. Post-fix the proxy short-circuits
     // and serves the challenge directly.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let path = format!("/.well-known/acme-challenge/{}", token);
     let (status, body) = raw_get(&addr, "acme.test", &path).await;
 
@@ -3962,8 +3962,8 @@ async fn real_e2e_acme_http01_challenge_served() {
         200,
         "ACME HTTP-01 challenge should return 200, got {status}. \
          If 404, the proxy is missing the short-circuit handler. \
-         body={body:?}. ngx log:\n{}",
-        ngx.log_string()
+         body={body:?}. front log:\n{}",
+        front.log_string()
     );
     assert_eq!(
         body,
@@ -3971,8 +3971,8 @@ async fn real_e2e_acme_http01_challenge_served() {
         "ACME HTTP-01 challenge body must match what the ACME client wrote. \
          If you see JSON like {{\"method\":\"GET\",\"path\":...}}, the proxy \
          fell through to the configured backend instead of serving the \
-         challenge file. ngx log:\n{}",
-        ngx.log_string()
+         challenge file. front log:\n{}",
+        front.log_string()
     );
 
     // The configured backend MUST NOT have received any request — the
@@ -3981,10 +3981,10 @@ async fn real_e2e_acme_http01_challenge_served() {
     assert!(
         seen.is_empty(),
         "ACME HTTP-01 short-circuit should bypass backend routing; \
-         saw {} request(s) at backend: {:?}. ngx log:\n{}",
+         saw {} request(s) at backend: {:?}. front log:\n{}",
         seen.len(),
         seen,
-        ngx.log_string()
+        front.log_string()
     );
 }
 
@@ -4001,8 +4001,8 @@ async fn real_e2e_acme_http01_challenge_served() {
 async fn real_e2e_acme_http01_missing_returns_404() {
     let backend = EchoBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "acme-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "missing.test", "acme-site");
@@ -4010,7 +4010,7 @@ async fn real_e2e_acme_http01_missing_returns_404() {
     .await;
 
     // Don't plant any challenge file.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_get(
         &addr,
         "missing.test",
@@ -4023,8 +4023,8 @@ async fn real_e2e_acme_http01_missing_returns_404() {
         404,
         "Missing ACME HTTP-01 challenge must return 404, got {status} \
          (body={body:?}). If 200, the proxy fell through to the \
-         configured backend. ngx log:\n{}",
-        ngx.log_string()
+         configured backend. front log:\n{}",
+        front.log_string()
     );
 
     // Backend must NOT have seen anything.
@@ -4039,7 +4039,7 @@ async fn real_e2e_acme_http01_missing_returns_404() {
 }
 
 /// Full Pebble-driven HTTP-01 issuance (issue #54's primary regression
-/// scenario): start a `pangolin-ngx` pointing at a local Pebble
+/// scenario): start a `kyno-front` pointing at a local Pebble
 /// server with `PEBBLE_VA_ALWAYS_VALID=0`, drive an issuance via the
 /// admin API, and verify the cert blob appears on disk.
 ///
@@ -4061,16 +4061,16 @@ async fn real_e2e_acme_http01_missing_returns_404() {
 ///   -e PEBBLE_WFE_NONCEREJECT=0 \
 ///   ghcr.io/letsencrypt/pebble:latest
 /// echo '127.0.0.1 localhost.test' | sudo tee -a /etc/hosts
-/// cargo test --features integration -p pangolin-integration-tests \
+/// cargo test --features integration -p kyno-integration-tests \
 ///     real_e2e_acme_http01_full_pebble_flow -- --ignored
 /// ```
 #[tokio::test]
 #[ignore = "requires Pebble on :14000 with strict validation; see comment"]
 async fn real_e2e_acme_http01_full_pebble_flow() {
-    use pangolin_core::db;
+    use kyno_core::db;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // Use a domain Pebble can resolve. `localhost.test` resolves
         // to 127.0.0.1 only when /etc/hosts has the entry AND
@@ -4092,7 +4092,7 @@ async fn real_e2e_acme_http01_full_pebble_flow() {
 
     // Drive issuance via the admin retry endpoint. The handler
     // calls AcmeState::retry which calls ensure_one → AcmeClient.
-    let admin = crate::admin_harness::AdminClient::new(&ngx);
+    let admin = crate::admin_harness::AdminClient::new(&front);
     admin.login("admin", "admin").await.expect("login");
     let resp = admin
         .post_form("/certs/retry", &[("domain", "localhost.test")])
@@ -4101,15 +4101,15 @@ async fn real_e2e_acme_http01_full_pebble_flow() {
     let status = resp.status().as_u16();
     assert!(
         (200..400).contains(&status),
-        "POST /certs/retry failed with {status}; ngx log:\n{}",
-        ngx.log_string()
+        "POST /certs/retry failed with {status}; front log:\n{}",
+        front.log_string()
     );
 
     // Poll the cert blob on disk. Issuing a cert via Pebble takes
     // ~3s end-to-end (order + challenge + finalize + cert polling).
     // 60s is a generous upper bound that still fails fast on a
     // stuck proxy.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let blob = cert_dir.join("localhost.test");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
@@ -4120,9 +4120,9 @@ async fn real_e2e_acme_http01_full_pebble_flow() {
             panic!(
                 "ACME HTTP-01 issuance never produced a cert blob at {} within 60s. \
                  Most likely cause: Pebble validator returned an error because the \
-                 proxy failed to serve the challenge file. ngx log:\n{}",
+                 proxy failed to serve the challenge file. front log:\n{}",
                 blob.display(),
-                ngx.log_string()
+                front.log_string()
             );
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -4140,14 +4140,14 @@ async fn real_e2e_acme_http01_full_pebble_flow() {
     // `Pending` if the blob was written before the row update
     // landed — either is "not Failed"; the precise transition
     // depends on the runtime).
-    let conn = Connection::open(ngx.db_path()).expect("open db");
+    let conn = Connection::open(front.db_path()).expect("open db");
     let row = db::get_cert(&conn, "localhost.test")
         .expect("db get_cert")
         .expect("cert row must exist after issuance");
     assert!(
         matches!(
             row.status,
-            pangolin_core::CertStatus::Issued | pangolin_core::CertStatus::Issuing
+            kyno_core::CertStatus::Issued | kyno_core::CertStatus::Issuing
         ),
         "expected Issued/Issuing after successful issuance, got {:?} \
          (last_error={:?}). This is the bug #54 regression — if the \
@@ -4193,7 +4193,7 @@ fn install_test_cert(cert_dir: &std::path::Path, domain: &str) -> Vec<u8> {
 
 /// Build a rustls ClientConfig that trusts exactly one root cert (the one
 /// we just generated). Used by the wss:// client to verify the
-/// `pangolin-ngx` TLS listener without falling back to webpki-roots.
+/// `kyno-front` TLS listener without falling back to webpki-roots.
 fn client_config_with_root(cert_der: Vec<u8>) -> std::sync::Arc<rustls::ClientConfig> {
     use rustls::pki_types::CertificateDer;
     let mut root_store = rustls::RootCertStore::empty();
@@ -4241,7 +4241,7 @@ fn install_test_cert_chain(cert_dir: &std::path::Path, domain: &str) -> (Vec<u8>
 distinguished_name = req_dn
 prompt = no
 [req_dn]
-CN = pangolin-test-chain-root
+CN = kynofront-test-chain-root
 [v3_ca]
 basicConstraints = critical, CA:TRUE
 keyUsage = critical, keyCertSign, cRLSign
@@ -4292,7 +4292,7 @@ subjectKeyIdentifier = hash
             "-out",
             &format!("{prefix}-inter.csr"),
             "-subj",
-            "/CN=pangolin-test-chain-intermediate",
+            "/CN=kynofront-test-chain-intermediate",
         ])
         .status()
         .expect("spawn openssl intermediate csr");
@@ -4541,7 +4541,7 @@ async fn try_open_ws_client_with_headers(
 
 /// Open a `wss://` connection against the proxy's TLS listener. Uses a
 /// custom rustls ClientConfig that trusts the per-test self-signed root
-/// (so the SNI/cert presented by `pangolin-ngx` validates).
+/// (so the SNI/cert presented by `kyno-front` validates).
 async fn open_wss_client(
     port: u16,
     public_host: &str,
@@ -4606,15 +4606,15 @@ async fn real_e2e_proxy_ws_upgrade_to_direct_backend() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "ws-direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "wsdirect.test", "ws-direct-site");
     })
     .await;
 
-    let (mut ws, response) = open_ws_client(ngx.http_port, "wsdirect.test", "/chat").await;
+    let (mut ws, response) = open_ws_client(front.http_port, "wsdirect.test", "/chat").await;
     assert_eq!(
         response.status().as_u16(),
         101,
@@ -4714,10 +4714,10 @@ async fn real_e2e_proxy_wss_upgrade_to_direct_backend() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "wss-direct-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "wssdirect.test", "wss-direct-site");
@@ -4729,11 +4729,11 @@ async fn real_e2e_proxy_wss_upgrade_to_direct_backend() {
     })
     .await;
 
-    let cert_der = install_test_cert(&ngx.cert_dir(), "wssdirect.test");
+    let cert_der = install_test_cert(&front.cert_dir(), "wssdirect.test");
     let client_config = client_config_with_root(cert_der);
 
     let (mut ws, response) =
-        open_wss_client(ngx.tls_port, "wssdirect.test", "/secure", client_config).await;
+        open_wss_client(front.tls_port, "wssdirect.test", "/secure", client_config).await;
     assert_eq!(
         response.status().as_u16(),
         101,
@@ -4796,10 +4796,10 @@ async fn real_e2e_tunnel_ws_upgrade_path_preserved() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             // The path `/chat` is intentionally NOT equal to the
@@ -4815,23 +4815,23 @@ async fn real_e2e_tunnel_ws_upgrade_path_preserved() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let (mut ws, response) = open_ws_client(ngx.http_port, "office.test", "/chat").await;
+    let (mut ws, response) = open_ws_client(front.http_port, "office.test", "/chat").await;
     assert_eq!(
         response.status().as_u16(),
         101,
         "tun WS relay must answer 101, got {} (body of failure below)\n\
-         ngx log:\n{}\n-- tun log --\n{}",
+         front log:\n{}\n-- tun log --\n{}",
         response.status(),
-        ngx.log_string(),
+        front.log_string(),
         _tun.log_string()
     );
 
     if let Err(e) = ws.send(Message::Text("over-tun".into())).await {
         panic!(
-            "ws.send failed: {e}\nngx log:\n{}\n-- tun log --\n{}",
-            ngx.log_string(),
+            "ws.send failed: {e}\nfront log:\n{}\n-- tun log --\n{}",
+            front.log_string(),
             _tun.log_string()
         );
     }
@@ -4841,8 +4841,8 @@ async fn real_e2e_tunnel_ws_upgrade_path_preserved() {
         .expect("ws stream end")
         .unwrap_or_else(|e| {
             panic!(
-                "ws error: {e}\nngx log:\n{}\n-- tun log --\n{}",
-                ngx.log_string(),
+                "ws error: {e}\nfront log:\n{}\n-- tun log --\n{}",
+                front.log_string(),
                 _tun.log_string()
             )
         });
@@ -4919,10 +4919,10 @@ async fn real_e2e_tunnel_ws_upgrade_survives_event_stream_accept() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site(
@@ -4935,12 +4935,12 @@ async fn real_e2e_tunnel_ws_upgrade_survives_event_stream_accept() {
     })
     .await;
 
-    let tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let tun = TunProcess::start(&front, "office", "test-token").await;
 
     // The status code is the point of the test, so a failed handshake
     // has to name it: before issue #153 the proxy answered 200 here.
     let (mut ws, response) = match try_open_ws_client_with_headers(
-        ngx.http_port,
+        front.http_port,
         "office.test",
         "/chat",
         &[("Accept", "text/event-stream")],
@@ -4950,23 +4950,23 @@ async fn real_e2e_tunnel_ws_upgrade_survives_event_stream_accept() {
         Ok(pair) => pair,
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => panic!(
             "proxy must answer 101 Switching Protocols, got HTTP {}\n\
-             ngx log:\n{}\n-- tun log --\n{}",
+             front log:\n{}\n-- tun log --\n{}",
             resp.status(),
-            ngx.log_string(),
+            front.log_string(),
             tun.log_string()
         ),
         Err(e) => panic!(
-            "WS handshake failed: {e}\nngx log:\n{}\n-- tun log --\n{}",
-            ngx.log_string(),
+            "WS handshake failed: {e}\nfront log:\n{}\n-- tun log --\n{}",
+            front.log_string(),
             tun.log_string()
         ),
     };
     assert_eq!(
         response.status().as_u16(),
         101,
-        "tun WS relay must answer 101, got {}\nngx log:\n{}\n-- tun log --\n{}",
+        "tun WS relay must answer 101, got {}\nfront log:\n{}\n-- tun log --\n{}",
         response.status(),
-        ngx.log_string(),
+        front.log_string(),
         tun.log_string()
     );
 
@@ -5001,8 +5001,8 @@ async fn real_e2e_tunnel_ws_upgrade_survives_event_stream_accept() {
         .expect("ws stream end")
         .unwrap_or_else(|e| {
             panic!(
-                "ws error: {e}\nngx log:\n{}\n-- tun log --\n{}",
-                ngx.log_string(),
+                "ws error: {e}\nfront log:\n{}\n-- tun log --\n{}",
+                front.log_string(),
                 tun.log_string()
             )
         });
@@ -5034,8 +5034,8 @@ async fn real_e2e_direct_ws_upgrade_survives_event_stream_accept() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "ws-direct-site", &format!("http://{backend_addr}"));
         seed_domain(&conn, "wsdirect.test", "ws-direct-site");
@@ -5043,7 +5043,7 @@ async fn real_e2e_direct_ws_upgrade_survives_event_stream_accept() {
     .await;
 
     let (mut ws, response) = match try_open_ws_client_with_headers(
-        ngx.http_port,
+        front.http_port,
         "wsdirect.test",
         "/chat",
         &[("Accept", "text/event-stream")],
@@ -5052,19 +5052,22 @@ async fn real_e2e_direct_ws_upgrade_survives_event_stream_accept() {
     {
         Ok(pair) => pair,
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => panic!(
-            "proxy must answer 101 Switching Protocols, got HTTP {}\nngx log:\n{}",
+            "proxy must answer 101 Switching Protocols, got HTTP {}\nfront log:\n{}",
             resp.status(),
-            ngx.log_string()
+            front.log_string()
         ),
-        Err(e) => panic!("WS handshake failed: {e}\nngx log:\n{}", ngx.log_string()),
+        Err(e) => panic!(
+            "WS handshake failed: {e}\nfront log:\n{}",
+            front.log_string()
+        ),
     };
     assert_eq!(
         response.status().as_u16(),
         101,
         "proxy must answer 101 Switching Protocols for the dual-header request, got {}\n\
-         ngx log:\n{}",
+         front log:\n{}",
         response.status(),
-        ngx.log_string()
+        front.log_string()
     );
 
     // The backend must have seen **both** headers.
@@ -5094,7 +5097,7 @@ async fn real_e2e_direct_ws_upgrade_survives_event_stream_accept() {
         .await
         .expect("frame timeout")
         .expect("ws stream end")
-        .unwrap_or_else(|e| panic!("ws error: {e}\nngx log:\n{}", ngx.log_string()));
+        .unwrap_or_else(|e| panic!("ws error: {e}\nfront log:\n{}", front.log_string()));
     let payload = match msg {
         Message::Text(t) => t.to_string(),
         other => panic!("expected text echo, got {other:?}"),
@@ -5128,7 +5131,7 @@ async fn real_e2e_direct_ws_upgrade_survives_event_stream_accept() {
 ///    under `cert_dir/{domain}` (root intentionally omitted, matching
 ///    what Let's Encrypt delivers — the root lives in the client
 ///    trust store, never on the wire).
-/// 3. Start `pangolin-ngx` against a trivial HTTP backend.
+/// 3. Start `kyno-front` against a trivial HTTP backend.
 /// 4. Connect with `rustls`, putting **only** the test root into the
 ///    trust store (no intermediate, no leaf). If the handshake
 ///    succeeds, the server MUST have sent the intermediate as part
@@ -5145,10 +5148,10 @@ async fn real_e2e_tls_handshake_serves_intermediate_certificate() {
     let backend_addr = backend.addr().to_string();
 
     let domain = "chain-test.example";
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "chain-test-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, domain, "chain-test-site");
@@ -5160,7 +5163,7 @@ async fn real_e2e_tls_handshake_serves_intermediate_certificate() {
     })
     .await;
 
-    let (leaf_der, root_der) = install_test_cert_chain(&ngx.cert_dir(), domain);
+    let (leaf_der, root_der) = install_test_cert_chain(&front.cert_dir(), domain);
 
     // rustls ClientConfig trusts ONLY the test root. If the server
     // sends just the leaf (the pre-fix bug), webpki fails with
@@ -5170,7 +5173,7 @@ async fn real_e2e_tls_handshake_serves_intermediate_certificate() {
     let connector = tokio_rustls::TlsConnector::from(client_config);
     let server_name =
         rustls::pki_types::ServerName::try_from(domain.to_string()).expect("server name");
-    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", ngx.tls_port))
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", front.tls_port))
         .await
         .expect("tcp connect");
     let tls = connector.connect(server_name, tcp).await.expect(
@@ -5223,10 +5226,10 @@ async fn real_e2e_tunnel_ws_upgrade_host_mode() {
     let backend = MockWsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site_with_host_mode(
@@ -5241,16 +5244,16 @@ async fn real_e2e_tunnel_ws_upgrade_host_mode() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let (mut ws, response) = open_ws_client(ngx.http_port, "officehm.test", "/chat").await;
+    let (mut ws, response) = open_ws_client(front.http_port, "officehm.test", "/chat").await;
     assert_eq!(
         response.status().as_u16(),
         101,
         "tun WS relay + host_mode=Backend must answer 101, got {}\n\
-         ngx log:\n{}\n-- tun log --\n{}",
+         front log:\n{}\n-- tun log --\n{}",
         response.status(),
-        ngx.log_string(),
+        front.log_string(),
         _tun.log_string()
     );
 
@@ -5436,8 +5439,8 @@ fn response_header(response: &str, name: &str) -> Option<String> {
 async fn real_e2e_rate_limit_rejects_the_third_request_with_429() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "rl-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "rl.test", "rl-site");
@@ -5445,15 +5448,15 @@ async fn real_e2e_rate_limit_rejects_the_third_request_with_429() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     for i in 0..2 {
         let (status, body) = raw_get(&addr, "rl.test", "/").await;
         assert_eq!(
             status,
             200,
-            "request {i} must be served, got {status} ({body})\nngx log:\n{}",
-            ngx.log_string()
+            "request {i} must be served, got {status} ({body})\nfront log:\n{}",
+            front.log_string()
         );
     }
 
@@ -5461,8 +5464,8 @@ async fn real_e2e_rate_limit_rejects_the_third_request_with_429() {
     assert_eq!(
         status,
         429,
-        "the third request must be throttled, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "the third request must be throttled, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
 
     let retry_after = response_header(&text, "Retry-After").expect("Retry-After header on a 429");
@@ -5493,8 +5496,8 @@ async fn real_e2e_rate_limit_rejects_the_third_request_with_429() {
 async fn real_e2e_static_assets_are_not_counted_by_the_rate_limit() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "rl-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "rl.test", "rl-site");
@@ -5502,7 +5505,7 @@ async fn real_e2e_static_assets_are_not_counted_by_the_rate_limit() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Three images: the third one would be over the limit of two if
     // the images were counted.
@@ -5511,8 +5514,8 @@ async fn real_e2e_static_assets_are_not_counted_by_the_rate_limit() {
         assert_eq!(
             status,
             200,
-            "image {i} must be served, got {status} ({body})\nngx log:\n{}",
-            ngx.log_string()
+            "image {i} must be served, got {status} ({body})\nfront log:\n{}",
+            front.log_string()
         );
     }
 
@@ -5523,8 +5526,8 @@ async fn real_e2e_static_assets_are_not_counted_by_the_rate_limit() {
         assert_eq!(
             status,
             200,
-            "content request {i} must be served, got {status} ({body})\nngx log:\n{}",
-            ngx.log_string()
+            "content request {i} must be served, got {status} ({body})\nfront log:\n{}",
+            front.log_string()
         );
     }
 
@@ -5533,8 +5536,8 @@ async fn real_e2e_static_assets_are_not_counted_by_the_rate_limit() {
     assert_eq!(
         status,
         429,
-        "the third content request must be throttled, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "the third content request must be throttled, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
 
     // The images reached the backend: they were served, just not
@@ -5554,8 +5557,8 @@ async fn real_e2e_static_assets_are_not_counted_by_the_rate_limit() {
 async fn real_e2e_rate_limit_blacklist_returns_403() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "rl-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "rl.test", "rl-site");
@@ -5564,13 +5567,13 @@ async fn real_e2e_rate_limit_blacklist_returns_403() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, text) = raw_get_full(&addr, "rl.test", "/").await;
     assert_eq!(
         status,
         403,
-        "a blacklisted client must get 403, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "a blacklisted client must get 403, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         backend.seen().await.is_empty(),
@@ -5594,8 +5597,8 @@ async fn real_e2e_rate_limit_blacklist_returns_403() {
 async fn real_e2e_rate_limit_whitelist_is_exempt() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "rl-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "rl.test", "rl-site");
@@ -5604,7 +5607,7 @@ async fn real_e2e_rate_limit_whitelist_is_exempt() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     for i in 0..5 {
         let (status, body) = raw_get(&addr, "rl.test", "/").await;
         assert_eq!(
@@ -5620,15 +5623,15 @@ async fn real_e2e_rate_limit_whitelist_is_exempt() {
 /// while a bot the site does not list stays exempt.
 ///
 /// The request that is served also carries the bot's registry id in
-/// `P-Known-Bot` — the value the site's list matches against.
+/// `Kyno-Known-Bot` — the value the site's list matches against.
 #[tokio::test]
 async fn real_e2e_a_listed_known_bot_is_rate_limited() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "rl-bot-site", &format!("http://{addr}"));
             seed_domain(&conn, "rl-bot.test", "rl-bot-site");
@@ -5645,7 +5648,7 @@ async fn real_e2e_a_listed_known_bot_is_rate_limited() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let ua = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
 
     // The first request fits the limit of 1 per window and is served.
@@ -5653,17 +5656,17 @@ async fn real_e2e_a_listed_known_bot_is_rate_limited() {
     assert_eq!(
         status,
         200,
-        "the first request must be served, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "the first request must be served, got {status}\nfront log:\n{}",
+        front.log_string()
     );
 
     // The served request carries the bot's registry id.
     let seen = backend.seen().await;
     let last = seen.last().expect("the backend saw the request");
     assert_eq!(
-        header_value(last, "P-Known-Bot"),
+        header_value(last, "Kyno-Known-Bot"),
         "googlebot",
-        "P-Known-Bot must carry the verified bot's registry id"
+        "Kyno-Known-Bot must carry the verified bot's registry id"
     );
 
     // The second request is over the limit — the bot is counted.
@@ -5671,8 +5674,8 @@ async fn real_e2e_a_listed_known_bot_is_rate_limited() {
     assert_eq!(
         status,
         429,
-        "the second request of a listed bot must be throttled, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "the second request of a listed bot must be throttled, got {status}\nfront log:\n{}",
+        front.log_string()
     );
     assert_eq!(
         backend.seen().await.len(),
@@ -5687,10 +5690,10 @@ async fn real_e2e_a_listed_known_bot_is_rate_limited() {
 async fn real_e2e_an_unlisted_known_bot_stays_exempt() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "rl-bot-site", &format!("http://{addr}"));
             seed_domain(&conn, "rl-bot.test", "rl-bot-site");
@@ -5706,7 +5709,7 @@ async fn real_e2e_an_unlisted_known_bot_stays_exempt() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let ua = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
     for i in 0..5 {
         let status =
@@ -5714,8 +5717,8 @@ async fn real_e2e_an_unlisted_known_bot_stays_exempt() {
         assert_eq!(
             status,
             200,
-            "request {i} must be served — the bot is not listed, got {status}\nngx log:\n{}",
-            ngx.log_string()
+            "request {i} must be served — the bot is not listed, got {status}\nfront log:\n{}",
+            front.log_string()
         );
     }
     assert_eq!(backend.seen().await.len(), 5);
@@ -5740,8 +5743,8 @@ async fn real_e2e_rate_limit_escalates_a_bot_user_agent_to_403() {
     let backend = InspectingBackend::start().await;
     let custom_403 = "<!DOCTYPE html><html><body><h1 id=\"custom403\">Blocked</h1></body></html>";
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         // The check is off in the e2e by default — this test is the
         // one that turns it on.
         crate::harness::enable_badbots(db_path);
@@ -5752,7 +5755,7 @@ async fn real_e2e_rate_limit_escalates_a_bot_user_agent_to_403() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     // The first request is within the limit.
     let (status, _) = raw_get(&addr, "rl.test", "/").await;
     assert_eq!(status, 200, "the first request must be served");
@@ -5765,8 +5768,8 @@ async fn real_e2e_rate_limit_escalates_a_bot_user_agent_to_403() {
     assert_eq!(
         status,
         403,
-        "a throttled bot must be escalated to 403, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "a throttled bot must be escalated to 403, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         text.contains("custom403"),
@@ -5791,8 +5794,8 @@ async fn real_e2e_rate_limit_escalates_a_bot_user_agent_to_403() {
 async fn real_e2e_rate_limit_serves_the_default_429_page() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "rl-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "rl.test", "rl-site");
@@ -5800,7 +5803,7 @@ async fn real_e2e_rate_limit_serves_the_default_429_page() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _) = raw_get(&addr, "rl.test", "/").await;
     assert_eq!(status, 200);
 
@@ -5827,8 +5830,8 @@ async fn real_e2e_rate_limit_serves_the_custom_429_page() {
     let backend = InspectingBackend::start().await;
     let custom = "<!DOCTYPE html><html><body><h1 id=\"custom\">Slow down</h1></body></html>";
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "rl-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "rl.test", "rl-site");
@@ -5836,7 +5839,7 @@ async fn real_e2e_rate_limit_serves_the_custom_429_page() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _) = raw_get(&addr, "rl.test", "/").await;
     assert_eq!(status, 200);
 
@@ -5864,8 +5867,8 @@ async fn real_e2e_rate_limit_serves_the_custom_429_page() {
 async fn real_e2e_acme_http01_challenge_is_not_rate_limited() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "acme-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "acme.test", "acme-site");
@@ -5874,14 +5877,14 @@ async fn real_e2e_acme_http01_challenge_is_not_rate_limited() {
     .await;
 
     // Exhaust the site's limit with an ordinary request.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _) = raw_get(&addr, "acme.test", "/").await;
     assert_eq!(status, 200, "the first request must be served");
     let (status, _) = raw_get(&addr, "acme.test", "/").await;
     assert_eq!(status, 429, "the limit must be exhausted");
 
     // Plant the challenge file like the ACME client does.
-    let cert_dir = ngx.cert_dir();
+    let cert_dir = front.cert_dir();
     let ch_dir = cert_dir.join(".well-known").join("acme-challenge");
     std::fs::create_dir_all(&ch_dir).expect("mkdir .well-known/acme-challenge");
     let token = "rate-limited-token-abc123";
@@ -5895,14 +5898,14 @@ async fn real_e2e_acme_http01_challenge_is_not_rate_limited() {
         status,
         200,
         "the ACME challenge must not be rate limited, got {status}. \
-         body={body:?}. ngx log:\n{}",
-        ngx.log_string()
+         body={body:?}. front log:\n{}",
+        front.log_string()
     );
     assert_eq!(
         body,
         key_auth,
-        "the challenge body must be served verbatim. ngx log:\n{}",
-        ngx.log_string()
+        "the challenge body must be served verbatim. front log:\n{}",
+        front.log_string()
     );
 }
 
@@ -5947,10 +5950,10 @@ fn seed_site_origin_allow(conn: &Connection, site_name: &str, cidrs: &[&str]) {
 async fn real_e2e_origin_guard_rejects_a_peer_outside_the_allowlist() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "guard-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "guard.test", "guard-site");
@@ -5962,13 +5965,13 @@ async fn real_e2e_origin_guard_rejects_a_peer_outside_the_allowlist() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, text) = raw_get_full(&addr, "guard.test", "/").await;
     assert_eq!(
         status,
         403,
-        "a peer outside the allowlist must get 403, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "a peer outside the allowlist must get 403, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         backend.seen().await.is_empty(),
@@ -5981,10 +5984,10 @@ async fn real_e2e_origin_guard_rejects_a_peer_outside_the_allowlist() {
 async fn real_e2e_origin_guard_forwards_a_peer_inside_the_allowlist() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "guard-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "guard.test", "guard-site");
@@ -5995,13 +5998,13 @@ async fn real_e2e_origin_guard_forwards_a_peer_inside_the_allowlist() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, text) = raw_get_full(&addr, "guard.test", "/").await;
     assert_eq!(
         status,
         200,
-        "a peer inside the allowlist must be forwarded, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "a peer inside the allowlist must be forwarded, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
     assert_eq!(
         backend.seen().await.len(),
@@ -6016,10 +6019,10 @@ async fn real_e2e_origin_guard_forwards_a_peer_inside_the_allowlist() {
 async fn real_e2e_origin_guard_ignores_a_forged_cf_connecting_ip() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "guard-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "guard.test", "guard-site");
@@ -6029,7 +6032,7 @@ async fn real_e2e_origin_guard_ignores_a_forged_cf_connecting_ip() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let status = raw_request_with_headers(
         &addr,
         "guard.test",
@@ -6040,8 +6043,8 @@ async fn real_e2e_origin_guard_ignores_a_forged_cf_connecting_ip() {
     assert_eq!(
         status,
         403,
-        "a forged CF-Connecting-IP must not bypass the guard, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "a forged CF-Connecting-IP must not bypass the guard, got {status}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         backend.seen().await.is_empty(),
@@ -6061,10 +6064,10 @@ async fn real_e2e_origin_guard_ignores_a_forged_cf_connecting_ip() {
 async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "guard-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "guard.test", "guard-site");
@@ -6077,11 +6080,11 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
     // The ACME challenge file lives under the proxy's cert_dir.
     let token = "guardtesttoken";
     let key_auth = format!("{}.thumbprint-def456", token);
-    let ch_dir = ngx.cert_dir.join(".well-known").join("acme-challenge");
+    let ch_dir = front.cert_dir.join(".well-known").join("acme-challenge");
     std::fs::create_dir_all(&ch_dir).expect("mkdir .well-known/acme-challenge");
     std::fs::write(ch_dir.join(token), &key_auth).expect("write challenge file");
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The ACME challenge is answered normally.
     let path = format!("/.well-known/acme-challenge/{}", token);
@@ -6089,15 +6092,15 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
     assert_eq!(
         status,
         200,
-        "the ACME challenge must be exempt from the guard, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "the ACME challenge must be exempt from the guard, got {status}\nfront log:\n{}",
+        front.log_string()
     );
     assert_eq!(body, key_auth);
 
     // A WebSocket **upgrade** to the tunnel path on the proxy port is
     // ordinary site traffic: the control channel lives on the tunnel
     // listener, so there is nothing to exempt here.
-    let handshake = try_open_ws_client(ngx.http_port, "guard.test", "/tunnel").await;
+    let handshake = try_open_ws_client(front.http_port, "guard.test", "/tunnel").await;
     let status = match &handshake {
         Ok((_ws, resp)) => resp.status().as_u16(),
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => resp.status().as_u16(),
@@ -6106,8 +6109,8 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
     assert_eq!(
         status,
         403,
-        "a ws upgrade to the tunnel path on the proxy port must be guarded, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "a ws upgrade to the tunnel path on the proxy port must be guarded, got {status}\nfront log:\n{}",
+        front.log_string()
     );
 
     // A **plain** request to the same path is guarded too.
@@ -6115,8 +6118,8 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
     assert_eq!(
         status,
         403,
-        "a plain request to the tunnel path must still be guarded, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "a plain request to the tunnel path must still be guarded, got {status}\nfront log:\n{}",
+        front.log_string()
     );
 
     // An ordinary request from the same peer is still rejected.
@@ -6124,8 +6127,8 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
     assert_eq!(
         status,
         403,
-        "an ordinary request must still be rejected, got {status}\nngx log:\n{}",
-        ngx.log_string()
+        "an ordinary request must still be rejected, got {status}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -6134,10 +6137,10 @@ async fn real_e2e_origin_guard_exempts_the_acme_challenge() {
 async fn real_e2e_blacklisted_client_gets_the_site_custom_403_page() {
     let backend = InspectingBackend::start().await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "rl-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "rl.test", "rl-site");
@@ -6159,13 +6162,13 @@ async fn real_e2e_blacklisted_client_gets_the_site_custom_403_page() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, text) = raw_get_full(&addr, "rl.test", "/").await;
     assert_eq!(
         status,
         403,
-        "a blacklisted client must get 403, got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "a blacklisted client must get 403, got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         text.contains("text/html; charset=utf-8"),
@@ -6189,10 +6192,10 @@ async fn real_e2e_upstream_403_body_reaches_the_client_untouched() {
     let backend =
         InspectingBackend::start_with(403, "text/plain; charset=utf-8", b"upstream says no").await;
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "up-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "up.test", "up-site");
@@ -6213,13 +6216,13 @@ async fn real_e2e_upstream_403_body_reaches_the_client_untouched() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, text) = raw_get_full(&addr, "up.test", "/").await;
     assert_eq!(
         status,
         403,
-        "got {status}\n{text}\nngx log:\n{}",
-        ngx.log_string()
+        "got {status}\n{text}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         text.contains("upstream says no"),
@@ -6346,15 +6349,15 @@ async fn real_e2e_blackholed_backend_times_out_with_502() {
     let backend = BlackholeBackend::start().await;
     let backend_url = backend.url();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "blackhole-site", &backend_url);
         seed_domain(&conn, "blackhole.test", "blackhole-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let started = Instant::now();
     let (status, text) =
@@ -6365,21 +6368,21 @@ async fn real_e2e_blackholed_backend_times_out_with_502() {
     assert_eq!(
         status,
         502,
-        "a backend that never answers is a 502, got {status}\n{body}\nngx log:\n{}",
-        ngx.log_string()
+        "a backend that never answers is a 502, got {status}\n{body}\nfront log:\n{}",
+        front.log_string()
     );
     // The connect timeout is five seconds. The lower bound is well
     // below it (the timer may fire a little early) and the upper
     // bound is well above it (a loaded machine may be late).
     assert!(
         elapsed >= Duration::from_secs(4),
-        "the request has to wait for the connect timeout, it took {elapsed:?}\nngx log:\n{}",
-        ngx.log_string()
+        "the request has to wait for the connect timeout, it took {elapsed:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         elapsed < Duration::from_secs(20),
-        "the request has to end at the connect timeout, it took {elapsed:?}\nngx log:\n{}",
-        ngx.log_string()
+        "the request has to end at the connect timeout, it took {elapsed:?}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -6391,15 +6394,15 @@ async fn real_e2e_blackholed_backend_times_out_with_502() {
 /// (the configured value is a **per-thread** share) with it.
 #[tokio::test]
 async fn real_e2e_the_startup_log_names_the_worker_threads() {
-    let ngx = NgxProcess::start_with_config(
+    let front = FrontProcess::start_with_config(
         |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
         },
         "workers: 2\n",
     )
     .await;
 
-    let log = ngx.log_string();
+    let log = front.log_string();
     assert!(
         log.contains("workers=2"),
         "the startup log has to name the worker count:\n{log}"

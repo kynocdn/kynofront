@@ -1,21 +1,21 @@
-//! The credentials and the signature of the KynoCDN Console channel (issue
+//! The credentials and the signature of the KynoDash channel (issue
 //! #262, reworked by issue #366).
 //!
-//! The channel between the node and the KynoCDN Console carries **one**
-//! signature — the KynoCDN Console's:
+//! The channel between the node and the KynoDash carries **one**
+//! signature — the KynoDash's:
 //!
-//! * **KynoCDN Console → node** — the KynoCDN Console proves it holds the
-//!   KynoCDN Console's private key by signing the canonical string of its
+//! * **KynoDash → node** — the KynoDash proves it holds the
+//!   KynoDash's private key by signing the canonical string of its
 //!   response with **Ed25519**. The node verifies it against the
 //!   **compile-time embedded** public key: there is no runtime path
 //!   that reads a key file and no configuration knob that replaces
-//!   it, so changing the KynoCDN Console's key means a new release.
+//!   it, so changing the KynoDash's key means a new release.
 //!
 //! The node's own direction carries **no** signature any more
 //! (issue #366): the node key travels as the bearer credential of the
 //! `Authorization` header, so a signature under the same key would
 //! say nothing the bearer does not. What is left of the node's side
-//! is the three headers the KynoCDN Console needs — the bearer, the
+//! is the three headers the KynoDash needs — the bearer, the
 //! timestamp and the nonce — plus the two enrolment headers of the
 //! connect request.
 //!
@@ -32,7 +32,7 @@ pub const PUBLIC_KEY_LEN: usize = 32;
 /// The length of an Ed25519 signature, in bytes.
 pub const SIGNATURE_LEN: usize = 64;
 
-/// The KynoCDN Console's public key, embedded at compile time.
+/// The KynoDash's public key, embedded at compile time.
 ///
 /// The file holds the raw 32-byte public key in lower-case hex — NOT
 /// a PEM file and NOT a DER SubjectPublicKeyInfo: the key is the last
@@ -47,27 +47,27 @@ pub const CONSOLE_PUBLIC_KEY_HEX: &str = include_str!("../console.pub");
 /// The header carrying the bearer credential — the node key.
 pub const HEADER_AUTHORIZATION: &str = "authorization";
 /// The header carrying the node's request timestamp.
-pub const HEADER_NODE_TS: &str = "x-pangolin-node-ts";
+pub const HEADER_NODE_TS: &str = "kyno-node-ts";
 /// The header carrying the node's request nonce.
-pub const HEADER_NODE_NONCE: &str = "x-pangolin-node-nonce";
+pub const HEADER_NODE_NONCE: &str = "kyno-node-nonce";
 /// The header carrying the organisation's **access token**.
 ///
 /// Only the connect request carries it: it is the enrolment token.
 /// The node presents it on **every** connect request for as long as it
-/// is configured — the KynoCDN Console consults it only for a node key it
+/// is configured — the KynoDash consults it only for a node key it
 /// does not know yet, and ignores it for one it already knows.
-pub const HEADER_ACCESS_TOKEN: &str = "x-pangolin-access-token";
+pub const HEADER_ACCESS_TOKEN: &str = "kyno-access-token";
 /// The header carrying the node's hostname.
 ///
 /// Readable information only — the hostname is not the node's
 /// identity and takes part in no check.
-pub const HEADER_NODE_HOSTNAME: &str = "x-pangolin-node-hostname";
-/// The header carrying the KynoCDN Console's response timestamp.
-pub const HEADER_DASHBOARD_TS: &str = "x-pangolin-dashboard-ts";
-/// The header carrying the KynoCDN Console's echoed nonce.
-pub const HEADER_DASHBOARD_NONCE: &str = "x-pangolin-dashboard-nonce";
-/// The header carrying the KynoCDN Console's Ed25519 signature.
-pub const HEADER_DASHBOARD_SIG: &str = "x-pangolin-dashboard-sig";
+pub const HEADER_NODE_HOSTNAME: &str = "kyno-node-hostname";
+/// The header carrying the KynoDash's response timestamp.
+pub const HEADER_DASH_TS: &str = "kyno-dash-ts";
+/// The header carrying the KynoDash's echoed nonce.
+pub const HEADER_DASH_NONCE: &str = "kyno-dash-nonce";
+/// The header carrying the KynoDash's Ed25519 signature.
+pub const HEADER_DASH_SIG: &str = "kyno-dash-sig";
 
 /// Parse a hex-encoded 32-byte public key.
 ///
@@ -100,7 +100,7 @@ pub fn embedded_dashboard_key() -> [u8; PUBLIC_KEY_LEN] {
 
 /// The fingerprint of a public key: its SHA-256 hex digest.
 ///
-/// The KynoCDN Console shows it so an operator can tell at a glance which
+/// The KynoDash shows it so an operator can tell at a glance which
 /// key the node trusts.
 pub fn fingerprint(public_key: &[u8; PUBLIC_KEY_LEN]) -> String {
     crate::protocol::canonical::sha256_hex(public_key)
@@ -121,9 +121,9 @@ pub fn verify(public_key: &[u8; PUBLIC_KEY_LEN], message: &[u8], signature: &[u8
 
 /// Sign `message` with the Ed25519 seed.
 ///
-/// The seed is the 32-byte private key. The KynoCDN Console holds it; the
+/// The seed is the 32-byte private key. The KynoDash holds it; the
 /// node never does. It lives in the crate so the **specification**
-/// has one executable copy of it: the KynoCDN Console side has moved into
+/// has one executable copy of it: the KynoDash side has moved into
 /// its own repository, and this is the half of the protocol the node
 /// has to be able to check.
 pub fn sign_with_seed(seed: &[u8; 32], message: &[u8]) -> Option<Vec<u8>> {
@@ -140,7 +140,7 @@ pub fn public_key_from_seed(seed: &[u8; 32]) -> Option<[u8; PUBLIC_KEY_LEN]> {
     Some(key)
 }
 
-/// Something that can verify the KynoCDN Console's signature.
+/// Something that can verify the KynoDash's signature.
 ///
 /// The production implementation trusts the compile-time embedded
 /// public key. The end-to-end suite builds with the
@@ -205,9 +205,9 @@ impl DashboardKey for EmbeddedDashboardKey {
 /// A fixed, printable sentinel — the test build's stand-in for a real
 /// Ed25519 signature.
 #[cfg(feature = "test-dashboard-key")]
-pub const MOCK_SIGNATURE: &[u8] = b"pangolin-test-dashboard-signature";
+pub const MOCK_SIGNATURE: &[u8] = b"kynofront-test-dashboard-signature";
 
-/// The mock verifier — the test build's stand-in for the KynoCDN Console's
+/// The mock verifier — the test build's stand-in for the KynoDash's
 /// Ed25519 key.
 ///
 /// It accepts **one** sentinel signature and rejects every other one:
@@ -232,17 +232,17 @@ impl DashboardKey for MockDashboardKey {
     }
 }
 
-/// The KynoCDN Console key this build trusts.
+/// The KynoDash key this build trusts.
 ///
 /// The production build trusts the compile-time embedded key. A build
 /// with the `test-dashboard-key` feature trusts the **mock** verifier
 /// instead — and says so loudly, because a binary that trusts a mock
-/// must never be pointed at a real KynoCDN Console.
+/// must never be pointed at a real KynoDash.
 pub fn dashboard_key() -> Arc<dyn DashboardKey> {
     #[cfg(feature = "test-dashboard-key")]
     {
         log::warn!(
-            "api: the MOCK KynoCDN Console key is compiled in — the KynoCDN Console's Ed25519 \
+            "api: the MOCK KynoDash key is compiled in — the KynoDash's Ed25519 \
              signatures are not verified. This build is for tests only."
         );
         Arc::new(MockDashboardKey)

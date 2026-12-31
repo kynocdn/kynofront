@@ -7,7 +7,7 @@
 //! transport, because a test that cannot pin the transport cannot tell
 //! a QUIC session from a fallback session that silently happened.
 //!
-//! The tests drive the **real** `pangolin-ngx` and `pangolin-tun`
+//! The tests drive the **real** `kyno-front` and `kyno-tun`
 //! binaries.
 //!
 //! **What this suite asserts, and what it leaves to the crate.**
@@ -30,7 +30,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Barrier, Mutex, Notify, watch};
 use tokio::task::JoinHandle;
 
-use crate::harness::{Gateway, NgxProcess, TunProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, Gateway, TunProcess, init_kynofront_db};
 use crate::real_e2e::seed_cert;
 
 // ---------------------------------------------------------------------------
@@ -365,7 +365,7 @@ impl TruncatingBackend {
 fn seed_tun(conn: &Connection, name: &str, enabled: bool) {
     // `db::sha256_hex` is the helper production derives `tun.token_hash`
     // with (issue #39) — see the note in `sse_e2e.rs`.
-    let hash = pangolin_core::db::sha256_hex("test-token");
+    let hash = kyno_core::db::sha256_hex("test-token");
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
         "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at)
@@ -536,8 +536,8 @@ async fn real_e2e_tunnel_quic_http_request() {
     let backend = EchoBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -549,17 +549,17 @@ async fn real_e2e_tunnel_quic_http_request() {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "quic").await;
+    let tun = TunProcess::start_with_transport(&front, "office", "test-token", "quic").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_request(&addr, "office.test", "GET", "/api/echo?x=1", b"").await;
 
     assert_eq!(
         status,
         200,
         "expected 200 from the backend through the QUIC tunnel, got {status} \
-         (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
 
@@ -579,7 +579,7 @@ async fn real_e2e_tunnel_quic_http_request() {
     );
 
     // The gateway must report that the session came up over QUIC.
-    assert_log_contains(&ngx.log, "gateway", "connected over quic").await;
+    assert_log_contains(&front.log, "gateway", "connected over quic").await;
 }
 
 /// One tunnel node, two gateways, two live sessions — and one of the
@@ -601,8 +601,8 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     let addr_a = backend_a.addr().to_string();
     let addr_b = backend_b.addr().to_string();
 
-    let mut ngx_a = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let mut front_a = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(&conn, "site-a", &format!("office:http://{addr_a}"));
@@ -610,8 +610,8 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     })
     .await;
 
-    let ngx_b = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front_b = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(&conn, "site-b", &format!("office:http://{addr_b}"));
@@ -622,8 +622,8 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     // One tun process, one entry per gateway.
     let tun = TunProcess::start_with_gateways(
         vec![
-            Gateway::of(&ngx_a, "office", "test-token"),
-            Gateway::of(&ngx_b, "office", "test-token"),
+            Gateway::of(&front_a, "office", "test-token"),
+            Gateway::of(&front_b, "office", "test-token"),
         ],
         "quic",
     )
@@ -633,12 +633,12 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     // request is routed: the gateway answers the tun's AUTH *before*
     // it registers the session, and a request in that window sees the
     // tun as offline.
-    assert_log_contains(&ngx_a.log, "gateway", "connected over quic").await;
-    assert_log_contains(&ngx_b.log, "gateway", "connected over quic").await;
+    assert_log_contains(&front_a.log, "gateway", "connected over quic").await;
+    assert_log_contains(&front_b.log, "gateway", "connected over quic").await;
 
     // Both gateways carry traffic through the one tun.
     let (status, body) = raw_request(
-        &format!("127.0.0.1:{}", ngx_a.http_port),
+        &format!("127.0.0.1:{}", front_a.http_port),
         "a.test",
         "GET",
         "/a",
@@ -648,13 +648,13 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     assert_eq!(
         status,
         200,
-        "the first gateway must serve through the tun, got {status} (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx_a.log_string(),
+        "the first gateway must serve through the tun, got {status} (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front_a.log_string(),
         tun.log_string()
     );
 
     let (status, body) = raw_request(
-        &format!("127.0.0.1:{}", ngx_b.http_port),
+        &format!("127.0.0.1:{}", front_b.http_port),
         "b.test",
         "GET",
         "/b",
@@ -664,8 +664,8 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     assert_eq!(
         status,
         200,
-        "the second gateway must serve through the same tun, got {status} (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx_b.log_string(),
+        "the second gateway must serve through the same tun, got {status} (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front_b.log_string(),
         tun.log_string()
     );
 
@@ -683,14 +683,14 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     // The first gateway dies.  Its session goes down and the tun
     // reconnects it in the background — but the *other* session is
     // untouched and keeps carrying traffic.
-    if let Some(child) = ngx_a.child.as_mut() {
+    if let Some(child) = front_a.child.as_mut() {
         let _ = child.kill();
         let _ = child.wait();
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let (status, body) = raw_request(
-        &format!("127.0.0.1:{}", ngx_b.http_port),
+        &format!("127.0.0.1:{}", front_b.http_port),
         "b.test",
         "GET",
         "/b-again",
@@ -700,8 +700,8 @@ async fn real_e2e_one_tun_serves_two_gateways() {
     assert_eq!(
         status,
         200,
-        "the surviving gateway must keep serving, got {status} (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx_b.log_string(),
+        "the surviving gateway must keep serving, got {status} (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front_b.log_string(),
         tun.log_string()
     );
     assert_eq!(
@@ -724,8 +724,8 @@ async fn real_e2e_tunnel_backend_path_prefix_is_applied() {
     let backend = EchoBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -737,15 +737,15 @@ async fn real_e2e_tunnel_backend_path_prefix_is_applied() {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "quic").await;
+    let tun = TunProcess::start_with_transport(&front, "office", "test-token", "quic").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_request(&addr, "office.test", "GET", "/api/echo?x=1", b"").await;
     assert_eq!(
         status,
         200,
-        "expected 200 through the tun, got {status} (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+        "expected 200 through the tun, got {status} (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
 
@@ -765,8 +765,8 @@ async fn real_e2e_tunnel_tcp_http_request() {
     let backend = EchoBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -778,17 +778,17 @@ async fn real_e2e_tunnel_tcp_http_request() {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "tcp").await;
+    let tun = TunProcess::start_with_transport(&front, "office", "test-token", "tcp").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_request(&addr, "office.test", "GET", "/api/echo?x=1", b"").await;
 
     assert_eq!(
         status,
         200,
         "expected 200 from the backend through the TCP tunnel, got {status} \
-         (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
 
@@ -798,7 +798,7 @@ async fn real_e2e_tunnel_tcp_http_request() {
     // The gateway must report that the session came up over the
     // WebSocket/TCP transport.
     assert_log_contains(
-        &ngx.log,
+        &front.log,
         "gateway",
         "connected over the WebSocket/TCP transport",
     )
@@ -830,8 +830,8 @@ async fn sse_streams_through(transport: &str) {
     let backend = SseBackend::start(3).await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse", true);
         seed_site(&conn, "sse-site", &format!("sse:http://{backend_addr}"));
@@ -839,9 +839,9 @@ async fn sse_streams_through(transport: &str) {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "sse", "test-token", transport).await;
+    let tun = TunProcess::start_with_transport(&front, "sse", "test-token", transport).await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, headers, body) =
         crate::sse_e2e::raw_sse_request(&addr, "sse.test", "/events", Duration::from_secs(5)).await;
 
@@ -849,8 +849,8 @@ async fn sse_streams_through(transport: &str) {
         status,
         200,
         "the SSE request must return 200 through the QUIC tunnel, got {status} \
-         (headers={headers:?})\nbody={body:?}\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         (headers={headers:?})\nbody={body:?}\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
     assert!(
@@ -875,10 +875,10 @@ async fn sse_streams_through(transport: &str) {
     // gateway's is this suite's — and it is what keeps the pin
     // visible now that the tun's log is not asserted here.
     if transport == "quic" {
-        assert_log_contains(&ngx.log, "gateway", "connected over quic").await;
+        assert_log_contains(&front.log, "gateway", "connected over quic").await;
     } else {
         assert_log_contains(
-            &ngx.log,
+            &front.log,
             "gateway",
             "connected over the WebSocket/TCP transport",
         )
@@ -911,8 +911,8 @@ async fn ws_upgrade_over(transport: &str) {
     let backend = WsBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "ws", true);
         seed_site(&conn, "ws-site", &format!("ws:http://{backend_addr}"));
@@ -920,14 +920,14 @@ async fn ws_upgrade_over(transport: &str) {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "ws", "test-token", transport).await;
+    let tun = TunProcess::start_with_transport(&front, "ws", "test-token", transport).await;
 
     // The proxy routes by the `Host` header, so the upgrade request
     // has to carry the public domain rather than the address the
     // client dialled.
     use tokio_tungstenite::client_async;
     use tokio_tungstenite::tungstenite::handshake::client::Request;
-    let url = format!("ws://127.0.0.1:{}/chat", ngx.http_port);
+    let url = format!("ws://127.0.0.1:{}/chat", front.http_port);
     let request = Request::builder()
         .method("GET")
         .uri(&url)
@@ -938,7 +938,7 @@ async fn ws_upgrade_over(transport: &str) {
         .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
         .body(())
         .expect("build the WS request");
-    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", ngx.http_port))
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", front.http_port))
         .await
         .expect("tcp connect");
     let (mut socket, response) = client_async(request, tcp).await.expect("ws connect");
@@ -955,8 +955,8 @@ async fn ws_upgrade_over(transport: &str) {
     let echoed = match socket.next().await {
         Some(Ok(frame)) => frame,
         other => panic!(
-            "ws frame: {other:?}\nngx log:\n{}\ntun log:\n{}",
-            ngx.log_string(),
+            "ws frame: {other:?}\nfront log:\n{}\ntun log:\n{}",
+            front.log_string(),
             tun.log_string()
         ),
     };
@@ -973,10 +973,10 @@ async fn ws_upgrade_over(transport: &str) {
     // assertion in `sse_streams_through` for why it is the
     // gateway's log and not the tun's.
     if transport == "quic" {
-        assert_log_contains(&ngx.log, "gateway", "connected over quic").await;
+        assert_log_contains(&front.log, "gateway", "connected over quic").await;
     } else {
         assert_log_contains(
-            &ngx.log,
+            &front.log,
             "gateway",
             "connected over the WebSocket/TCP transport",
         )
@@ -1001,8 +1001,8 @@ async fn real_e2e_tunnel_quic_falls_back_to_tcp() {
     let backend = EchoBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start_with_quic_blocked(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start_with_quic_blocked(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -1016,17 +1016,17 @@ async fn real_e2e_tunnel_quic_falls_back_to_tcp() {
 
     // The tun uses its default selector (`auto`): it tries QUIC and
     // falls back when the attempt fails.
-    let tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let tun = TunProcess::start(&front, "office", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, body) = raw_request(&addr, "office.test", "GET", "/api/echo", b"").await;
 
     assert_eq!(
         status,
         200,
         "the request must be served over the fallback transport, got {status} \
-         (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
 
@@ -1034,7 +1034,12 @@ async fn real_e2e_tunnel_quic_falls_back_to_tcp() {
     // serving the WebSocket/TCP tunnel only. Whether the tun *chose*
     // to fall back is the crate's business — `pangolin-tun`'s own
     // suite asserts that (`tests/fallback.rs`).
-    assert_log_contains(&ngx.log, "gateway", "serving the WebSocket/TCP tunnel only").await;
+    assert_log_contains(
+        &front.log,
+        "gateway",
+        "serving the WebSocket/TCP tunnel only",
+    )
+    .await;
 }
 
 /// An **h2** request through a tun pinned to **QUIC** reaches the
@@ -1060,8 +1065,8 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
     let backend = EchoBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -1076,7 +1081,7 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "quic").await;
+    let tun = TunProcess::start_with_transport(&front, "office", "test-token", "quic").await;
 
     // Wait for the **gateway** to report the session before the
     // handshake. The tun's own "connected to ngx" line fires on the
@@ -1084,13 +1089,13 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
     // session — and the ALPN decision reads the registered transport.
     // Without this wait the handshake could land in that window, see
     // no transport and answer h1.
-    assert_log_contains(&ngx.log, "gateway", "connected over quic").await;
+    assert_log_contains(&front.log, "gateway", "connected over quic").await;
 
     // A self-signed certificate for the vhost, in the autocert blob
     // layout the SNI callback reads.
-    crate::harness::gen_self_signed(&["office.test"], "office.test", &ngx.cert_dir());
+    crate::harness::gen_self_signed(&["office.test"], "office.test", &front.cert_dir());
 
-    let url = format!("https://office.test:{}/api/echo?x=1", ngx.tls_port);
+    let url = format!("https://office.test:{}/api/echo?x=1", front.tls_port);
     let output = tokio::process::Command::new("curl")
         .arg("--http2")
         .arg("--insecure")
@@ -1103,7 +1108,7 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
         .arg("--write-out")
         .arg("HTTP_CODE:%{http_code}\nHTTP_VERSION:%{http_version}\n")
         .arg("--resolve")
-        .arg(format!("office.test:{}:127.0.0.1", ngx.tls_port))
+        .arg(format!("office.test:{}:127.0.0.1", front.tls_port))
         .arg(&url)
         .env_remove("HTTPS_PROXY")
         .env_remove("https_proxy")
@@ -1121,9 +1126,9 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let (body, meta) = stdout.split_once("HTTP_CODE:").unwrap_or_else(|| {
         panic!(
-            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nngx log:\n{}",
+            "curl did not emit HTTP_CODE marker. exit={:?}\nstdout: {stdout}\nstderr: {stderr}\nfront log:\n{}",
             output.status,
-            ngx.log_string()
+            front.log_string()
         )
     });
     let status: u16 = meta
@@ -1137,8 +1142,8 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
         status,
         200,
         "an h2 request through a QUIC tunnel must reach the backend, got {status} \
-         (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
 
@@ -1151,8 +1156,8 @@ async fn real_e2e_tunnel_quic_negotiates_h2() {
         version,
         "2",
         "a QUIC-tunneled vhost must negotiate h2; the client got {version:?} \
-         instead. stderr:\n{stderr}\nngx log:\n{}",
-        ngx.log_string()
+         instead. stderr:\n{stderr}\nfront log:\n{}",
+        front.log_string()
     );
 
     // The request reached the backend through the splice. The tunnel
@@ -1197,8 +1202,8 @@ async fn real_e2e_tunnel_a_dead_session_is_reported_as_an_error() {
     let backend = TruncatingBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "office", true);
         seed_site(
@@ -1218,12 +1223,12 @@ async fn real_e2e_tunnel_a_dead_session_is_reported_as_an_error() {
     // the one that carries a yamux session, and a yamux session is
     // what reports the end of a stream.  The QUIC transport never
     // touches yamux, so it cannot show this failure at all.
-    let proxy = TunnelProxy::start(format!("127.0.0.1:{}", ngx.tunnel_port)).await;
+    let proxy = TunnelProxy::start(format!("127.0.0.1:{}", front.tunnel_port)).await;
     let tun =
         TunProcess::start_with_transport_at(proxy.addr(), "office", "test-token", "tcp").await;
 
     // The request goes out; the backend has it and waits.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let request =
         tokio::spawn(
             async move { raw_request(&addr, "office.test", "GET", "/api/echo", b"").await },
@@ -1243,15 +1248,15 @@ async fn real_e2e_tunnel_a_dead_session_is_reported_as_an_error() {
     assert!(
         status >= 500,
         "a dying tunnel session must be an error the gateway produced, got {status} \
-         (body={body:?})\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         (body={body:?})\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
     assert!(
         !body.contains("missing required Host header"),
         "the backend's answer to the cut-short request must not be relayed to the \
-         client, got {body:?}\nngx log:\n{}\ntun log:\n{}",
-        ngx.log_string(),
+         client, got {body:?}\nfront log:\n{}\ntun log:\n{}",
+        front.log_string(),
         tun.log_string()
     );
 
@@ -1273,8 +1278,8 @@ async fn real_e2e_tunnel_a_dead_session_is_reported_as_an_error() {
 
     // The gateway must see the death of the session as an error, not
     // as the end of the stream — see `copy_half` in
-    // `crates/ngx/src/tunnel/connector.rs`.
-    assert_log_contains(&ngx.log, "gateway", "the tunnel stream failed").await;
+    // `crates/front/src/tunnel/connector.rs`.
+    assert_log_contains(&front.log, "gateway", "the tunnel stream failed").await;
 }
 
 /// More concurrent long-lived responses than the tunnel session used
@@ -1310,8 +1315,8 @@ async fn real_e2e_tunnel_serves_more_than_100_concurrent_sse_streams() {
     let backend = BarrierSseBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse", true);
         seed_site(&conn, "sse-site", &format!("sse:http://{backend_addr}"));
@@ -1319,14 +1324,14 @@ async fn real_e2e_tunnel_serves_more_than_100_concurrent_sse_streams() {
     })
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "sse", "test-token", "quic").await;
+    let tun = TunProcess::start_with_transport(&front, "sse", "test-token", "quic").await;
 
     // The transport is pinned: a tun that silently fell back to the
     // WebSocket/TCP transport would make the test pass on the wrong
     // transport.
-    assert_log_contains(&ngx.log, "gateway", "connected over quic").await;
+    assert_log_contains(&front.log, "gateway", "connected over quic").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Every request goes out at once: the limit is a limit on
     // **concurrent** streams, so a staggered burst would not reach
@@ -1356,9 +1361,9 @@ async fn real_e2e_tunnel_serves_more_than_100_concurrent_sse_streams() {
         backend.arrived(),
         STREAMS,
         "only {} of the {STREAMS} requests reached the backend within {ARRIVE_WITHIN:?} — \
-         the tunnel session's stream limit is exhausted\nngx log:\n{}\ntun log:\n{}",
+         the tunnel session's stream limit is exhausted\nfront log:\n{}\ntun log:\n{}",
         backend.arrived(),
-        ngx.log_string(),
+        front.log_string(),
         tun.log_string()
     );
 
@@ -1383,16 +1388,16 @@ async fn real_e2e_tunnel_serves_more_than_100_concurrent_sse_streams() {
     assert!(
         failed.is_empty(),
         "{} of the {STREAMS} responses were not 200 — a 502 is the gateway's answer to a \
-         request that never got a stream: {failed:?}\nngx log:\n{}\ntun log:\n{}",
+         request that never got a stream: {failed:?}\nfront log:\n{}\ntun log:\n{}",
         failed.len(),
-        ngx.log_string(),
+        front.log_string(),
         tun.log_string()
     );
     assert!(
         empty.is_empty(),
-        "{} of the {STREAMS} responses carried no event: {empty:?}\nngx log:\n{}\ntun log:\n{}",
+        "{} of the {STREAMS} responses carried no event: {empty:?}\nfront log:\n{}\ntun log:\n{}",
         empty.len(),
-        ngx.log_string(),
+        front.log_string(),
         tun.log_string()
     );
 }
@@ -1418,9 +1423,9 @@ async fn real_e2e_ws_fallback_tunnel_burst_has_no_stream_broken() {
     let backend = EchoBackend::start().await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start_with_log_config(
+    let front = FrontProcess::start_with_log_config(
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office", true);
             seed_site(
@@ -1439,17 +1444,17 @@ async fn real_e2e_ws_fallback_tunnel_burst_has_no_stream_broken() {
     )
     .await;
 
-    let tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "tcp").await;
+    let tun = TunProcess::start_with_transport(&front, "office", "test-token", "tcp").await;
 
     // The transport is pinned: the burst is about the fallback.
     assert_log_contains(
-        &ngx.log,
+        &front.log,
         "gateway",
         "connected over the WebSocket/TCP transport",
     )
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The burst: every request waits at the gate and goes out with
     // the others.
@@ -1478,9 +1483,9 @@ async fn real_e2e_ws_fallback_tunnel_burst_has_no_stream_broken() {
     assert!(
         failed.is_empty(),
         "{} of the {BURST} requests did not succeed over the fallback: {failed:?}\n\
-         ngx log:\n{}\ntun log:\n{}",
+         front log:\n{}\ntun log:\n{}",
         failed.len(),
-        ngx.log_string(),
+        front.log_string(),
         tun.log_string()
     );
 
@@ -1493,18 +1498,18 @@ async fn real_e2e_ws_fallback_tunnel_burst_has_no_stream_broken() {
     );
 
     // The gateway's own line for a tunnel stream that broke.
-    let log = ngx.log_string();
+    let log = front.log_string();
     assert!(
         !log.contains("the tunnel stream failed"),
-        "the fallback broke a tunnel stream under the burst\nngx log:\n{log}\ntun log:\n{}",
+        "the fallback broke a tunnel stream under the burst\nfront log:\n{log}\ntun log:\n{}",
         tun.log_string()
     );
 
     // And the operator-facing row: the tun log must carry no
     // `stream_broken` row.
-    let cookie = crate::harness::admin_session_cookie(&ngx).await;
+    let cookie = crate::harness::admin_session_cookie(&front).await;
     let frames = crate::harness::read_sse_data_frames(
-        &format!("127.0.0.1:{}", ngx.admin_port),
+        &format!("127.0.0.1:{}", front.admin_port),
         "/api/logs/tun/stream",
         Duration::from_secs(3),
         Some(&cookie),
@@ -1517,6 +1522,6 @@ async fn real_e2e_ws_fallback_tunnel_burst_has_no_stream_broken() {
         .collect();
     assert!(
         broken.is_empty(),
-        "the tun log carries a broken-stream row: {broken:?}\nngx log:\n{log}"
+        "the tun log carries a broken-stream row: {broken:?}\nfront log:\n{log}"
     );
 }

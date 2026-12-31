@@ -1,8 +1,8 @@
 use super::*;
 
 use http_body_util::BodyExt;
-use pangolin_core::CertManager;
-use pangolin_core::config::Config;
+use kyno_core::CertManager;
+use kyno_core::config::Config;
 use tempfile::TempDir;
 
 /// A gateway behind a throwaway database.
@@ -22,7 +22,7 @@ fn make_test_app() -> (TempDir, Arc<App>) {
 
 /// A transport that carries no bytes — the tests only need a
 /// session the gateway can route traffic to.
-struct FakeTransport(pangolin_core::tunnel_session::TransportKind);
+struct FakeTransport(kyno_core::tunnel_session::TransportKind);
 
 #[async_trait::async_trait]
 impl pangolin_tun::TunnelTransport for FakeTransport {
@@ -34,15 +34,15 @@ impl pangolin_tun::TunnelTransport for FakeTransport {
     async fn accept_stream(&self) -> Option<pangolin_tun::Result<pangolin_tun::TunnelStream>> {
         None
     }
-    fn kind(&self) -> pangolin_core::tunnel_session::TransportKind {
+    fn kind(&self) -> kyno_core::tunnel_session::TransportKind {
         self.0
     }
 }
 
 /// A session record for `name`.
-fn session(name: &str) -> pangolin_core::TunSession {
-    let kind = pangolin_core::tunnel_session::TransportKind::Quic;
-    pangolin_core::TunSession::new(
+fn session(name: &str) -> kyno_core::TunSession {
+    let kind = kyno_core::tunnel_session::TransportKind::Quic;
+    kyno_core::TunSession::new(
         name,
         kind,
         "203.0.113.7:41234".parse().expect("socket addr"),

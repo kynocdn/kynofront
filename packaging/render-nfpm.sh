@@ -13,7 +13,7 @@
 #                  --arch <arch> --glibc <x.y> --binary <path> \
 #                  --out <path>
 #
-# `--package` is `pangolin-ngx` or `pangolin-tun`; it selects the
+# `--package` is `kyno-front` or `kyno-tun`; it selects the
 # file list from `packaging/contents/<package>.yaml` and the
 # configuration template and the unit from `packaging/config/` and
 # `packaging/systemd/`.
@@ -96,21 +96,21 @@ do
 done
 
 case "$package" in
-    pangolin-ngx | pangolin-tun) ;;
+    kyno-front | kyno-tun) ;;
     *)
-        echo "render-nfpm.sh: unknown package '$package' (expected pangolin-ngx or pangolin-tun)" >&2
+        echo "render-nfpm.sh: unknown package '$package' (expected kyno-front or kyno-tun)" >&2
         exit 1
         ;;
 esac
 
 case "$package" in
-    pangolin-ngx)
-        config_name=ngx
-        description="Pangolin gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting"
+    kyno-front)
+        config_name=front
+        description="KynoFront gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting"
         ;;
-    pangolin-tun)
+    kyno-tun)
         config_name=tun
-        description="Pangolin tunnel client: connects private backends to a Pangolin gateway"
+        description="KynoFront tunnel client: connects private backends to a KynoFront gateway"
         ;;
 esac
 
@@ -135,7 +135,7 @@ substitute() {
 contents_src="$packaging_dir/contents/$package.yaml"
 config_src="$packaging_dir/config/$config_name.yml"
 unit_src="$packaging_dir/systemd/$package.service"
-tmpfiles_src="$packaging_dir/tmpfiles.d/pangolin.conf"
+tmpfiles_src="$packaging_dir/tmpfiles.d/kynofront.conf"
 scripts_dir="$packaging_dir/scripts"
 
 for required_file in "$contents_src" "$config_src" "$unit_src"; do

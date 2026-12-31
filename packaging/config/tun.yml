@@ -1,4 +1,4 @@
-# pangolin-tun configuration — installed by the pangolin-tun package.
+# kyno-tun configuration — installed by the kyno-tun package.
 #
 # This file is a dpkg/rpm *conffile* (`config|noreplace`): your edits
 # survive an upgrade untouched, and the package never overwrites them.
@@ -22,9 +22,9 @@
 # `pin_path` and `quic_failure_path` are the trust-on-first-use pin
 # file and the record of the last failed QUIC attempt. They are
 # optional: without them the paths are derived from this file's own
-# location, which would be `/etc/pangolin/` — a directory the service
+# location, which would be `/etc/kynofront/` — a directory the service
 # user cannot write to. The packaged service therefore names them
-# explicitly, under `/var/lib/pangolin-tun/`. **Every further gateway
+# explicitly, under `/var/lib/kyno-tun/`. **Every further gateway
 # entry needs its own pair of paths**, for the same reason.
 #
 # `lock_dir` stores the locks that prevent two local clients from using
@@ -33,13 +33,13 @@
 # unavailable. The client creates the directory if needed.
 #
 # The full field reference is
-# https://github.com/kynocdn/pangolin/blob/main/docs/configuration.md
+# https://github.com/kynocdn/kynofront/blob/main/docs/configuration.md
 
 gateways:
   - server: 127.0.0.1:9001
     token: ""
     name: local
     transport: auto
-    pin_path: /var/lib/pangolin-tun/tun.pins
-    quic_failure_path: /var/lib/pangolin-tun/tun.quic-fail
-lock_dir: /var/lib/pangolin-tun/lock
+    pin_path: /var/lib/kyno-tun/tun.pins
+    quic_failure_path: /var/lib/kyno-tun/tun.quic-fail
+lock_dir: /var/lib/kyno-tun/lock

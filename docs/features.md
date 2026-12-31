@@ -1,8 +1,8 @@
-# Pangolin 功能详解
+# KynoFront 功能详解
 
 [English](./features.en-US.md)
 
-Pangolin 是一个可自托管的反向代理，支持为多个域名自动配置 HTTPS，并记录 Googlebot 等经过验证的爬虫。它可以直接部署，也可以放在 CDN 或负载均衡器后面；按客户端 IP 对 HTTP 请求限速、限制对源站的直接访问，也可以通过自托管隧道连接内网后端。
+KynoFront 是一个可自托管的反向代理，支持为多个域名自动配置 HTTPS，并记录 Googlebot 等经过验证的爬虫。它可以直接部署，也可以放在 CDN 或负载均衡器后面；按客户端 IP 对 HTTP 请求限速、限制对源站的直接访问，也可以通过自托管隧道连接内网后端。
 
 本指南介绍各项功能及其在本地管理界面中的位置。另见[安装与上线清单](./getting-started.md)和[与 nginx、Cloudflare 的对比](./comparison.md)。
 
@@ -25,8 +25,8 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 
 | 术语 | 含义 |
 | --- | --- |
-| **ngx** | 网关（gateway）。公网入口，监听 HTTP/HTTPS 端口，反向代理。程序名 `pangolin-ngx`。 |
-| **tun** | 隧道客户端 `pangolin-tun`，运行在内网，主动向网关建立出站连接。 |
+| **front** | 网关（gateway）。公网入口，监听 HTTP/HTTPS 端口，反向代理。程序名 `kyno-front`。 |
+| **tun** | 隧道客户端 `kyno-tun`，运行在内网，主动向网关建立出站连接。 |
 | **隧道节点** | 在网关上注册的一个隧道客户端实例。 |
 | **直连路径** | 网关不经隧道直接访问后端；网关本身仍可部署在 CDN 后面。 |
 | **隧道路径** | 网关把字节转给 tun，tun 再转给后端。用于网关够不到后端的场景。 |
@@ -90,7 +90,7 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 - 已验证的爬虫默认不受站点限速约束。在站点编辑页的「受本站限速约束的爬虫」中，可选择需要纳入限速的爬虫。
 - 爬虫日志页的「验证状态」面板会显示各验证来源是否就绪，并标出不可用的地址列表。
 
-> 代码：`crates/pangolin-core/src/bot.rs`、`crates/pangolin-core/src/ratelimit.rs` · 设计：[knownbots.md](./design/knownbots.md)
+> 代码：`crates/kyno-core/src/bot.rs`、`crates/kyno-core/src/ratelimit.rs` · 设计：[knownbots.md](./design/knownbots.md)
 
 ### 爬虫日志与统计
 
@@ -108,11 +108,11 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 - `/logs/bots/history` —— 按天翻阅落盘的 JSONL；
 - `/logs/bots/stats` —— 按天的统计。
 
-> 代码：`crates/pangolin-core/src/bot_log.rs`、`crates/pangolin-core/src/bot_stats.rs` · 设计：[bot-log.md](./design/bot-log.md)
+> 代码：`crates/kyno-core/src/bot_log.rs`、`crates/kyno-core/src/bot_stats.rs` · 设计：[bot-log.md](./design/bot-log.md)
 
 ### 按站点的限速与 IP 规则
 
-限速**按站点**配置、**按客户端 IP** 计数，用于缓解 HTTP 请求洪泛等应用层滥用。直接部署时，Pangolin 使用连接对端 IP。部署在 CDN 或负载均衡器后面时，选择对应的服务商，由 Pangolin 读取其转发的客户端 IP。只有当网关仅接受受信任代理的访问、且代理正确设置请求头时，才应依赖这个头。见[服务商配置和请求头注意事项](./design/provider.md)。
+限速**按站点**配置、**按客户端 IP** 计数，用于缓解 HTTP 请求洪泛等应用层滥用。直接部署时，KynoFront 使用连接对端 IP。部署在 CDN 或负载均衡器后面时，选择对应的服务商，由 KynoFront 读取其转发的客户端 IP。只有当网关仅接受受信任代理的访问、且代理正确设置请求头时，才应依赖这个头。见[服务商配置和请求头注意事项](./design/provider.md)。
 
 - **两个互相独立的维度**：
   - 每个计数窗口内的**请求数**（`req_limit` / `req_window_secs`）；
@@ -132,7 +132,7 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 
 **你在管理界面里能看见什么：** `/ratelimit` 页面有一张"被拒最多的客户端"表格，每行是**国家、地区、状态、次数和首次被拒时间**，另外还有全局的实时封禁客户端列表。计数本身在内存里，重启归零；只有策略是持久化的。
 
-> 代码：`crates/pangolin-core/src/ratelimit.rs`、`crates/pangolin-core/src/reputation.rs` · 设计：[rate-limit.md](./design/rate-limit.md)
+> 代码：`crates/kyno-core/src/ratelimit.rs`、`crates/kyno-core/src/reputation.rs` · 设计：[rate-limit.md](./design/rate-limit.md)
 
 ### 引荐归因
 
@@ -146,7 +146,7 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 
 **你在管理界面里能看见什么：** `/logs/referers`（实时 + 概要 + 来源 Top 10）、`/logs/referers/history`（按天翻阅 JSONL）、`/logs/referers/stats`（按天的统计：命中数、去重来源数、去重客户端 IP 数、按来源和按路径的分布）。
 
-> 代码：`crates/pangolin-core/src/referer.rs`、`crates/pangolin-core/src/referer_log.rs`、`crates/pangolin-core/src/referer_stats.rs` · 设计：[referer-log.md](./design/referer-log.md)
+> 代码：`crates/kyno-core/src/referer.rs`、`crates/kyno-core/src/referer_log.rs`、`crates/kyno-core/src/referer_stats.rs` · 设计：[referer-log.md](./design/referer-log.md)
 
 ### 实时流量与访问日志
 
@@ -159,31 +159,31 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 - 状态码分布：2xx / 3xx / 4xx / 5xx / 其他；
 - 两张表：按 Host（请求数、出站、4xx、5xx、平均耗时）和按 Path（命中数）。
 
-> 代码：`crates/pangolin-core/src/events.rs`、`crates/pangolin-core/src/access_log.rs`、`crates/pangolin-core/src/jsonl.rs`、`crates/pangolin-core/src/traffic.rs` · 设计：[access-log.md](./design/access-log.md)、[traffic.md](./design/traffic.md)
+> 代码：`crates/kyno-core/src/events.rs`、`crates/kyno-core/src/access_log.rs`、`crates/kyno-core/src/jsonl.rs`、`crates/kyno-core/src/traffic.rs` · 设计：[access-log.md](./design/access-log.md)、[traffic.md](./design/traffic.md)
 
 ### 网关请求头与源站防护
 
-启用网关请求头后，Pangolin 向后端发送四个请求头：
+启用网关请求头后，KynoFront 向后端发送四个请求头：
 
 | 头 | 值 |
 | --- | --- |
-| `P-Known-Bot` | 已验证爬虫的 registry id（比如 `googlebot`）；不是爬虫时是**空字符串** |
-| `P-Client-Ip` | 归一化后的客户端 IP |
-| `P-Client-Country` | 客户端国家代码；未知时是空字符串 |
-| `P-Client-Region` | 客户端地区代码；未知时是空字符串 |
+| `Kyno-Known-Bot` | 已验证爬虫的 registry id（比如 `googlebot`）；不是爬虫时是**空字符串** |
+| `Kyno-Client-Ip` | 归一化后的客户端 IP |
+| `Kyno-Client-Country` | 客户端国家代码；未知时是空字符串 |
+| `Kyno-Client-Region` | 客户端地区代码；未知时是空字符串 |
 
-启用后四个头都会发送，值可能为空。`P-Known-Bot` 里装的是名字，不是 `1` / `0`，后端应检查其是否非空。即使在 `/settings` 关闭网关请求头，客户端自带的同名头也会被剥掉。
+启用后四个头都会发送，值可能为空。`Kyno-Known-Bot` 里装的是名字，不是 `1` / `0`，后端应检查其是否非空。即使在 `/settings` 关闭网关请求头，客户端自带的同名头也会被剥掉。
 
 **源站防护**（`origin_guard`）可限制对 CDN 或负载均衡器后方网关的直接访问，即使网关地址已经公开：
 
-- 每个站点的允许列表合并了手工填写的网段，以及 Pangolin 获取到的该服务商公布的网段；
+- 每个站点的允许列表合并了手工填写的网段，以及 KynoFront 获取到的该服务商公布的网段；
 - 判定用的是 **TCP 对端地址**，不是来访者 IP —— 来访者 IP 来自一个可以被伪造的请求头，对端地址不能；
 - 允许列表为空时**放行**（fail-open），并在日志里告警 —— **每个配置版本一条**，不是每个请求一条；
 - 被守卫拒绝的请求返回 `403`（用该站点自己的 403 页面），**不会打到后端，也不会进访问日志**。
 
 **管理界面：** `/settings` 页面显示全局开关和累计拒绝数。在站点编辑页的「源站防护」中，可以继承或覆盖全局设置，并手工添加网段。
 
-> 代码：`crates/pangolin-core/src/pgl.rs`、`crates/pangolin-core/src/provider.rs`、`crates/ngx/src/provider_ip.rs` · 设计：[gateway-headers.md](./design/gateway-headers.md)、[provider.md](./design/provider.md)
+> 代码：`crates/kyno-core/src/gateway_headers.rs`、`crates/kyno-core/src/provider.rs`、`crates/front/src/provider_ip.rs` · 设计：[gateway-headers.md](./design/gateway-headers.md)、[provider.md](./design/provider.md)
 
 ### 证书签发与隧道
 
@@ -205,7 +205,7 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 
 **你在管理界面里能看见什么：** `/certs` 页面看证书状态和失败原因，可以手工上传证书和重试；`/tun` 页面管隧道节点和它们的 `(name, token)` 行。
 
-> 代码：`crates/ngx/src/acme.rs`、`crates/ngx/src/tunnel.rs`、`crates/ngx/src/tunnel/quic.rs` · 设计：[tunnel.md](./design/tunnel.md)、[cert-link.md](./design/cert-link.md)
+> 代码：`crates/front/src/acme.rs`、`crates/front/src/tunnel.rs`、`crates/front/src/tunnel/quic.rs` · 设计：[tunnel.md](./design/tunnel.md)、[cert-link.md](./design/cert-link.md)
 
 ### 边缘缓存
 
@@ -219,4 +219,4 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 
 **你在管理界面里能看见什么：** 概览页的缓存卡片，以及 `POST /cache/clear` 清空缓存。
 
-> 代码：`crates/ngx/src/cache/` · 设计：[cache.md](./design/cache.md)
+> 代码：`crates/front/src/cache/` · 设计：[cache.md](./design/cache.md)

@@ -262,7 +262,7 @@ jobs:
           TAG_VERSION: ${{ steps.version.outputs.tag_version }}
         run: |
           set -euo pipefail
-          for bin in bin/pangolin-ngx bin/pangolin-tun; do
+          for bin in bin/kyno-front bin/kyno-tun; do
             if [ ! -x "$bin" ]; then
               echo "::error::$bin is missing or not executable after 'make build'"
               exit 1
@@ -288,39 +288,39 @@ jobs:
           # follow it.
           stage="$PWD/dist/stage"
           mkdir -p "$stage"
-          install -m 0755 bin/pangolin-ngx "$stage/pangolin-ngx"
-          install -m 0755 bin/pangolin-tun "$stage/pangolin-tun"
+          install -m 0755 bin/kyno-front "$stage/kyno-front"
+          install -m 0755 bin/kyno-tun "$stage/kyno-tun"
           # The configuration files are the repository's own — the same
-          # bytes `make start-ngx` / `make start-tun` read, so there is
+          # bytes `make start-front` / `make start-tun` read, so there is
           # exactly one copy of each in the world.
           #
           # 0600, not the source's 0644: `tun.yml` carries the tun's
-          # bearer token and `ngx.yml` the admin password, and both
+          # bearer token and `front.yml` the admin password, and both
           # files say so themselves. `install` rather than `cp` so the
           # mode in the archive is the one the operator wants.
-          install -m 0600 ngx.yml "$stage/ngx.yml"
+          install -m 0600 front.yml "$stage/front.yml"
           install -m 0600 tun.yml "$stage/tun.yml"
           # The four files sit at the archive root — no wrapping
           # directory, no path prefix.
-          tar -C "$stage" -czf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz" \
-            pangolin-ngx pangolin-tun ngx.yml tun.yml
+          tar -C "$stage" -czf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz" \
+            kyno-front kyno-tun front.yml tun.yml
           # Read the two configuration files back *out of the archive*
           # and compare them with the repository's. This is the check
           # that proves the archive carries them, unchanged, under the
           # names the operator will find — diffing the staged copies
           # would be a tautology, they are `install`s of the very
           # files next to them.
-          tar -xzOf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz" ngx.yml \
-            | diff - ngx.yml
-          tar -xzOf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz" tun.yml \
+          tar -xzOf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz" front.yml \
+            | diff - front.yml
+          tar -xzOf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz" tun.yml \
             | diff - tun.yml
-          tar -tzf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz"
+          tar -tzf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
-          name: pangolin-${{ matrix.slug }}
-          path: dist/pangolin_*.tar.gz
+          name: kynofront-${{ matrix.slug }}
+          path: dist/kynofront_*.tar.gz
           if-no-files-found: error
 
   # ----------------------------------------------------------------
@@ -333,7 +333,7 @@ jobs:
   #
   # OpenSSL is vendored — compiled from source via openssl-src —
   # here and on every other platform: pingora-openssl enables the
-  # `vendored` feature by default, so no pangolin binary links a
+  # `vendored` feature by default, so no kynofront binary links a
   # system OpenSSL. The explicit `--features openssl/vendored` on
   # the cargo command keeps that guarantee if pingora-openssl ever
   # drops it. Vendored is what makes the x64 cross compile work at
@@ -537,7 +537,7 @@ jobs:
           CARGO_TARGET: ${{ matrix.cargo-target }}
         run: |
           set -euo pipefail
-          args=(--release -p ngx -p tun --features openssl/vendored)
+          args=(--release -p front -p tun --features openssl/vendored)
           if [ -n "$CARGO_TARGET" ]; then
             args+=(--target "$CARGO_TARGET")
           fi
@@ -563,7 +563,7 @@ jobs:
               run="arch -x86_64"
             else
               echo "Rosetta 2 unavailable — degrading to file checks"
-              for bin in "$bindir/ngx" "$bindir/tun"; do
+              for bin in "$bindir/front" "$bindir/tun"; do
                 if [ ! -s "$bin" ]; then
                   echo "::error::$bin is missing or empty after the build"
                   exit 1
@@ -572,7 +572,7 @@ jobs:
               exit 0
             fi
           fi
-          for bin in "$bindir/ngx" "$bindir/tun"; do
+          for bin in "$bindir/front" "$bindir/tun"; do
             if [ ! -x "$bin" ]; then
               echo "::error::$bin is missing or not executable after the build"
               exit 1
@@ -605,49 +605,49 @@ jobs:
           # follow it.
           stage="$PWD/dist/stage"
           mkdir -p "$stage"
-          install -m 0755 "$bindir/ngx" "$stage/pangolin-ngx"
-          install -m 0755 "$bindir/tun" "$stage/pangolin-tun"
+          install -m 0755 "$bindir/front" "$stage/kyno-front"
+          install -m 0755 "$bindir/tun" "$stage/kyno-tun"
           # The configuration files are the repository's own — the same
-          # bytes `make start-ngx` / `make start-tun` read, so there is
+          # bytes `make start-front` / `make start-tun` read, so there is
           # exactly one copy of each in the world.
           #
           # 0600, not the source's 0644: `tun.yml` carries the tun's
-          # bearer token and `ngx.yml` the admin password, and both
+          # bearer token and `front.yml` the admin password, and both
           # files say so themselves. `install` rather than `cp` so the
           # mode in the archive is the one the operator wants.
-          install -m 0600 ngx.yml "$stage/ngx.yml"
+          install -m 0600 front.yml "$stage/front.yml"
           install -m 0600 tun.yml "$stage/tun.yml"
           # The four files sit at the archive root — no wrapping
           # directory, no path prefix.
-          tar -C "$stage" -czf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz" \
-            pangolin-ngx pangolin-tun ngx.yml tun.yml
+          tar -C "$stage" -czf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz" \
+            kyno-front kyno-tun front.yml tun.yml
           # Read the two configuration files back *out of the archive*
           # and compare them with the repository's. This is the check
           # that proves the archive carries them, unchanged, under the
           # names the operator will find — diffing the staged copies
           # would be a tautology, they are `install`s of the very
           # files next to them.
-          tar -xzOf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz" ngx.yml \
-            | diff - ngx.yml
-          tar -xzOf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz" tun.yml \
+          tar -xzOf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz" front.yml \
+            | diff - front.yml
+          tar -xzOf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz" tun.yml \
             | diff - tun.yml
-          tar -tzf "$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.tar.gz"
+          tar -tzf "$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.tar.gz"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
-          name: pangolin-${{ matrix.slug }}
-          path: dist/pangolin_*.tar.gz
+          name: kynofront-${{ matrix.slug }}
+          path: dist/kynofront_*.tar.gz
           if-no-files-found: error
 
   # ----------------------------------------------------------------
-  # Build-tun: Windows binaries (tun only — no ngx)
+  # Build-tun: Windows binaries (tun only — no front)
   #
-  # There is no Windows ngx: pingora 0.9 needs Unix-only APIs (Unix
-  # sockets, daemonize, systemd socket activation) and `crates/ngx` carries
+  # There is no Windows front: pingora 0.9 needs Unix-only APIs (Unix
+  # sockets, daemonize, systemd socket activation) and `crates/front` carries
   # `#[cfg(unix)]` code of its own — that is a port, not a matrix
   # entry. The Windows archive therefore holds exactly
-  # `pangolin-tun.exe` + `tun.yml` (no `ngx.yml`, it would be dead
+  # `kyno-tun.exe` + `tun.yml` (no `front.yml`, it would be dead
   # configuration), zipped per Windows convention rather than
   # tar.gz.
   #
@@ -931,13 +931,13 @@ jobs:
           suffix="${suffix//\//_}"
           stage="$PWD/dist/stage"
           mkdir -p "$stage"
-          cp "$bindir/tun.exe" "$stage/pangolin-tun.exe"
+          cp "$bindir/tun.exe" "$stage/kyno-tun.exe"
           # The configuration file is the repository's own — the same
           # bytes `make start-tun` reads. No `install -m`: a zip
           # carries no permission bits, so the 0755/0600 convention of
           # the tar.gz archives does not apply here.
           cp tun.yml "$stage/tun.yml"
-          archive="$PWD/dist/pangolin_${RELEASE_VERSION}_${suffix}.zip"
+          archive="$PWD/dist/kynofront_${RELEASE_VERSION}_${suffix}.zip"
           # The zip is written and read back with the bsdtar that
           # ships in the Windows image (System32 tar.exe) — `-a`
           # picks the zip format from the suffix. Git Bash's own tar
@@ -948,7 +948,7 @@ jobs:
           bsdtar() { "/c/Windows/System32/tar.exe" "$@"; }
           win_archive="$(cygpath -w "$archive")"
           win_stage="$(cygpath -w "$stage")"
-          bsdtar -a -cf "$win_archive" -C "$win_stage" pangolin-tun.exe tun.yml
+          bsdtar -a -cf "$win_archive" -C "$win_stage" kyno-tun.exe tun.yml
           # Read the configuration back *out of the archive* and
           # compare it with the repository's — the same proof the
           # tar.gz jobs run: the archive carries tun.yml, unchanged,
@@ -959,8 +959,8 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
-          name: pangolin-${{ matrix.slug }}
-          path: dist/pangolin_*.zip
+          name: kynofront-${{ matrix.slug }}
+          path: dist/kynofront_*.zip
           if-no-files-found: error
 
   # ----------------------------------------------------------------
@@ -1030,14 +1030,14 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: pangolin-${{ matrix.slug }}
+          name: kynofront-${{ matrix.slug }}
           path: dist
 
       - name: Unpack the release binaries
         run: |
           set -euo pipefail
           mkdir -p bin
-          tar -xzf dist/pangolin_*.tar.gz -C bin
+          tar -xzf dist/kynofront_*.tar.gz -C bin
           ls -l bin
 
       - name: Build the packages
@@ -1061,7 +1061,7 @@ jobs:
       - name: Upload the packages
         uses: actions/upload-artifact@v6
         with:
-          name: pangolin-packages-${{ matrix.slug }}
+          name: kynofront-packages-${{ matrix.slug }}
           path: dist/packages/*
           if-no-files-found: error
 
@@ -1131,14 +1131,14 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: pangolin-${{ matrix.slug }}
+          name: kynofront-${{ matrix.slug }}
           path: dist
 
       - name: Unpack the release binaries
         run: |
           set -euo pipefail
           mkdir -p bin
-          tar -xzf dist/pangolin_*.tar.gz -C bin
+          tar -xzf dist/kynofront_*.tar.gz -C bin
           ls -l bin
 
       - name: Assemble the staging context
@@ -1165,7 +1165,7 @@ jobs:
           # The floor is *measured*, never written down — the same rule
           # the packages follow (see docs/release.md).
           floor=0
-          for binary in bin/pangolin-ngx bin/pangolin-tun; do
+          for binary in bin/kyno-front bin/kyno-tun; do
             # `|| true` so that a binary without a GLIBC symbol reaches
             # the check below with an empty value instead of killing
             # the step on `pipefail` — the message there says which
@@ -1200,10 +1200,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p digests
-          for image in pangolin-ngx pangolin-tun; do
+          for image in kyno-front kyno-tun; do
             case "$image" in
-              pangolin-ngx) target=ngx ;;
-              pangolin-tun) target=tun ;;
+              kyno-front) target=front ;;
+              kyno-tun) target=tun ;;
             esac
             repo="$REGISTRY/$IMAGE_OWNER/$image"
             metadata="$PWD/metadata-$image.json"
@@ -1244,7 +1244,7 @@ jobs:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for image in pangolin-ngx pangolin-tun; do
+          for image in kyno-front kyno-tun; do
             repo="$REGISTRY/$IMAGE_OWNER/$image"
             digest=$(cat "digests/$image")
             # The builder of the runner is a container driver, so the
@@ -1274,7 +1274,7 @@ jobs:
       - name: Upload the image digests
         uses: actions/upload-artifact@v6
         with:
-          name: pangolin-image-${{ matrix.slug }}
+          name: kynofront-image-${{ matrix.slug }}
           path: digests/*
           if-no-files-found: error
 
@@ -1323,7 +1323,7 @@ jobs:
       # have the second architecture overwrite the first one's digest.
       - uses: actions/download-artifact@v7
         with:
-          pattern: pangolin-image-*
+          pattern: kynofront-image-*
           path: digests
 
       - uses: docker/login-action@v3
@@ -1337,11 +1337,11 @@ jobs:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for image in pangolin-ngx pangolin-tun; do
+          for image in kyno-front kyno-tun; do
             repo="$REGISTRY/$IMAGE_OWNER/$image"
             sources=()
             for slug in linux-amd64 linux-arm64; do
-              digest=$(cat "digests/pangolin-image-$slug/$image")
+              digest=$(cat "digests/kynofront-image-$slug/$image")
               sources+=("$repo@$digest")
             done
             # The tag is the release tag, verbatim — the leading `v`
@@ -1359,7 +1359,7 @@ jobs:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for image in pangolin-ngx pangolin-tun; do
+          for image in kyno-front kyno-tun; do
             repo="$REGISTRY/$IMAGE_OWNER/$image"
             for tag in "$RELEASE_VERSION" latest; do
               inspect=$(docker buildx imagetools inspect "$repo:$tag")
@@ -1384,7 +1384,7 @@ jobs:
           # public and only *warns* when it cannot: a permission
           # problem must not turn the whole release red, and the
           # images are already pushed either way.
-          for image in pangolin-ngx pangolin-tun; do
+          for image in kyno-front kyno-tun; do
             found=""
             visibility=""
             for owner in orgs users; do
@@ -1467,8 +1467,8 @@ jobs:
         run: |
           set -euo pipefail
           install -m 0755 install.sh dist/install.sh
-          install -m 0644 deploy/playbooks/roles/ngx/files/ngx.service dist/pangolin-ngx.service
-          install -m 0644 deploy/playbooks/roles/tun/files/tun.service dist/pangolin-tun.service
+          install -m 0644 deploy/playbooks/roles/front/files/front.service dist/kyno-front.service
+          install -m 0644 deploy/playbooks/roles/tun/files/tun.service dist/kyno-tun.service
           ls -l dist
 
       - name: Generate checksums
@@ -1478,8 +1478,8 @@ jobs:
           # Running inside dist/ is what keeps the recorded paths
           # relative, so `sha256sum -c SHA256SUMS.txt` works from the
           # directory holding the archives.
-          sha256sum pangolin_*.tar.gz pangolin_*.zip \
-            install.sh pangolin-ngx.service pangolin-tun.service \
+          sha256sum kynofront_*.tar.gz kynofront_*.zip \
+            install.sh kyno-front.service kyno-tun.service \
             *.deb *.rpm > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -1493,18 +1493,30 @@ jobs:
           # GitHub derives from the commits — GitHub puts the body in
           # front of them.
           body: |
+            ## Renamed from Pangolin
+
+            This release is KynoFront. The gateway package and image were
+            `pangolin-ngx`; they are now `kyno-front` /
+            `ghcr.io/kynocdn/kyno-front`. The tunnel node was `pangolin-tun`;
+            it is now `kyno-tun` / `ghcr.io/kynocdn/kyno-tun`.
+            `apt upgrade` does not replace the old package: install
+            `kyno-front` and point the apt/rpm source at
+            `https://kynocdn.github.io/kynofront`. The node and the
+            KynoDash have to be upgraded together — the management
+            protocol is v5.
+
             ## Container images
 
             Every release also publishes two multi-architecture images to GitHub
             Container Registry. They carry the same binaries as the assets below.
 
-            * `ghcr.io/kynocdn/pangolin-ngx:${{ github.ref_name }}` — the gateway
+            * `ghcr.io/kynocdn/kyno-front:${{ github.ref_name }}` — the gateway
               (`linux/amd64`, `linux/arm64`)
-            * `ghcr.io/kynocdn/pangolin-tun:${{ github.ref_name }}` — the tunnel
+            * `ghcr.io/kynocdn/kyno-tun:${{ github.ref_name }}` — the tunnel
               node (`linux/amd64`, `linux/arm64`)
 
             ```bash
-            docker pull ghcr.io/kynocdn/pangolin-ngx:${{ github.ref_name }}
+            docker pull ghcr.io/kynocdn/kyno-front:${{ github.ref_name }}
             ```
 
             The images are pushed in parallel with the release, so they can show
@@ -1517,8 +1529,8 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/install.sh
-            dist/pangolin-ngx.service
-            dist/pangolin-tun.service
+            dist/kyno-front.service
+            dist/kyno-tun.service
             dist/SHA256SUMS.txt
 
   # ----------------------------------------------------------------
@@ -1581,14 +1593,18 @@ jobs:
 
       - name: Import the archive signing key
         env:
-          PANGOLIN_REPO_SIGNING_KEY: ${{ secrets.PANGOLIN_REPO_SIGNING_KEY }}
+          KYNO_FRONT_REPO_SIGNING_KEY: ${{ secrets.KYNO_FRONT_REPO_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$KYNO_FRONT_REPO_SIGNING_KEY" ]; then
+            echo "::error::KYNO_FRONT_REPO_SIGNING_KEY is not set"
+            exit 1
+          fi
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
           # The secret holds the armored private key, base64-encoded
           # so that it survives the secret store's line handling.
-          printf '%s' "$PANGOLIN_REPO_SIGNING_KEY" | base64 -d > "$GNUPGHOME/archive-key.asc"
+          printf '%s' "$KYNO_FRONT_REPO_SIGNING_KEY" | base64 -d > "$GNUPGHOME/archive-key.asc"
           gpg --batch --import "$GNUPGHOME/archive-key.asc"
           # The imported copy is removed again: the keyring keeps the
           # key, and the file on disk would be a second copy of the
@@ -1598,7 +1614,7 @@ jobs:
 
       - name: Build and sign the repository
         env:
-          PANGOLIN_SIGNING_PASSPHRASE: ${{ secrets.PANGOLIN_REPO_SIGNING_PASSPHRASE }}
+          KYNO_FRONT_SIGNING_PASSPHRASE: ${{ secrets.KYNO_FRONT_REPO_SIGNING_PASSPHRASE }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail

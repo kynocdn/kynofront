@@ -1,31 +1,31 @@
-//! The KynoCDN Console-facing management API (issue #185, reworked by issue
+//! The KynoDash-facing management API (issue #185, reworked by issue
 //! #262).
 //!
 //! The API is a **second** management surface next to the admin UI.
-//! It exists so a central KynoCDN Console can manage a fleet of gateways
+//! It exists so a central KynoDash can manage a fleet of gateways
 //! without anybody logging into the node's browser interface.
 //!
 //! ## The shape of it
 //!
 //! * its own namespace, `/api/v1/`;
 //! * **no listener**: since issue #262 the node dials **out** to the
-//!   KynoCDN Console instead of exposing a management port. A gateway behind
+//!   KynoDash instead of exposing a management port. A gateway behind
 //!   a NAT — or on a private network — is reachable, because it is the
 //!   one that opens the connection;
 //! * its own authentication: the node presents its **node key** as the
 //!   bearer credential (issue #366 — the node's requests carry no
-//!   signature any more), and the KynoCDN Console signs every response with
+//!   signature any more), and the KynoDash signs every response with
 //!   its Ed25519 key. The node verifies that key against the one
 //!   **compiled into the binary**.
 //!
 //! ## The pieces
 //!
 //! * [`protocol`] — the wire protocol: the canonical string, the
-//!   credentials of the channel, the KynoCDN Console's signature and the
+//!   credentials of the channel, the KynoDash's signature and the
 //!   error envelope.
 //! * [`dto`] — the request bodies and the response views.
 //! * [`server`] — the router and the handlers.
-//! * [`client`] — the reference client the KynoCDN Console side mirrors.
+//! * [`client`] — the reference client the KynoDash side mirrors.
 //!
 //! ## The write semantics
 //!
@@ -38,7 +38,7 @@
 //! * everything else — **full replace**: a field the body omits is
 //!   cleared or falls back to its default. The two global singletons
 //!   (`system_config` and `badbots_config`) belong here since issue
-//!   #273: the KynoCDN Console owns them, and what it pushes is what the
+//!   #273: the KynoDash owns them, and what it pushes is what the
 //!   node gets.
 //!
 //! Three exceptions keep the stored value instead, because clearing it
@@ -46,7 +46,7 @@
 //! three sub-objects of a site (its rate limit, its bot list and its
 //! provider override) — those are writes to sub-resources that have
 //! their own endpoints — and the reputation credentials, which the
-//! KynoCDN Console cannot read back.
+//! KynoDash cannot read back.
 //!
 //! See `docs/apis/dash.md` for the byte-level specification.
 
@@ -57,11 +57,11 @@ pub mod server;
 
 use std::sync::Arc;
 
-use pangolin_core::App;
+use kyno_core::App;
 
 use crate::server::ApiState;
 
-/// The API's state, built with the KynoCDN Console key this build trusts.
+/// The API's state, built with the KynoDash key this build trusts.
 ///
 /// The shipped binary builds its state here: the verifying key is
 /// compiled in, so it cannot be replaced at runtime. A build with the
@@ -71,7 +71,7 @@ pub fn state(app: Arc<App>) -> ApiState {
     ApiState::new(app, protocol::signature::dashboard_key())
 }
 
-/// The API's state, built with a caller-supplied KynoCDN Console key.
+/// The API's state, built with a caller-supplied KynoDash key.
 ///
 /// The test suite uses this to hand the node a key of its own; the
 /// shipped binary does not.

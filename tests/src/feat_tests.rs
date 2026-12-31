@@ -1,6 +1,6 @@
 //! Tests for new WIP features: events API, cert settings, and healthz.
 //!
-//! Run with: `cargo test --features integration -p pangolin-integration-tests feat_`
+//! Run with: `cargo test --features integration -p kyno-integration-tests feat_`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,9 +10,9 @@ use chrono::Utc;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::types::{Site, Tun};
-use pangolin_core::{App, CertManager, EventType};
+use kyno_core::db;
+use kyno_core::types::{Site, Tun};
+use kyno_core::{App, CertManager, EventType};
 
 /// Create a test CertManager. (v2: per-domain `auto_issue` replaced the
 /// old global `enabled` autorenew flag, so the first arg is gone.)
@@ -35,7 +35,7 @@ fn make_test_app() -> (TempDir, Arc<App>) {
     let app = Arc::new(
         App::new(
             db_path.to_str().unwrap(),
-            pangolin_core::config::Config::default(),
+            kyno_core::config::Config::default(),
             cert_manager,
         )
         .unwrap(),
@@ -93,7 +93,7 @@ fn event_api_capacity() {
 
     let events = app.get_recent_events(200);
     assert!(
-        events.len() <= pangolin_core::events::MAX_EVENTS,
+        events.len() <= kyno_core::events::MAX_EVENTS,
         "event buffer should not exceed MAX_EVENTS"
     );
 }
@@ -170,7 +170,7 @@ fn healthz_response_fields() {
     let (_dir, _app) = make_test_app();
 
     // Verify VERSION is a valid semver string
-    let version = pangolin_core::VERSION;
+    let version = kyno_core::VERSION;
     assert!(!version.is_empty(), "VERSION should not be empty");
 
     // Build the expected JSON structure

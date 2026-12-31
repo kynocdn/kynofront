@@ -55,9 +55,9 @@ const SIBLING_REPOS: [&str; 4] = [
 const ARTEFACTS: [&str; 11] = [
     "Cargo.toml",
     "install.sh",
-    "ngx.yml",
+    "front.yml",
     "tun.yml",
-    "packaging/config/ngx.yml",
+    "packaging/config/front.yml",
     "packaging/config/tun.yml",
     "packaging/nfpm.yaml",
     "packaging/container/runtime.dockerfile",
@@ -172,7 +172,7 @@ fn the_mask_covers_the_sibling_repositories_and_nothing_else() {
 /// The installer downloads from the current owner.
 ///
 /// The two defaults are what an operator gets when neither
-/// `PANGOLIN_BASE_URL` nor `PANGOLIN_LATEST_URL` is set, so they are
+/// `KYNO_FRONT_BASE_URL` nor `KYNO_FRONT_LATEST_URL` is set, so they are
 /// the addresses the one-line installer in the documentation resolves
 /// to.
 #[test]
@@ -183,7 +183,7 @@ fn the_installer_downloads_from_the_current_owner() {
         ("base_url_default", "releases/download"),
         ("latest_url_default", "releases/latest"),
     ] {
-        let expected = format!("https://github.com/{OWNER}/pangolin/{suffix}");
+        let expected = format!("https://github.com/{OWNER}/kynofront/{suffix}");
         let actual = shell_assignment(&installer, variable)
             .unwrap_or_else(|| panic!("install.sh must assign {variable}"));
         assert_eq!(

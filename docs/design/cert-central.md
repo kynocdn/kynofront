@@ -13,11 +13,11 @@ DNS credentials. The console coordinates issuance and distributes the
 result to each gateway that serves the name.
 
 This document describes gateway behavior. The [management API
-specification](../apis/dash.md) defines the KynoCDN Console protocol.
+specification](../apis/dash.md) defines the KynoDash protocol.
 
 ## The console is disabled or enabled
 
-The node either connects to the KynoCDN Console or it does not. The
+The node either connects to the KynoDash or it does not. The
 state is stored in the `api_config` table as `console_enabled`:
 
 | state | `console_enabled` | what the node does |
@@ -31,7 +31,7 @@ sites, domains, tunnels, rate limits, certificates and IP reputation
 settings.
 
 The switch is **not** a configuration key. It lives in the database and
-is changed on the `/settings` page, in its "KynoCDN Console" panel.
+is changed on the `/settings` page, in its "KynoDash" panel.
 
 ### What the upgrade does
 
@@ -45,27 +45,27 @@ already true. V24 renames the column the flag lives in.
 ## The rules
 
 1. **One identifier, one issuer.** A certificate's identity is its
-   primary domain. The KynoCDN Console grants at most one permit per
+   primary domain. The KynoDash grants at most one permit per
    identifier, and the permit's TTL releases it — so an issuer that
    dies mid-flight does not lock the identifier for ever.
-2. **The trigger is the node, the permit is the KynoCDN Console's.** The
+2. **The trigger is the node, the permit is the KynoDash's.** The
    node's own renewal loop decides *that* a certificate is needed — it
-   knows its renewal window, and the KynoCDN Console must not guess it. The
-   KynoCDN Console decides *whether* the issuance happens.
+   knows its renewal window, and the KynoDash must not guess it. The
+   KynoDash decides *whether* the issuance happens.
 3. **A permit that is refused is not an error.** It is a decision:
    another node holds the identifier, the central store already
    covers the name, or this node may not sign it. The node logs it,
    shows it in the activity feed and comes back on the console's own
    schedule.
-4. **A KynoCDN Console that is unreachable costs a round, not a
+4. **A KynoDash that is unreachable costs a round, not a
    certificate.** The node reports the failure, skips the round and
    tries again at the next tick. The certificate it already holds
    keeps serving until `expires_at`.
 5. **The certificate is always served from the local disk.** The
-   KynoCDN Console is a synchronisation layer, not a data plane: a node that
-   cannot reach the KynoCDN Console keeps serving the certificate it has.
+   KynoDash is a synchronisation layer, not a data plane: a node that
+   cannot reach the KynoDash keeps serving the certificate it has.
 6. **The central certificate does not widen the node's coverage.** A
-   certificate the KynoCDN Console installs is offered only for the names in
+   certificate the KynoDash installs is offered only for the names in
    this node's `domains` table — the same rule every other
    certificate follows.
 7. **The new certificate replaces the old one.** One fleet, one
@@ -112,7 +112,7 @@ the node's renewal loop        the console
 The **identifier** of the permit is the certificate's primary domain —
 the certificate that *covers* the name, not the name itself. Two nodes
 that serve the same name therefore ask for the same identifier, and the
-KynoCDN Console hands out one permit.
+KynoDash hands out one permit.
 
 The node checks the identifier **before** it asks for a permit: the
 identifier needs a `domains` row of its own with `auto_issue` enabled —
@@ -125,7 +125,7 @@ certificate.
 
 ### ② The distribution
 
-The KynoCDN Console pushes the certificate down the **existing** subscription
+The KynoDash pushes the certificate down the **existing** subscription
 as a command frame:
 
 ```
@@ -135,14 +135,14 @@ PUT /api/v1/certs/{domain}
 
 The node validates the material, writes it, and answers with the
 certificate's view. The installation is **idempotent**, so the
-KynoCDN Console's "poll → compare the digest → reinstall" loop fills in
+KynoDash's "poll → compare the digest → reinstall" loop fills in
 what a node missed while it was offline.
 
 ### ③ The challenges
 
 An http-01 challenge has to be answered by whichever node the ACME
 validator reaches. The issuer writes the challenge file **and**
-publishes the challenge to the KynoCDN Console; a peer that has no copy of
+publishes the challenge to the KynoDash; a peer that has no copy of
 the file pulls the answer from there.
 
 The answer is looked up **locally first**: a node that has the file
@@ -163,7 +163,7 @@ permit gets it, signs, publishes and the distribution follows.
 
 **The renewal handshake.** The permit request carries the material the
 node already holds for the identifier: the SHA-256 digest of the blob
-and the expiry of its leaf certificate. The KynoCDN Console compares
+and the expiry of its leaf certificate. The KynoDash compares
 them with its own copy to tell a renewal from a first issuance — a node
 whose copy is not older than the central one may re-issue. A node that
 holds nothing for the identifier sends neither field.
@@ -220,18 +220,18 @@ holds one and is refused is normal operation — a peer holds the permit
 
 ### The provider
 
-The mode is a **trait seam** (`pangolin_core::cert_provider::CertProvider`),
+The mode is a **trait seam** (`kyno_core::cert_provider::CertProvider`),
 not a branch scattered over the code:
 
 | method | what it does |
 | --- | --- |
 | `ensure_cert(domain)` | make the name have a usable certificate |
 | `challenge_response(token)` | answer an http-01 challenge |
-| `install_cert(request)` | install a certificate the KynoCDN Console handed down |
+| `install_cert(request)` | install a certificate the KynoDash handed down |
 | `remove_cert(domain)` | withdraw a certificate |
 
-Two implementations live in `ngx`: the **local** one issues on its
-own, the **KynoCDN Console** one asks for a permit first. A third one — the
+Two implementations live in `front`: the **local** one issues on its
+own, the **KynoDash** one asks for a permit first. A third one — the
 **node** provider — dispatches on the mode, because the mode can be
 changed on the settings page while the process runs.
 
@@ -258,7 +258,7 @@ certificate.
 | --- | --- | --- |
 | the console switch | `api_config.console_enabled` | `INTEGER NOT NULL DEFAULT 0` |
 | the certificates | the `certs` table and `acme.cert_dir` | unchanged from a node the console does not manage |
-| `certs.source` | the row | `acme` (the node signed it), `manual` (the operator's own file) or `central` (the KynoCDN Console handed it down) |
+| `certs.source` | the row | `acme` (the node signed it), `manual` (the operator's own file) or `central` (the KynoDash handed it down) |
 | the in-flight issuance | the node's memory | one per identifier |
 
 `source` describes **where the blob came from** — it is for the admin
@@ -267,7 +267,7 @@ UI. It does **not** decide the renewal: the renewal is the
 
 ## The settings page
 
-The "KynoCDN Console" panel carries two things: the **console switch**
+The "KynoDash" panel carries two things: the **console switch**
 and the two credentials that go with it. Its layout is described in
 [docs/admin/ui-ux.md](../admin/ui-ux.md).
 
@@ -290,7 +290,7 @@ Both credential fields mean the same thing:
 
 A cleared node key is not filled in again behind the operator's back:
 the channel generates the next one when it dials, and it enrols itself
-with the access token under the same hostname — so the KynoCDN Console sees
+with the access token under the same hostname — so the KynoDash sees
 a new node identity.
 
 To leave the fleet for good: switch the console off first (the node
@@ -299,28 +299,28 @@ stops dialling), then clear the credentials.
 ## The costs
 
 * **The private key lives in three places**: the issuer node, the
-  the KynoCDN Console's central store and every peer that received the
+  the KynoDash's central store and every peer that received the
   certificate. That is the price of sharing a certificate, and it is
   the price the operator chose by enabling the console. Nothing else
   is shared: there is no node-to-node trust and no shared marker beyond
   the organisation's access token.
-* **A KynoCDN Console outage costs a renewal round.** The loop runs every
+* **A KynoDash outage costs a renewal round.** The loop runs every
   six hours by default and the renewal window is fourteen days, so a
-  KynoCDN Console that is down for a day costs the node about four attempts
+  KynoDash that is down for a day costs the node about four attempts
   and nothing else.
-* **The KynoCDN Console has to implement the certificate extension.** It is
+* **The KynoDash has to implement the certificate extension.** It is
   part of the protocol, not an optional feature: the node does not
   negotiate capabilities, and the handshake does not carry a new
-  header. A cluster node needs a KynoCDN Console that implements it.
+  header. A cluster node needs a KynoDash that implements it.
 
 ## What is not here
 
-* **The KynoCDN Console's side** — the central store, the scheduling, the
+* **The KynoDash's side** — the central store, the scheduling, the
   encryption at rest and the retention are implemented in the
-  the KynoCDN Console's own repository. This repository specifies the protocol.
+  the KynoDash's own repository. This repository specifies the protocol.
 * **Revocation.** Let's Encrypt does not revoke; the fleet renews
   early instead.
-* **The KynoCDN Console running ACME.** The DNS credentials never leave the
+* **The KynoDash running ACME.** The DNS credentials never leave the
   node.
-* **A configuration key.** The mode is not in `ngx.yml` — it is on the
+* **A configuration key.** The mode is not in `front.yml` — it is on the
   settings page.

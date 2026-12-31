@@ -22,7 +22,7 @@
 # exists — a wrapper pointing at a missing binary breaks the build's own
 # `cargo install` step.  The sccache cache lives in the BuildKit cache
 # mount on /root/.cache/sccache; the bulk of the compilation reuse comes
-# from the /pangolin/target cargo cache mount.  Both survive across
+# from the /kynofront/target cargo cache mount.  Both survive across
 # `docker build` runs on the same machine — CI never runs Docker, so
 # there is no cache to share with the pipeline.
 

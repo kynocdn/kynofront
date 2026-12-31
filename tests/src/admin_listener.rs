@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::harness::{NgxProcess, raw_request, wait_for_log};
+use crate::harness::{FrontProcess, raw_request, wait_for_log};
 
 /// The proxy keeps serving when the admin port cannot be bound.
 ///
@@ -18,31 +18,31 @@ use crate::harness::{NgxProcess, raw_request, wait_for_log};
 /// and serves the traffic all the same.
 #[tokio::test]
 async fn the_proxy_keeps_serving_when_the_admin_port_cannot_be_bound() {
-    let ngx = NgxProcess::start_with_admin_port_blocked(|_| {}).await;
+    let front = FrontProcess::start_with_admin_port_blocked(|_| {}).await;
 
     // The gateway says the admin UI is unavailable.
     assert!(
-        wait_for_log(&ngx.log, "cannot listen on", Duration::from_secs(30)).await,
+        wait_for_log(&front.log, "cannot listen on", Duration::from_secs(30)).await,
         "the gateway must report that the admin listener cannot bind:\n{}",
-        ngx.log_string()
+        front.log_string()
     );
 
     // The proxy still answers. The ACME challenge path is the one the
     // gateway answers without a backend — it serves it from the
     // certificate directory.
     let token = "admin-listener";
-    let dir = ngx.cert_dir().join(".well-known").join("acme-challenge");
+    let dir = front.cert_dir().join(".well-known").join("acme-challenge");
     std::fs::create_dir_all(&dir).expect("create the challenge dir");
     std::fs::write(dir.join(token), token.as_bytes()).expect("write the challenge file");
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let path = format!("/.well-known/acme-challenge/{token}");
     let (status, body) = raw_request(&addr, "probe.example.com", "GET", &path, b"").await;
     assert_eq!(
         status,
         200,
-        "the proxy must keep serving: {body}\nngx log:\n{}",
-        ngx.log_string()
+        "the proxy must keep serving: {body}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -53,10 +53,10 @@ async fn the_proxy_keeps_serving_when_the_admin_port_cannot_be_bound() {
 /// JSON endpoints — has to keep answering on the new listener.
 #[tokio::test]
 async fn the_admin_ui_answers_on_its_own_listener() {
-    let ngx = NgxProcess::start(|_| {}).await;
+    let front = FrontProcess::start(|_| {}).await;
 
     let (status, body) = raw_request(
-        &format!("127.0.0.1:{}", ngx.admin_port),
+        &format!("127.0.0.1:{}", front.admin_port),
         "127.0.0.1",
         "GET",
         "/health",
@@ -66,7 +66,7 @@ async fn the_admin_ui_answers_on_its_own_listener() {
     assert_eq!(
         status,
         200,
-        "the admin health endpoint must answer: {body}\nngx log:\n{}",
-        ngx.log_string()
+        "the admin health endpoint must answer: {body}\nfront log:\n{}",
+        front.log_string()
     );
 }

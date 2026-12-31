@@ -2,12 +2,12 @@
 
 > **Conventions**
 >
-> 1. These endpoints are available only on the **admin listener** (`admin.addr`), not on the KynoCDN Console channel or the public proxy listener.
+> 1. These endpoints are available only on the **admin listener** (`admin.addr`), not on the KynoDash channel or the public proxy listener.
 > 2. Requests that change state require the session's `_csrf` token: in the **request body** for `POST`, `PUT`, and `PATCH`, and in the **query string** for `DELETE`.
 > 3. The authentication and the login flow are the admin UI's own and are **out of scope** for this document.
 
 The local admin UI uses these internal `/api/*` endpoints. They change
-with the UI and are **not** a published contract. The KynoCDN Console uses the
+with the UI and are **not** a published contract. The KynoDash uses the
 [management API](dash.md).
 
 The tables list each endpoint's method, path, response type, and purpose.
@@ -32,7 +32,7 @@ fragments, not JSON.
 | `GET` | `/api/logs/bots/summary` | `text/html` fragment | the summary that the bot logs page polls |
 | `GET` | `/api/logs/referers/summary` | `text/html` fragment | the summary that the referral logs page polls |
 | `GET` | `/api/tun/sessions` | `text/html` fragment | the live tunnel sessions of every node, grouped by node; the `/tun` page polls it |
-| `GET` | `/api/settings/dashboard/status` | `text/html` fragment | the connection state of the outbound KynoCDN Console channel; the `/settings` page polls it (issue #368) |
+| `GET` | `/api/settings/dashboard/status` | `text/html` fragment | the connection state of the outbound KynoDash channel; the `/settings` page polls it (issue #368) |
 
 ## Mutations
 
@@ -96,8 +96,8 @@ behaviour is described in [the cache design](../design/cache.md).
 | --- | --- | --- | --- |
 | `GET` | `/api/certs/summary` | `application/json` | the certificate counters in the admin UI |
 | `POST` | `/api/reload` | `application/json` | reload the in-memory indexes from the database — see [Reload API](../admin/reload-api.md) for the use and the caveats |
-| `GET` | `/api/system/config` | `application/json` | the system configuration singleton — the provider, the gateway headers, the origin guard and the four log-retention values (issue #406) |
-| `POST` | `/api/system/config` | `302` to `/` | update the system configuration singleton; the body is form-encoded. The five log-retention fields (`log_access_retention_days`, `log_bot_retention_days`, `log_referer_retention_days`, `log_process_retention_days`, `log_cleanup_interval_secs`) are a **merge** here: a field the body does not carry keeps its stored value |
+| `GET` | `/api/system/config` | `application/json` | the system configuration singleton — the provider, the gateway headers (`kyno_headers_enabled`; the previous release named it `pgl_headers_enabled`), the origin guard and the four log-retention values (issue #406) |
+| `POST` | `/api/system/config` | `302` to `/` | update the system configuration singleton; the body is form-encoded. The gateway-header switch is `kyno_headers_enabled`; a body that still sends `pgl_headers_enabled` is refused. The five log-retention fields (`log_access_retention_days`, `log_bot_retention_days`, `log_referer_retention_days`, `log_process_retention_days`, `log_cleanup_interval_secs`) are a **merge** here: a field the body does not carry keeps its stored value |
 | `GET` | `/api/badbots/config` | `application/json` | the bot-detection settings |
 
 ## Server-Sent Events
@@ -136,5 +136,5 @@ failover rules.
   and the **static assets** (`/assets/*`).
 - The **login flow** and the session cookie.
 - The **health checks** (`/health`, `/ping`, `/healthz`).
-- The **management API** (`/api/v1/`) used by the KynoCDN Console,
+- The **management API** (`/api/v1/`) used by the KynoDash,
   documented in [dash.md](dash.md).

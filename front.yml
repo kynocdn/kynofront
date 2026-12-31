@@ -1,0 +1,456 @@
+# KynoFront gateway configuration. The gateway reads `front.yml` by
+# default; use `--config` to load a different file.
+#
+# Gateway settings are at the top level, with no `proxy:` wrapper.
+# The `tunnel` section configures the listener for tunnel clients.
+# The admin UI, ACME, and logs have separate sections.
+#
+# Every field is optional — all sections have `#[serde(default)]` in
+# crates/kyno-core/src/config.rs. This file lists every field the
+# gateway acts on, plus the inert ones named below, so that:
+#   (a) schema drift is visible: a field the code stops reading has to
+#       be removed here too, not only in the Rust source;
+#   (b) new contributors see all knobs without reading the Rust source
+#
+# Some keys are accepted by the loader but NOT implemented by the
+# gateway. A configuration that carries them parses fine and nothing
+# happens:
+#   * `tunnel.tls_cert` / `tunnel.tls_key` — the tunnel listener is a
+#     plain TCP socket. The encrypted path is QUIC, which uses its own
+#     certificate under `acme.cert_dir`;
+#   * `tunnel.ws_path` — the gateway hardcodes the `/tunnel` upgrade
+#     path, so a different value changes nothing;
+#   * the top-level `host` — the TLS listener is SNI-based (it
+#     resolves a certificate through the pre-computed domain → cert
+#     link, not through a virtual host).
+# The two tunnel TLS keys are therefore left out of this file;
+# `ws_path` and `host` are listed below so the schema stays visible,
+# but nothing reads them.
+#
+# Environment-variable override: any FRONT_<KEY> env var wins over the
+# matching YAML path, with `__` as the nested-key separator. Examples:
+#   FRONT_ADDR__HTTP=":8080"      # overrides `addr.http`
+#   FRONT_ADDR__HTTPS=":0"        # disable TLS
+#   FRONT_ADMIN__PASSWORD=secret  # override admin password
+#   FRONT_LOG__LEVEL=warn         # override log level
+#   FRONT_ACME__CERT_DIR=/etc/certs
+# The loader is figment-based, so env override is value-level — the
+# YAML text is never re-scanned for `$VAR` placeholders.
+#
+# Dev ports are non-privileged (8000/8443) so `make start-front` works
+# without sudo. Production defaults are 0.0.0.0:80 / 0.0.0.0:443
+# (privileged) — see
+# https://github.com/kynocdn/kynofront/blob/main/docs/configuration.md
+# for the per-field documentation.
+#
+# ── TLS setup for local dev ──────────────────────────────────────────────
+# In v2 there is no `default` blob fallback — each host you serve TLS
+# for needs its own blob at `./certs/{host}` (or `./certs/{host}+rsa`).
+# Easiest dev setup: use SNI to a single cert for everything. Generate
+# one for `localhost` with:
+#
+#   mkdir -p ./certs
+#   openssl req -x509 -newkey rsa:2048 -nodes \
+#     -keyout ./certs/localhost \
+#     -out ./certs/localhost \
+#     -days 365 -subj "/CN=localhost"
+#   (Note: the cert is a *combined* key+cert blob, not a dir.)
+#
+# For HTTP-only dev, set `addr.https` to ":0" below.
+# ─────────────────────────────────────────────────────────────────────────
+
+# ── Proxy listen (top level: this file IS the proxy config) ──────────────
+# Full host:port strings. The Rust defaults are 0.0.0.0:8000 +
+# 0.0.0.0:8443 so a fresh-clone `make start-front` works without
+# sudo. Production hosts that bind the privileged ports override
+# to 0.0.0.0:80 / 0.0.0.0:443 here (or via FRONT_ADDR__HTTP /
+# FRONT_ADDR__HTTPS env vars).
+addr:
+  http: 0.0.0.0:8000    # HTTP listen addr
+  https: 0.0.0.0:8443   # HTTPS listen addr; ":0" = disable TLS entirely
+host: null              # Accepted, but NOT read by the gateway: it used
+                        # to name the virtual host that resolved the
+                        # per-domain certificate. Since v2 the TLS
+                        # listener is SNI-based and resolves a
+                        # certificate through the pre-computed
+                        # domain → cert link, so there is no virtual
+                        # host any more. Setting it changes nothing.
+workers: null           # The number of pingora worker threads — the
+                        # threads that forward the traffic. null = one
+                        # per CPU the process may use (a cgroup quota
+                        # counts); a number = exactly that many. 0 is
+                        # refused by the configuration check.
+
+# ── Endpoint for tun clients ─────────────────────────────────────────────
+# Two transports carry the same protocol:
+#   * QUIC — the primary transport. It listens on the **same port
+#     number** as the tunnel's `addr` key, but over **UDP** (TCP and
+#     UDP have separate port spaces, so no extra key is needed). A
+#     firewall rule that opens the TCP port has to open the UDP port
+#     too. The gateway generates the QUIC certificate under
+#     `{acme.cert_dir}/tunnel/` and logs its SHA-256 fingerprint at
+#     startup.
+#   * WebSocket over TCP — the fallback for networks that block UDP.
+#     It is **not encrypted**: the listener is a plain TCP socket, so
+#     the tun's bearer token crosses the network in clear text in the
+#     `Authorization` header of the upgrade request. Keep the tunnel
+#     port on a trusted network, or pin the tun to QUIC with
+#     `transport: quic` in tun.yml.
+tunnel:
+  addr: 0.0.0.0:9001    # listen addr (full host:port). Default
+                        # `0.0.0.0:9001` accepts tun clients on any
+                        # interface (the normal multi-host deploy).
+                        # Override to `127.0.0.1:9001` if you want
+                        # to force tun-on-this-host-only semantics.
+  ws_path: /tunnel      # WebSocket path. Accepted, but NOT read by the
+                        # gateway: the tunnel upgrade path is
+                        # hardcoded to `/tunnel`, so a different value
+                        # changes nothing. A reverse proxy in front of
+                        # this port has to rewrite the path to
+                        # `/tunnel`.
+
+admin:
+  addr: 0.0.0.0:9081    # admin UI bind addr. Default `0.0.0.0:9081`
+                        # accepts remote admin (e.g. via SSH port
+                        # forward). Set the password directly in
+                        # this file; restrict access via ufw/iptables
+                        # if exposing to a non-trusted network.
+                        #
+                        # The admin UI has a listener of its own (issue
+                        # #261), separate from the proxy's. A hostname
+                        # is accepted here; the gateway resolves it
+                        # and takes the first answer. If the port
+                        # cannot be bound, the gateway says so,
+                        # retries, and keeps serving the proxy — the
+                        # admin UI is the only thing that is lost.
+                        # `kyno-front --check` refuses an address
+                        # that does not resolve.
+  username: admin
+  password: admin       # the shipped default is `admin` — change it
+                        # before the admin port is reachable from an
+                        # untrusted network. The gateway logs no
+                        # warning about it, so this file is the only
+                        # place the operator is told.
+
+cache:
+  enabled: true           # the edge cache for static assets (issue #259)
+                          # — a memory tier in front of a disk tier,
+                          # behind a hotness threshold. Set it to false
+                          # and the request path never touches the
+                          # cache.
+                          #
+                          # The rules — the cache key, the admission,
+                          # the freshness, the size policy — are in
+                          # docs/design/cache.md.
+  dir: ./cache            # the disk tier's root directory. Created at
+                          # startup if it does not exist.
+  memory_size: 67108864   # the memory tier's byte budget (64 MiB)
+  disk_size: 1073741824   # the disk tier's byte budget (1 GiB)
+  max_object_size: 10485760       # the hard per-object limit (10 MiB):
+                          # a bigger response is not cached at all
+  memory_max_object_size: 1048576 # the biggest object the memory tier
+                          # takes (1 MiB); a bigger one goes straight
+                          # to the disk tier
+  ttl: 3600               # the default freshness (seconds), and the
+                          # cap on the freshness the origin asks for
+  min_uses: 2             # the hotness threshold: the Nth request for
+                          # a key stores it
+  hot_half_life_secs: 3600 # the half-life of the hotness counter
+  types:                  # the extensions the cache may store. The
+                          # default is the static-asset extension set
+                          # the rate limiter uses.
+    - png
+    - jpg
+    - jpeg
+    - jfif
+    - gif
+    - bmp
+    - ico
+    - svg
+    - apng
+    - webp
+    - avif
+    - tif
+    - tiff
+    - heic
+    - heif
+    - js
+    - mjs
+    - cjs
+    - map
+    - wasm
+    - css
+    - woff
+    - woff2
+    - ttf
+    - otf
+    - eot
+    - mp4
+    - webm
+    - m4v
+    - mov
+    - avi
+    - mkv
+    - mp3
+    - m4a
+    - wav
+    - ogg
+    - oga
+    - opus
+    - flac
+    - aac
+    - weba
+    - m3u8
+    - mpd
+    - zip
+    - gz
+    - tgz
+    - bz2
+    - xz
+    - 7z
+    - rar
+    - tar
+
+acme:
+  email: ""               # ACME registration email
+  cert_dir: ./certs       # where CertManager looks for host blobs
+                          # (autocert DirCache native layout: {host} or {host}+rsa)
+                          # v2 has NO `default` blob fallback — each host
+                          # must have its own cert on disk.
+  # Production LE
+  acme_directory: https://acme-v02.api.letsencrypt.org/directory  # Production LE.
+  # Override with FRONT_ACME__ACME_DIRECTORY env (e.g. https://acme-staging-v02.api.letsencrypt.org/directory for testing).
+  # acme_directory: https://acme-staging-v02.api.letsencrypt.org/directory
+  renew_threshold_days: 14
+  renew_check_interval_hours: 6
+  key_type: ecdsa         # ecdsa | rsa (default: ecdsa)
+  # NOTE: in v2 there is no global `autorenew` toggle. Auto-issuance is
+  # controlled per-domain via `domains.auto_issue` in the database, and
+  # the DNS provider used for DNS-01 challenges is set per-domain via
+  # `domains.dns_provider` (referencing a row in the `dns_providers`
+  # table). See the v2 design doc for details.
+  # ── ACME lifecycle hooks ───────────────────────────────────────────
+  # Each hook is a shell command, run with `sh -c`, so shell syntax
+  # works. Two environment variables are set for every hook:
+  #   DOMAIN     the domain being issued
+  #   CERT_FILE  the path of the issued certificate — EMPTY for
+  #              `pre_renew` (no certificate exists yet), set for
+  #              `post_renew` and `deploy`
+  # The hooks run in this order:
+  #   pre_renew  →  issuance  →  post_renew  →  deploy
+  # A non-zero exit from `pre_renew` **aborts** that domain's issuance
+  # and marks the certificate as failed. A non-zero exit from
+  # `post_renew` or `deploy` is only logged as a warning — the
+  # certificate is already on disk and the issuance counts as
+  # successful.
+  # pre_renew: "/usr/local/bin/prepare-dns.sh"
+  # post_renew: "/usr/local/bin/notify-ops.sh"
+  # deploy: "/usr/local/bin/reload-proxy.sh"
+
+provider:
+  # How often the providers' published source-IP ranges are refreshed
+  # (issue #122). The fetch is conditional (ETag / Last-Modified), so
+  # a short interval costs one cheap request per provider URL. A
+  # failed fetch backs off (60s -> 1800s) and never removes the
+  # stored ranges. Default 3600.
+  ip_refresh_interval_secs: 3600
+
+# The IP reputation check (issue #141) has NO section here on purpose:
+# it is configured in the database and edited from the admin UI
+# (`/settings`), because the only credential it carries is a provider
+# API key and a key in this file ends up in backups and in shell
+# history. It is on by default — a throttled client whose address the
+# reputation library convicts, or whose user agent declares itself a
+# bot, is answered 403 instead of 429. See
+# https://github.com/kynocdn/kynofront/blob/main/docs/configuration.md
+
+tls:
+  enable_h2: true       # advertise HTTP/2 via ALPN for direct sites and for
+                        # tunnel sites whose tun is on the QUIC transport.
+                        # A tunnel on the WebSocket/TCP fallback (backend with a
+                        # `tun_name:` prefix) negotiates h1 at runtime, and so
+                        # does a tunnel that is offline.
+                        # See TlsConfig docs in crates/kyno-core/src/config.rs.
+  enable_h3: true       # serve HTTP/3 on the **same port number** as
+                        # `addr.https`, over UDP.  Only the sites whose provider
+                        # is `direct` are served. A CDN or load balancer in front
+                        # of KynoFront terminates client connections. The endpoint does
+                        # not start when `addr.https` carries no port.
+  # alt_svc_port: 8443  # the UDP port the **client** reaches, advertised in the
+                        # `Alt-Svc` response header.  Unset by default: the
+                        # gateway cannot know which port the client sees (a front
+                        # load balancer may have rewritten it), and a wrong port
+                        # would make every client try a dead endpoint before it
+                        # falls back to TCP.
+
+# ── PID file ─────────────────────────────────────────────────────────────
+# Where the gateway writes its process number (issue #233). The file
+# holds one decimal number and a newline, and it is the anchor for
+# the operator commands that address the gateway by its number.
+#
+# The section is commented out on purpose: without it the path is
+# derived from THIS file's own path (`front.yml` → `front.pid`), which is
+# what a development checkout wants. A packaged deployment has to
+# name an absolute path — its configuration lives in `/etc/kynofront/`,
+# which the service user cannot write to. See
+# packaging/config/front.yml.
+# pid:
+#   pid_file: /var/lib/kynofront/kyno-front.pid
+
+# ── Graceful reload ──────────────────────────────────────────────────────
+# The budgets of a handover (issue #234). `systemctl reload kyno-front`
+# sends SIGUSR2 to the supervisor (or `kyno-front --reload` does the
+# same by hand): the supervisor starts a second generation, waits for it
+# to bind its listeners, and only then lets the running one drain away.
+#
+# The section is commented out on purpose: the defaults suit a packaged
+# deployment. `drain_timeout_secs` has to stay BELOW the `TimeoutStopSec`
+# of the systemd unit (30 seconds), or systemd kills the generation in
+# the middle of its drain.
+# reload:
+#   # How long the supervisor waits for the incoming generation to
+#   # report that it is ready. The budget covers the new generation's
+#   # whole startup. Default 30.
+#   ready_timeout_secs: 30
+#   # How long the outgoing generation may spend draining. The budget
+#   # covers the in-flight requests; pingora adds five seconds on top
+#   # of it. Default 20.
+#   drain_timeout_secs: 20
+
+log:
+  level: error          # env_logger filter: trace|debug|info|warn|error
+  file: ""              # log file path; "" = stderr only
+  # ── Access log viewer (issue #73) ──────────────────────────────────
+  # Two related knobs; both can be 0 to disable their respective
+  # half of the feature:
+  #   * `access_log_recent`     ring buffer size for late-join replay
+  #                             (new subscribers get the most recent
+  #                             N entries on connect). 0 disables
+  #                             replay; the live SSE stream still
+  #                             works. Default 100.
+  #   * `access_log_capacity`  tokio broadcast channel capacity for
+  #                             the live fan-out. Lagged subscribers
+  #                             see a `: lagged N events` SSE
+  #                             comment. Default 1000.
+  # Each entry is ~150 bytes serialized, so the default ring uses
+  # ≈ 15 KB and the default channel ≈ 150 KB. Scale up for noisy
+  # proxies; the admin UI tab caps the visible rows at 500 to
+  # keep the DOM bounded.
+  access_log_recent: 100
+  access_log_capacity: 1000
+  # ── Access log on disk (issue #385) ─────────────────────────────────
+  # Every proxied request also leaves one JSONL line in
+  # `<dir>/access-YYYY-MM-DD.jsonl`, rotated at UTC midnight. The
+  # file is the operator's answer to "who was hitting the gateway
+  # yesterday" — `jq` / `grep` / DuckDB read it directly.
+  #
+  # The side-channel never blocks a request: the hot path only
+  # pushes the entry into a queue, and the background writer does
+  # the disk I/O. A full queue drops the oldest row (and says so in
+  # the log) rather than stalling the proxy.
+  #
+  # The directory is created on the first write. The gateway
+  # deletes the old files itself: the retention lives on the
+  # `system_config` row and the operator changes it on the
+  # `/settings` page (issue #406).
+  access_log_dir: ./logs/access
+  # ── Bot log side-channel (searchenginebots stage-1) ────────────────
+  # Filters each request's User-Agent against a built-in rule
+  # table (~40 entries: Googlebot/Bingbot/Baiduspider/GPTBot/
+  # ClaudeBot/…). Detected bots are written to
+  # `<dir>/bot-YYYY-MM-DD.jsonl` (UTC daily rotation), fed to a
+  # dedicated `/api/logs/bots/stream` SSE channel, and counted
+  # per (bot, host) pair for the `/logs/bots` dashboard card.
+  #
+  # Non-bot traffic (real browsers, curl, …) is unaffected —
+  # the detector runs only on the hot path's already-built
+  # AccessLogEntry.
+  #
+  # The side-channel is always on — the rate limiter's known-bot
+  # exemption depends on it, and a disabled bot log used to silently
+  # turn the gateway's `Kyno-Known-Bot` header into `0`. The old
+  # `enabled` key is retired: a config that still carries it parses
+  # fine and logs a warning.
+  #
+  #   * `recent`      in-memory ring buffer for `/logs/bots`
+  #                   late-join replay. 0 disables replay; the
+  #                   live SSE + JSONL still work. Default 200.
+  #   * `capacity`    tokio broadcast channel capacity for the
+  #                   bot-only SSE fan-out. Default 1000.
+  #   * `dir`         output directory for `bot-YYYY-MM-DD.jsonl`.
+  #                   Created lazily on first write.
+  #   * `cache_dir`   root of the knownbots cache — per-bot `ips.txt`
+  #                   (the publisher's official ranges) and `rdns.txt`
+  #                   (the reverse-DNS results). A `conf.d/`
+  #                   sub-directory may hold extra bot YAMLs.
+  #                   Default ./logs/bots/cache.
+  #   * `refresh_interval_secs`
+  #                   seconds between successful official IP-list
+  #                   refreshes. A failed refresh retries with
+  #                   exponential backoff instead of waiting a full
+  #                   interval. 0 still runs one startup refresh.
+  #                   Default 86400 (24h).
+  bot:
+    recent: 200
+    capacity: 1000
+    dir: ./logs/bots
+    cache_dir: ./logs/bots/cache
+    refresh_interval_secs: 86400
+  # ── Referer log side-channel (inbound external referrals) ────────
+  # Records the `Referer` header of every *top-level document
+  # navigation* that lands on one of our sites from another site.
+  # Rows are written to `<dir>/referer-YYYY-MM-DD.jsonl` (UTC daily
+  # rotation), fed to a dedicated `/api/logs/referers/stream` SSE
+  # channel, and counted per (referrer host, served host) pair for
+  # the `/logs/referers` dashboard card.
+  #
+  # Only document navigations are eligible — a page view pulls a
+  # couple of dozen subresources, each carrying the same `Referer`
+  # header, so counting requests would inflate the figure roughly
+  # twentyfold. A referral inside the current *site* (a link
+  # between two of its own domains) is internal and is not
+  # recorded.
+  #
+  # The side-channel is always on — it is the same shape as the bot
+  # log above, and `false` was never "a slower version of the same
+  # thing": turning it off drops the whole "where did this visitor
+  # come from" dimension. The old `enabled` key is retired: a config
+  # that still carries it parses fine and logs a warning.
+  #
+  #   * `recent`     in-memory ring buffer for `/logs/referers`
+  #                  late-join replay. 0 disables replay; the
+  #                  live SSE + JSONL still work. Default 200.
+  #   * `capacity`   tokio broadcast channel capacity for the
+  #                  referer-only SSE fan-out. Default 1000.
+  #   * `dir`        output directory for `referer-YYYY-MM-DD.jsonl`.
+  #                  Created lazily on first write.
+  referer:
+    recent: 200
+    capacity: 1000
+    dir: ./logs/referers
+  # ── Tun log side-channel (issue #293) ───────────────────────────
+  # What the *tunnel* did: the requests that went through a tun
+  # (answered or not), the tunnel-layer failures with their
+  # machine-readable classification, and the tunnel nodes coming and
+  # going.
+  #
+  # Memory only — there is no `dir` key and no file is ever written.
+  # The rows live in a ring buffer and on a broadcast channel; a
+  # restart clears them.
+  #
+  #   * `recent`    in-memory ring buffer for `/logs/tun` late-join
+  #                 replay. 0 disables replay; the live SSE stream
+  #                 still works. Default 200.
+  #   * `capacity`  tokio broadcast channel capacity for the tun-only
+  #                 SSE fan-out. Default 1000.
+  tun:
+    recent: 200
+    capacity: 1000
+  # ── Traffic side-channel (in-memory, no persistence) ──────────────
+  # The gateway counts requests per host / path / status in memory and
+  # feeds the `/traffic` admin page.
+  #   * `enabled`  master switch. `false` does not spawn the
+  #                aggregator thread and the proxy hot path stops
+  #                feeding it. Default true.
+  traffic:
+    enabled: true

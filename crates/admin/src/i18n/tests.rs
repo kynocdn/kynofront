@@ -103,11 +103,7 @@ fn the_chinese_catalog_wins_over_the_english_one() {
 fn operator_labels_distinguish_the_local_overview_from_fleet_management() {
     for (key, english, chinese) in [
         ("nav.dashboard", "Overview", "概览"),
-        (
-            "settings.tab.dashboard",
-            "KynoCDN Console",
-            "KynoCDN 控制台",
-        ),
+        ("settings.tab.dashboard", "KynoDash", "KynoDash"),
         ("settings.origin_guard", "Origin protection", "源站防护"),
         ("sites.form.origin_guard", "Origin protection", "源站防护"),
         (
@@ -126,34 +122,16 @@ fn operator_labels_distinguish_the_local_overview_from_fleet_management() {
     }
 }
 
-/// The console panel says "KynoCDN Console" — every string of it
+/// The console panel says "KynoDash" in both languages
 /// (issue #423, R2).
 ///
-/// The old product name is gone from the panel: a value that still
-/// carried it would tell the operator that two products manage this
-/// node.
+/// Product names are not translated; the tab title carries the product
+/// name in every language.
 #[test]
-fn the_console_panel_names_the_kynocdn_console() {
-    for lang in Lang::ALL {
-        for (key, value) in catalog_for(lang) {
-            if !key.starts_with("settings.dashboard.") {
-                continue;
-            }
-            assert!(
-                !value.contains("Dashboard") && !value.contains("仪表盘"),
-                "the {lang:?} value of {key} still carries the old product name: {value:?}"
-            );
-        }
-    }
-    // The tab carries the product name too.
-    assert_eq!(
-        Lang::En.t("settings.tab.dashboard").as_ref(),
-        "KynoCDN Console"
-    );
-    assert_eq!(
-        Lang::ZhCn.t("settings.tab.dashboard").as_ref(),
-        "KynoCDN 控制台"
-    );
+fn the_console_panel_names_kyno_dash() {
+    // The tab carries the product name.
+    assert_eq!(Lang::En.t("settings.tab.dashboard").as_ref(), "KynoDash");
+    assert_eq!(Lang::ZhCn.t("settings.tab.dashboard").as_ref(), "KynoDash");
 }
 
 /// The retired runtime-mode strings are gone (issue #423, R3).
@@ -202,15 +180,15 @@ fn lang_cookie_roundtrip() {
     let cookie = make_lang_cookie(Lang::ZhCn);
     assert_eq!(
         cookie,
-        "pangolin_lang=zh-CN; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000"
+        "kynofront_lang=zh-CN; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000"
     );
     assert_eq!(parse_lang_cookie(Some(&cookie)), Some(Lang::ZhCn));
     assert_eq!(
-        parse_lang_cookie(Some("pangolin_session=abc; pangolin_lang=en")),
+        parse_lang_cookie(Some("kynofront_session=abc; kynofront_lang=en")),
         Some(Lang::En)
     );
     // A cookie with an unknown value is ignored, not fatal.
-    assert_eq!(parse_lang_cookie(Some("pangolin_lang=xx")), None);
+    assert_eq!(parse_lang_cookie(Some("kynofront_lang=xx")), None);
     assert_eq!(parse_lang_cookie(None), None);
     assert_eq!(parse_lang_cookie(Some("other=1")), None);
 }

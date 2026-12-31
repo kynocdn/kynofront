@@ -6,21 +6,21 @@
 //! entire response body in memory via
 //! `encode_http_response(HttpResponse { body: Vec<u8>, ... })`
 //! and reads `Content-Length` / `Transfer-Encoding: chunked` to
-//! completion before the ngx side can write a single byte to
+//! completion before the front side can write a single byte to
 //! the client. For an SSE stream (`Content-Type:
 //! text/event-stream`, infinite chunked response), the body
 //! never ends, so the buffering path deadlocks.
 //!
-//! Fix: ngx detects SSE (via `is_streaming_request` in
-//! `pangolin-core::proxy`) and sets `is_streaming: true` on the
+//! Fix: front detects SSE (via `is_streaming_request` in
+//! `kyno-core::proxy`) and sets `is_streaming: true` on the
 //! the tunnel's `CONNECT` instruction. The tun side connects to
 //! the backend
 //! over plain TCP, sends the request bytes, and uses
 //! `tokio::io::copy_bidirectional` to relay bytes as they
 //! arrive — the same pattern as `pump_ws_relay` for WebSocket.
 //!
-//! These tests exercise that path end-to-end: real `pangolin-ngx`
-//! + real `pangolin-tun` binaries + a mock SSE backend.
+//! These tests exercise that path end-to-end: real `kyno-front`
+//! + real `kyno-tun` binaries + a mock SSE backend.
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
-use crate::harness::{NgxProcess, TunProcess, init_pangolin_db};
+use crate::harness::{FrontProcess, TunProcess, init_kynofront_db};
 
 // ---------------------------------------------------------------------------
 // DB seed helpers (copied from real_e2e to keep sse_e2e self-contained;
@@ -63,7 +63,7 @@ fn seed_tun(conn: &Connection, name: &str, enabled: bool) {
     // with (issue #39), so the seeded hash is byte-identical by
     // construction — not by a second implementation of the same
     // algorithm that has to be kept in step with it.
-    let hash = pangolin_core::db::sha256_hex("test-token");
+    let hash = kyno_core::db::sha256_hex("test-token");
     conn.execute(
         "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at, expires_at)
          VALUES (?1, 'test-token', ?2, ?3, 0, ?4, ?4, NULL)",
@@ -353,7 +353,7 @@ pub(crate) async fn raw_sse_request(
          Host: {host}\r\n\
          Connection: close\r\n\
          Accept: text/event-stream\r\n\
-         User-Agent: pangolin-e2e-sse\r\n\
+         User-Agent: kynofront-e2e-sse\r\n\
          \r\n"
     );
     stream.write_all(req.as_bytes()).await.expect("write req");
@@ -419,7 +419,7 @@ pub(crate) async fn raw_sse_request(
 /// budget.
 ///
 /// Post-fix behavior: `is_streaming_request` matches the
-/// `Accept: text/event-stream` header, ngx sets
+/// `Accept: text/event-stream` header, front sets
 /// the request is marked as a stream, and the bytes are relayed
 /// through the tunnel as they arrive — the tunnel is a splice, so
 /// the response is never buffered on either side.
@@ -428,8 +428,8 @@ async fn real_e2e_tunnel_sse_streams_through() {
     let backend = SseBackend::start(3, Duration::from_millis(50)).await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse", true);
         seed_site(&conn, "sse-site", &format!("sse:http://{backend_addr}"));
@@ -437,9 +437,9 @@ async fn real_e2e_tunnel_sse_streams_through() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "sse", "test-token").await;
+    let _tun = TunProcess::start(&front, "sse", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // The whole interaction must complete in well under the
     // pre-fix deadlock time (5 s read timeout in the raw
@@ -452,8 +452,8 @@ async fn real_e2e_tunnel_sse_streams_through() {
         status,
         200,
         "SSE request must return 200 through tunnel, got {status}. \
-         headers={headers:?}\nbody={body:?}\nngx log:\n{}",
-        ngx.log_string()
+         headers={headers:?}\nbody={body:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         headers
@@ -469,8 +469,8 @@ async fn real_e2e_tunnel_sse_streams_through() {
         let expected = format!("data: event {i}");
         assert!(
             body.contains(&expected),
-            "SSE body missing event {i}, got: {body:?}\nngx log:\n{}",
-            ngx.log_string()
+            "SSE body missing event {i}, got: {body:?}\nfront log:\n{}",
+            front.log_string()
         );
     }
 
@@ -482,8 +482,8 @@ async fn real_e2e_tunnel_sse_streams_through() {
         backend.seen_request().await,
         "SSE backend never received the request — the request \
          was either dropped or routed through the wrong path. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
 }
 
@@ -502,7 +502,7 @@ async fn real_e2e_tunnel_sse_streams_through() {
 ///    accepts numeric `IP:PORT` strings. A hostname like
 ///    `localhost:8888` or `xiajie.internal:8080` failed
 ///    immediately, the tun sent a synth-502 into the yamux
-///    stream, and ngx surfaced a 502 Bad Gateway to the client.
+///    stream, and front surfaced a 502 Bad Gateway to the client.
 ///    Fix: replace with `tokio::net::lookup_host(authority)`,
 ///    which performs a real DNS lookup. The same fix is now in
 ///    the WebSocket relay path.
@@ -516,7 +516,7 @@ async fn real_e2e_tunnel_sse_streams_through() {
 ///    v6. A backend that only listens on v4 (the common case
 ///    — our `SseBackend` binds to `127.0.0.1:0`) would refuse
 ///    the v6 connect, the tun returned `Err` and dropped the
-///    yamux stream, and ngx saw a 502 with "connection reset"
+///    yamux stream, and front saw a 502 with "connection reset"
 ///    in the log. The CI Linux runner ("Pebble") caught this
 ///    flakey behavior; macOS local runs were unaffected. Fix:
 ///    iterate the full set of addresses returned by
@@ -528,15 +528,15 @@ async fn real_e2e_tunnel_sse_streams_through() {
 ///
 /// The flow:
 ///
-/// 1. Boot `pangolin-ngx` + `pangolin-tun` against an
+/// 1. Boot `kyno-front` + `kyno-tun` against an
 ///    [`ObservableSseBackend`] that emits events forever and
 ///    records when its peer closes the TCP connection.
-/// 2. Open a raw TCP client to ngx, send `GET /events` with
+/// 2. Open a raw TCP client to front, send `GET /events` with
 ///    `Accept: text/event-stream`, read the response head and
 ///    the first event to confirm the stream is live.
 /// 3. Drop the client side. This triggers
 ///    `session.write_response_body` error → `break` out of
-///    the ngx body loop → `yamux_stream` drops → yamux sends
+///    the front body loop → `yamux_stream` drops → yamux sends
 ///    RST to the tun → tun's `tokio::io::copy` errors → tun
 ///    calls `backend.shutdown()` (the fix under test).
 /// 4. Poll the backend's `peer_closed_at` for up to 2 s.
@@ -551,7 +551,7 @@ async fn real_e2e_tunnel_sse_streams_through() {
 /// jitter on a loaded CI runner) but well below the
 /// pre-fix OS timeout, so the test distinguishes clearly.
 /// The ceiling is sized for the propagation chain
-/// `client drop → ngx body-loop break → yamux Drop-RST →
+/// `client drop → front body-loop break → yamux Drop-RST →
 /// tun next-write error → tun `backend.shutdown()` (FIN) →
 /// kernel FIN → backend watchdog read returns Ok(0) →
 /// stamp peer_closed_at`.
@@ -560,8 +560,8 @@ async fn real_e2e_tunnel_sse_client_disconnect_propagates_to_backend() {
     let backend = ObservableSseBackend::start(Duration::from_millis(50)).await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse", true);
         seed_site(&conn, "sse-site", &format!("sse:http://{backend_addr}"));
@@ -569,21 +569,21 @@ async fn real_e2e_tunnel_sse_client_disconnect_propagates_to_backend() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "sse", "test-token").await;
+    let _tun = TunProcess::start(&front, "sse", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Open a raw TCP client and send an SSE GET. We do **not**
     // use `raw_sse_request` here because that helper reads
     // until EOF — we need to drop the client mid-stream.
     let mut client = tokio::net::TcpStream::connect(&addr)
         .await
-        .expect("connect to ngx");
+        .expect("connect to front");
     let req = "GET /events HTTP/1.1\r\n\
                Host: sse.test\r\n\
                Connection: close\r\n\
                Accept: text/event-stream\r\n\
-               User-Agent: pangolin-e2e-sse-disconnect\r\n\
+               User-Agent: kynofront-e2e-sse-disconnect\r\n\
                \r\n";
     client.write_all(req.as_bytes()).await.expect("write req");
     client.flush().await.expect("flush req");
@@ -596,10 +596,10 @@ async fn real_e2e_tunnel_sse_client_disconnect_propagates_to_backend() {
     loop {
         match tokio::time::timeout(Duration::from_secs(3), client.read(&mut tmp)).await {
             Ok(Ok(0)) => panic!(
-                "ngx closed before any bytes arrived; \
-                 backend seen_request={}, ngx log:\n{}\n\ntun log:\n{}",
+                "front closed before any bytes arrived; \
+                 backend seen_request={}, front log:\n{}\n\ntun log:\n{}",
                 backend.seen_request().await,
-                ngx.log_string(),
+                front.log_string(),
                 _tun.log_string()
             ),
             Ok(Ok(_)) => {
@@ -609,16 +609,16 @@ async fn real_e2e_tunnel_sse_client_disconnect_propagates_to_backend() {
                 }
             }
             Ok(Err(e)) => panic!(
-                "read error: {e}; backend seen_request={}, ngx log:\n{}\n\ntun log:\n{}",
+                "read error: {e}; backend seen_request={}, front log:\n{}\n\ntun log:\n{}",
                 backend.seen_request().await,
-                ngx.log_string(),
+                front.log_string(),
                 _tun.log_string()
             ),
             Err(_) => panic!(
-                "read head+event-0 timeout (3s); backend seen_request={}, partial={:?}\nngx log:\n{}\n\ntun log:\n{}",
+                "read head+event-0 timeout (3s); backend seen_request={}, partial={:?}\nfront log:\n{}\n\ntun log:\n{}",
                 backend.seen_request().await,
                 String::from_utf8_lossy(&buf),
-                ngx.log_string(),
+                front.log_string(),
                 _tun.log_string()
             ),
         }
@@ -641,8 +641,8 @@ async fn real_e2e_tunnel_sse_client_disconnect_propagates_to_backend() {
         panic!(
             "backend TCP never closed within 2s after client drop. \
              This means the tun did not call backend.shutdown() — see \
-             docs/design/sse-reconnect.md. ngx log:\n{}\n\ntun log:\n{}",
-            ngx.log_string(),
+             docs/design/sse-reconnect.md. front log:\n{}\n\ntun log:\n{}",
+            front.log_string(),
             _tun.log_string()
         )
     });
@@ -652,8 +652,8 @@ async fn real_e2e_tunnel_sse_client_disconnect_propagates_to_backend() {
         elapsed < Duration::from_secs(2),
         "backend TCP took {elapsed:?} to close after client drop \
          (expected < 2s). Pre-fix behaviour was 60–120 s \
-         (OS FIN timeout). ngx log:\n{}\n\ntun log:\n{}",
-        ngx.log_string(),
+         (OS FIN timeout). front log:\n{}\n\ntun log:\n{}",
+        front.log_string(),
         _tun.log_string()
     );
     eprintln!(
@@ -685,8 +685,8 @@ async fn real_e2e_tunnel_sse_hostname_backend() {
     // This is the key difference that triggered the SocketAddr::parse bug.
     let backend_url = format!("localhost:{}", backend_port);
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse-hostname", true);
         seed_site(
@@ -698,9 +698,9 @@ async fn real_e2e_tunnel_sse_hostname_backend() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "sse-hostname", "test-token").await;
+    let _tun = TunProcess::start(&front, "sse-hostname", "test-token").await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Must complete well within pre-fix deadlock time.
     let (status, headers, body) = raw_sse_request(
@@ -715,8 +715,8 @@ async fn real_e2e_tunnel_sse_hostname_backend() {
         status,
         200,
         "SSE with hostname backend must return 200 (pre-fix would 502). \
-         headers={headers:?}\nbody={body:?}\nngx log:\n{}",
-        ngx.log_string()
+         headers={headers:?}\nbody={body:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         headers
@@ -728,15 +728,15 @@ async fn real_e2e_tunnel_sse_hostname_backend() {
         let expected = format!("data: event {i}");
         assert!(
             body.contains(&expected),
-            "SSE body missing event {i}, got: {body:?}\nngx log:\n{}",
-            ngx.log_string()
+            "SSE body missing event {i}, got: {body:?}\nfront log:\n{}",
+            front.log_string()
         );
     }
     assert!(
         backend.seen_request().await,
         "SSE backend never received a request through the hostname backend. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
 }
 
@@ -770,8 +770,8 @@ async fn real_e2e_tunnel_sse_incremental_delivery() {
     let backend = SseBackend::start(3, Duration::from_millis(200)).await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse-incr", true);
         seed_site(
@@ -783,8 +783,8 @@ async fn real_e2e_tunnel_sse_incremental_delivery() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "sse-incr", "test-token").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let _tun = TunProcess::start(&front, "sse-incr", "test-token").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Read raw bytes and timestamp each occurrence of a `data:`
     // line. With a 200 ms cadence and 3 events, the buffered
@@ -911,7 +911,7 @@ async fn real_e2e_tunnel_sse_incremental_delivery() {
 /// Browsers and many SSE clients send `Accept: */*` first and
 /// `Accept: text/event-stream` as a second header (this is
 /// permitted by RFC 7230 §3.2.2 — same name, multiple values).
-/// The ngx-side detection must iterate all values; if it
+/// The front-side detection must iterate all values; if it
 /// only looks at the first Accept via `.get()` (which is the
 /// pre-fix bug the code-review pass caught), this request would
 /// fall through to the buffering path and the test would time
@@ -921,8 +921,8 @@ async fn real_e2e_tunnel_sse_multi_value_accept_header() {
     let backend = SseBackend::start(2, Duration::from_millis(50)).await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse-multi", true);
         seed_site(
@@ -934,8 +934,8 @@ async fn real_e2e_tunnel_sse_multi_value_accept_header() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "sse-multi", "test-token").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let _tun = TunProcess::start(&front, "sse-multi", "test-token").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     // Send TWO separate Accept headers (per RFC 7230), the
     // first not matching the SSE pattern. The detection must
@@ -1001,8 +1001,8 @@ async fn real_e2e_tunnel_sse_multi_value_accept_header() {
     for i in 0..2 {
         assert!(
             body_str.contains(&format!("data: event {i}")),
-            "missing event {i}: body={body_str:?}\nngx log:\n{}",
-            ngx.log_string()
+            "missing event {i}: body={body_str:?}\nfront log:\n{}",
+            front.log_string()
         );
     }
 }
@@ -1076,8 +1076,8 @@ async fn real_e2e_tunnel_sse_preserves_keepalive_comments() {
     }
 
     let (backend_addr, handle) = start_keepalive_backend().await;
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_tun(&conn, "sse-keepalive", true);
         seed_site(
@@ -1089,8 +1089,8 @@ async fn real_e2e_tunnel_sse_preserves_keepalive_comments() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "sse-keepalive", "test-token").await;
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let _tun = TunProcess::start(&front, "sse-keepalive", "test-token").await;
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let (status, headers, body) = raw_sse_request(
         &addr,
@@ -1120,13 +1120,13 @@ async fn real_e2e_tunnel_sse_preserves_keepalive_comments() {
     handle.abort();
 }
 
-/// **`is_streaming_request` detection unit test (pangolin-core).**
+/// **`is_streaming_request` detection unit test (kyno-core).**
 ///
 /// Verifies the heuristics directly without spawning binaries.
 #[test]
 fn is_streaming_request_detects_text_event_stream() {
-    use pangolin_core::is_streaming_request;
-    use pangolin_core::proxy::HttpRequest;
+    use kyno_core::is_streaming_request;
+    use kyno_core::proxy::HttpRequest;
 
     let mk = |accept: &str| HttpRequest {
         method: "GET".into(),
@@ -1174,8 +1174,8 @@ async fn real_e2e_direct_sse_streams_through() {
     // NOTE: backend is `http://...` (no `tunname:` prefix).
     // The site therefore has `tun_name.is_empty() == true`,
     // and SSE must take the direct path.
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // No `seed_tun` call — there is no tun for this site.
         seed_site(&conn, "sse-direct-site", &format!("http://{backend_addr}"));
@@ -1184,7 +1184,7 @@ async fn real_e2e_direct_sse_streams_through() {
     .await;
 
     // No `TunProcess::start` — there is no tun.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let (status, headers, body) =
         raw_sse_request(&addr, "sse-direct.test", "/events", Duration::from_secs(2)).await;
@@ -1195,8 +1195,8 @@ async fn real_e2e_direct_sse_streams_through() {
         200,
         "SSE request must stream through direct (non-tunnel) \
          backend, got {status}. headers={headers:?}\nbody={body:?}\
-         \nngx log:\n{}",
-        ngx.log_string()
+         \nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         headers
@@ -1208,15 +1208,15 @@ async fn real_e2e_direct_sse_streams_through() {
         let expected = format!("data: event {i}");
         assert!(
             body.contains(&expected),
-            "SSE body missing event {i}, got: {body:?}\nngx log:\n{}",
-            ngx.log_string()
+            "SSE body missing event {i}, got: {body:?}\nfront log:\n{}",
+            front.log_string()
         );
     }
     assert!(
         backend.seen_request().await,
         "SSE direct backend never received the request — the \
-         request was either dropped or short-circuited. ngx log:\n{}",
-        ngx.log_string()
+         request was either dropped or short-circuited. front log:\n{}",
+        front.log_string()
     );
 }
 
@@ -1228,7 +1228,7 @@ async fn real_e2e_direct_sse_streams_through() {
 /// to pingora's `tokio::try_join!` model
 /// (`pingora-proxy/src/proxy_h1.rs:106-115`), which is supposed
 /// to drop the upstream on client disconnect without any
-/// pangolin-side code change. This test **locks that contract**:
+/// kynofront-side code change. This test **locks that contract**:
 /// if a future refactor of the direct SSE path breaks the
 /// upstream-drop behaviour, this test will fail.
 ///
@@ -1242,8 +1242,8 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
 
     // NOTE: backend URL has no `tunname:` prefix → site has
     // `tun_name.is_empty() == true` → SSE takes the direct path.
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // No `seed_tun` call.
         seed_site(&conn, "sse-direct-site", &format!("http://{backend_addr}"));
@@ -1251,16 +1251,16 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
 
     let mut client = tokio::net::TcpStream::connect(&addr)
         .await
-        .expect("connect to ngx");
+        .expect("connect to front");
     let req = "GET /events HTTP/1.1\r\n\
                Host: sse-direct.test\r\n\
                Connection: close\r\n\
                Accept: text/event-stream\r\n\
-               User-Agent: pangolin-e2e-direct-sse-disconnect\r\n\
+               User-Agent: kynofront-e2e-direct-sse-disconnect\r\n\
                \r\n";
     client.write_all(req.as_bytes()).await.expect("write req");
     client.flush().await.expect("flush req");
@@ -1271,10 +1271,10 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
     loop {
         match tokio::time::timeout(Duration::from_secs(3), client.read(&mut tmp)).await {
             Ok(Ok(0)) => panic!(
-                "ngx closed before any bytes arrived on direct path; \
-                 backend seen_request={}, ngx log:\n{}",
+                "front closed before any bytes arrived on direct path; \
+                 backend seen_request={}, front log:\n{}",
                 backend.seen_request().await,
-                ngx.log_string()
+                front.log_string()
             ),
             Ok(Ok(_)) => {
                 buf.push(tmp[0]);
@@ -1283,15 +1283,15 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
                 }
             }
             Ok(Err(e)) => panic!(
-                "direct-path read error: {e}; backend seen_request={}, ngx log:\n{}",
+                "direct-path read error: {e}; backend seen_request={}, front log:\n{}",
                 backend.seen_request().await,
-                ngx.log_string()
+                front.log_string()
             ),
             Err(_) => panic!(
-                "direct-path read head+event-0 timeout (3s); backend seen_request={}, partial={:?}\nngx log:\n{}",
+                "direct-path read head+event-0 timeout (3s); backend seen_request={}, partial={:?}\nfront log:\n{}",
                 backend.seen_request().await,
                 String::from_utf8_lossy(&buf),
-                ngx.log_string()
+                front.log_string()
             ),
         }
     }
@@ -1311,8 +1311,8 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
         panic!(
             "direct-path backend TCP never closed within 2s after client drop. \
              This means pingora's upstream-drop behaviour was broken — see \
-             docs/design/sse-reconnect.md (Direct path note). ngx log:\n{}",
-            ngx.log_string()
+             docs/design/sse-reconnect.md (Direct path note). front log:\n{}",
+            front.log_string()
         )
     });
 
@@ -1321,8 +1321,8 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
         elapsed < Duration::from_secs(1),
         "direct-path backend TCP took {elapsed:?} to close after client drop \
          (expected < 1s). Pre-#85 this scenario was untestable (501 short-circuit). \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
     eprintln!(
         "real_e2e_direct_sse_client_disconnect_propagates_to_backend: \
@@ -1334,7 +1334,7 @@ async fn real_e2e_direct_sse_client_disconnect_propagates_to_backend() {
 ///
 /// Mirrors the Https case from the screenshot: `dev.yaitoo.cn`
 /// is a direct `http://127.0.0.1:8080` backend, and the browser
-/// was hitting `https://dev.yaitoo.cn/sse` (H1 to ngx, H1 to
+/// was hitting `https://dev.yaitoo.cn/sse` (H1 to front, H1 to
 /// the local backend). The 501 came from the tun-only
 /// short-circuit, not from TLS. This test exercises the same
 /// routing decision with a *plain HTTP* local backend but under
@@ -1346,8 +1346,8 @@ async fn real_e2e_direct_sse_via_https_edge() {
     let backend = SseBackend::start(2, Duration::from_millis(50)).await;
     let backend_addr = backend.addr().to_string();
 
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // Direct Https backend (the dev.yaitoo.cn shape).
         seed_site(&conn, "sse-https-site", &format!("https://{backend_addr}"));
@@ -1368,7 +1368,7 @@ async fn real_e2e_direct_sse_via_https_edge() {
     // 200 would mean we accidentally hit the mock backend
     // without doing TLS, which would be a test fixture
     // problem, not a real production outcome.
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, headers, body) =
         raw_sse_request(&addr, "sse-https.test", "/events", Duration::from_secs(3)).await;
 
@@ -1377,8 +1377,8 @@ async fn real_e2e_direct_sse_via_https_edge() {
         501,
         "SSE on direct Https must NOT 501 (regression of the \
          tunnel-only short-circuit). got {status}. \
-         headers={headers:?}\nbody={body:?}\nngx log:\n{}",
-        ngx.log_string()
+         headers={headers:?}\nbody={body:?}\nfront log:\n{}",
+        front.log_string()
     );
     // The TLS handshake will fail (the local mock backend is
     // H1), so the expected status is in the 5xx range (502
@@ -1386,8 +1386,8 @@ async fn real_e2e_direct_sse_via_https_edge() {
     assert!(
         status >= 500,
         "expected a 5xx from the TLS handshake failure, got \
-         {status}. headers={headers:?}\nbody={body:?}\nngx log:\n{}",
-        ngx.log_string()
+         {status}. headers={headers:?}\nbody={body:?}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -1408,16 +1408,16 @@ async fn real_e2e_direct_sse_via_https_edge() {
 /// opens the file.
 #[tokio::test]
 async fn real_e2e_file_sse_returns_415_with_json_body() {
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         // `file://` backend (no tun).
-        seed_site(&conn, "sse-file-site", "file:///tmp/pangolin-test-docroot");
+        seed_site(&conn, "sse-file-site", "file:///tmp/kynofront-test-docroot");
         seed_domain(&conn, "sse-file.test", "sse-file-site");
     })
     .await;
 
-    let addr = format!("127.0.0.1:{}", ngx.http_port);
+    let addr = format!("127.0.0.1:{}", front.http_port);
     let (status, headers, body) =
         raw_sse_request(&addr, "sse-file.test", "/anything", Duration::from_secs(2)).await;
 
@@ -1426,8 +1426,8 @@ async fn real_e2e_file_sse_returns_415_with_json_body() {
         status,
         415,
         "SSE on file:// must be 415 Unsupported Media Type, \
-         got {status}. headers={headers:?}\nbody={body:?}\nngx log:\n{}",
-        ngx.log_string()
+         got {status}. headers={headers:?}\nbody={body:?}\nfront log:\n{}",
+        front.log_string()
     );
     let lower_headers = headers.to_ascii_lowercase();
     assert!(
@@ -1450,13 +1450,13 @@ async fn real_e2e_file_sse_returns_415_with_json_body() {
 /// Regression test for the Ctrl-C latency report from the
 /// user. Pre-fix, the SSE access-log handler's broadcast loop
 /// awaited `rx.recv()` indefinitely; an idle SSE client
-/// connected during a SIGINT would keep the `pangolin-http`
+/// connected during a SIGINT would keep the `kynofront-http`
 /// runtime pinned for pingora's full
 /// `graceful_shutdown_timeout_seconds` (5 s) before the runtime
 /// could be torn down — the operator-facing shutdown latency
 /// jumped to `grace_period + graceful_shutdown_timeout` (≈10 s)
 /// instead of `grace_period` alone (≈5 s). Visible in the log
-/// as `Waiting for service runtime pangolin-http to exit`.
+/// as `Waiting for service runtime kynofront-http to exit`.
 ///
 /// Post-fix the handler `select!`s on
 /// `pingora::server::ShutdownWatch::changed()` inside the
@@ -1467,9 +1467,9 @@ async fn real_e2e_file_sse_returns_415_with_json_body() {
 /// pingora dance + 500 ms scheduler slack). The pre-fix
 /// behaviour would be `5+ s` and would fail this test.
 ///
-/// ## Why we take `ngx.child` out of the harness
+/// ## Why we take `front.child` out of the harness
 ///
-/// `NgxProcess::drop` sends `SIGTERM` then `SIGKILL` if the
+/// `FrontProcess::drop` sends `SIGTERM` then `SIGKILL` if the
 /// child is still alive. We want this test to observe the
 /// **SIGINT** shutdown path end-to-end (the child needs to be
 /// allowed to drain gracefully, not yanked out of the
@@ -1480,14 +1480,14 @@ async fn real_e2e_file_sse_returns_415_with_json_body() {
 /// eventually clean it up.
 #[tokio::test]
 async fn real_e2e_sse_drops_connection_promptly_on_sigint() {
-    let mut ngx = NgxProcess::start(|db_path| {
-        init_pangolin_db(db_path);
+    let mut front = FrontProcess::start(|db_path| {
+        init_kynofront_db(db_path);
     })
     .await;
 
     // 0) Authenticate against the admin port to get a session
     //    cookie. `/api/logs/stream` is admin-only.
-    let admin_base = format!("http://127.0.0.1:{}", ngx.admin_port);
+    let admin_base = format!("http://127.0.0.1:{}", front.admin_port);
     let raw_client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1507,21 +1507,21 @@ async fn real_e2e_sse_drops_connection_promptly_on_sigint() {
         .find_map(|v| {
             v.split(';').next().and_then(|kv| {
                 let kv = kv.trim();
-                if kv.starts_with("pangolin_session=") {
+                if kv.starts_with("kynofront_session=") {
                     Some(kv.to_string())
                 } else {
                     None
                 }
             })
         })
-        .expect("login response must Set-Cookie pangolin_session=");
+        .expect("login response must Set-Cookie kynofront_session=");
 
     // 1) Open the SSE connection and confirm the handshake
     //    (200 OK + text/event-stream). We deliberately do NOT
     //    trigger any access-log entries before SIGINT — an idle
     //    SSE client is the worst case for the pre-fix bug,
     //    because the broadcast loop has no entry to wake on.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let mut sse_stream = tokio::net::TcpStream::connect(&sse_addr)
         .await
         .expect("connect admin port");
@@ -1530,7 +1530,7 @@ async fn real_e2e_sse_drops_connection_promptly_on_sigint() {
          Host: 127.0.0.1\r\n\
          Accept: text/event-stream\r\n\
          Connection: close\r\n\
-         User-Agent: pangolin-sse-shutdown-e2e\r\n\
+         User-Agent: kynofront-sse-shutdown-e2e\r\n\
          Cookie: {session_cookie}\r\n\
          \r\n"
     );
@@ -1573,7 +1573,7 @@ async fn real_e2e_sse_drops_connection_promptly_on_sigint() {
 
     // 2) Take the child out of the harness so the harness Drop
     //    does not race our SIGINT with its own SIGTERM+SIGKILL.
-    let mut child = ngx.child.take().expect("child process handle");
+    let mut child = front.child.take().expect("child process handle");
     let pid = child.id().expect("child pid") as i32;
 
     // 3) Send SIGINT and time the response. We expect the
@@ -1620,10 +1620,10 @@ async fn real_e2e_sse_drops_connection_promptly_on_sigint() {
          (took >{elapsed:?}). This is the pre-fix behaviour: the \
          broadcast loop is not racing the ShutdownWatch and the \
          runtime is pinned until graceful_shutdown_timeout expires. \
-         The fix lives in crates/ngx/src/sse.rs::handle_access_log_stream \
+         The fix lives in crates/front/src/sse.rs::handle_access_log_stream \
          (the `select!` on `shutdown.changed()`). \
-         body so far: {body_buf:?}\nngx log:\n{}",
-        ngx.log_string()
+         body so far: {body_buf:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         elapsed < Duration::from_millis(1500),
@@ -1644,9 +1644,9 @@ async fn real_e2e_sse_drops_connection_promptly_on_sigint() {
                 if Instant::now() >= drain_deadline {
                     let _ = child.start_kill();
                     panic!(
-                        "ngx child did not exit within 12 s of SIGINT; \
+                        "front child did not exit within 12 s of SIGINT; \
                          killing it. ng x log:\n{}",
-                        ngx.log_string()
+                        front.log_string()
                     );
                 }
                 std::thread::sleep(Duration::from_millis(50));

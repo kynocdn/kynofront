@@ -9,12 +9,12 @@
 
 - name: Check the remote tun.yml exists (PLAY_TUN_CONFIG=skip)
   # `PLAY_TUN_CONFIG=skip` keeps the operator's own
-  # `/usr/local/pangolin/tun.yml`, which is then the tun's only
+  # `/usr/local/kynofront/tun.yml`, which is then the tun's only
   # configuration source — the unit has no EnvironmentFile. A missing
-  # file would leave `pangolin-tun` crash-looping, so the play fails
+  # file would leave `kyno-tun` crash-looping, so the play fails
   # here, before anything on the host is touched.
   ansible.builtin.stat:
-    path: /usr/local/pangolin/tun.yml
+    path: /usr/local/kynofront/tun.yml
   register: tun_remote_config
   when: not (tun_config_upload | bool)
 
@@ -22,14 +22,14 @@
   ansible.builtin.assert:
     that: tun_remote_config.stat.exists
     fail_msg: >-
-      PLAY_TUN_CONFIG=skip but /usr/local/pangolin/tun.yml is missing on
+      PLAY_TUN_CONFIG=skip but /usr/local/kynofront/tun.yml is missing on
       {{ inventory_hostname }} — run `make play-tun` (PLAY_TUN_CONFIG=deploy)
       once to create it.
   when: not (tun_config_upload | bool)
 
-- name: Check if pangolin user exists
-  # The pangolin user is shared with the ngx role. On a host that
-  # already runs ngx, that user is held by the `pangolin-ngx`
+- name: Check if kynofront user exists
+  # The kynofront user is shared with the front role. On a host that
+  # already runs front, that user is held by the `kyno-front`
   # process — calling `usermod` against it (e.g. to align home or
   # shell) would fail. So we only create it if it's missing, and we
   # do not try to align any attributes; the systemd unit's `User=`
@@ -37,7 +37,7 @@
   # execution, the passwd fields are irrelevant.
   ansible.builtin.getent:
     database: passwd
-    key: pangolin
+    key: kynofront
   # `getent` returns success even when the key is missing — the
   # only signal is `ansible_facts.getent_passwd` not containing
   # the user. `failed_when: false` is kept so a transport error
@@ -46,35 +46,35 @@
   failed_when: false
   changed_when: false
 
-- name: Create pangolin user (only if absent)
+- name: Create kynofront user (only if absent)
   become: true
   user:
-    name: pangolin
+    name: kynofront
     state: present
     system: yes
-  when: "'pangolin' not in (ansible_facts.getent_passwd | default({}))"
+  when: "'kynofront' not in (ansible_facts.getent_passwd | default({}))"
 
 - name: Create workdir
   become: true
   file:
-    path: /usr/local/pangolin
+    path: /usr/local/kynofront
     state: directory
-    owner: pangolin
-    group: pangolin
+    owner: kynofront
+    group: kynofront
     mode: 0755
 
 - name: Backup existing tun binary to .bak
   ansible.builtin.include_tasks: ../../common/tasks/backup-rolling-binary.yml
   vars:
-    binary_name: pangolin-tun
+    binary_name: kyno-tun
 
 - name: Upload tun binary
   become: true
   copy:
-    src: "{{ playbook_dir }}/../../build/output/pangolin-tun"
-    dest: /usr/local/pangolin/pangolin-tun
-    owner: pangolin
-    group: pangolin
+    src: "{{ playbook_dir }}/../../build/output/kyno-tun"
+    dest: /usr/local/kynofront/kyno-tun
+    owner: kynofront
+    group: kynofront
     mode: 0755
   notify: restart tun
 
@@ -82,9 +82,9 @@
   become: true
   template:
     src: tun.yml.j2
-    dest: /usr/local/pangolin/tun.yml
-    owner: pangolin
-    group: pangolin
+    dest: /usr/local/kynofront/tun.yml
+    owner: kynofront
+    group: kynofront
     mode: 0600
   notify: restart tun
   when: tun_config_upload | bool
@@ -93,7 +93,7 @@
   become: true
   copy:
     src: tun.service
-    dest: /etc/systemd/system/pangolin-tun.service
+    dest: /etc/systemd/system/kyno-tun.service
   notify:
     - reload systemd
     - restart tun
@@ -105,6 +105,6 @@
   # intentionally has no `state:` so an idempotent no-op deploy
   # doesn't silently start a service the operator left down.
   ansible.builtin.systemd:
-    name: pangolin-tun
+    name: kyno-tun
     enabled: true
     masked: no

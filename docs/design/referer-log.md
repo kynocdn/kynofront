@@ -4,7 +4,7 @@ Referral logs record **inbound external referrals**: top-level page loads
 referred by a site other than the one serving the page. Operators can use
 them to identify referring sites and measure how much traffic they send.
 
-Pangolin writes referral events to daily JSONL files, streams them over
+KynoFront writes referral events to daily JSONL files, streams them over
 a dedicated SSE endpoint, and counts them by referrer and destination
 host. The referral log runs independently of the access and bot logs.
 
@@ -37,7 +37,7 @@ For the corresponding config keys, see
 | ---- | ------- |
 | **Site** | A row in the `sites` table, identified by its `name`. A site owns one or more domains. |
 | **Current site** | The site that owns the `Host` of the request being served. |
-| **Owning site** | The site whose configured domain set contains a host, resolved with the router's own exact-plus-wildcard semantics (`pangolin_core::index::site_of_host`). |
+| **Owning site** | The site whose configured domain set contains a host, resolved with the router's own exact-plus-wildcard semantics (`kyno_core::index::site_of_host`). |
 | **Referrer host** | The hostname from the referrer URL, lowercased and stripped of the port and user info. |
 | **External referral** | A referral from a different site, including a host that belongs to no configured site. |
 | **Internal referral** | A referral from another URL on the same site. |
@@ -47,7 +47,7 @@ For the corresponding config keys, see
 ## Flow
 
 ```
-                     proxy.rs (ngx)
+                     proxy.rs (front)
   request_filter
     ├─ capture Referer                              (one place, hot path)
     ├─ site lookup (published routing revision)  ──► site: Arc<Site>
@@ -135,7 +135,7 @@ A referer that belongs to no site of ours is external. A referer that belongs
 to the current site is internal and is not recorded.
 
 The owning site is resolved with the router's own exact-plus-wildcard
-semantics, through `pangolin_core::index::site_of_host` — the same function
+semantics, through `kyno_core::index::site_of_host` — the same function
 `lookup_site` delegates to. One resolution rule for the request-time decision
 *and* for the query-time grouping, so the two cannot drift. A hand-rolled
 suffix comparison would classify `notexample.com` as internal for
@@ -261,7 +261,7 @@ clone both to be looked up at all. The scope predicate of the top-N
 query is a property of the host, so an out-of-scope host is now skipped
 as a whole bucket instead of row by row — the result set is the same.
 
-The writer task runs under a supervisor (`pangolin_core::supervisor`), the
+The writer task runs under a supervisor (`kyno_core::supervisor`), the
 same one the bot log uses: a panic in the task restarts it instead of
 silently stopping the day's file. The supervisor's handle is the one
 `App::shutdown_referer_writer` awaits; the writer's own handle stays inside
@@ -272,7 +272,7 @@ consumer would race for it.
 ## How the writer writes
 
 The mechanism is the shared `JsonlWriter<T>`
-(`crates/pangolin-core/src/jsonl.rs`), which the bot log and the access
+(`crates/kyno-core/src/jsonl.rs`), which the bot log and the access
 log (issue #385) write their rows through as well. This section
 describes what is specific to the referer channel.
 
@@ -350,7 +350,7 @@ Five rules make that safe:
   `Cache-Control: no-store` — a reused aggregate is a stale aggregate, and
   at a 30-second cadence a cache hit would be visibly wrong.
 - **Only the fragment is swapped in.** The fragment marks its own response
-  with `X-Pangolin-Fragment`, and the page's `htmx:beforeSwap` guard skips
+  with `Kyno-Fragment`, and the page's `htmx:beforeSwap` guard skips
   the swap when the marker is missing. Without the guard an expired session
   would be worse than a stale counter: the admin redirects an
   unauthenticated request to `/login`, the browser's XHR follows that
@@ -421,7 +421,7 @@ because disabling capture removed all referral data, not just its collection
 overhead. Bot logging has also been always on since issue #117.
 
 The gateway accepts `log.referer.enabled` in YAML and logs a warning naming
-the retired key. It ignores `NGX_LOG__REFERER__ENABLED` **without** a warning.
+the retired key. It ignores `FRONT_LOG__REFERER__ENABLED` **without** a warning.
 The `recent`, `capacity`, and `dir` settings still control buffer sizes and
 file location.
 
@@ -454,12 +454,12 @@ file location.
 
 | Tier | Where | What it pins |
 | ---- | ----- | ------------ |
-| Unit (core) | `crates/pangolin-core/src/referer.rs` | Referer parsing (userinfo / port / case / non-absolute / `about:blank`), the document-navigation rule, the site-boundary rule |
-| Unit (core) | `crates/pangolin-core/src/referer_log.rs` | The JSONL wire format and its exact key set, the ring buffer's eviction, the writer's append + daily rotation, a burst of rows becoming **one** batch (the coalescing window) and a batch costing no disk barrier while the shutdown fdatasyncs once (issue #336), the history reader's filters and pagination, the statistics rollup |
-| Unit (core) | `crates/pangolin-core/src/referer_stats.rs` | Per-pair keying, hit aggregation, last-seen updates, the distinct-pair cap; the top-N query's sort order (`hits` desc → `referer_host` asc → `host` asc) and its tie-break, the scope predicate keeping a row out of the result *and* out of the summary, and the summary describing the scoped rows rather than the returned ones (issue #221) |
-| Unit (core) | `crates/pangolin-core/src/config.rs` | The `log.referer` keys, their defaults, the `NGX_LOG__REFERER__DIR` override, that the shipped `ngx.yml` parses, and that the retired `log.referer.enabled` key still parses (issue #227) |
-| Unit (core) | `crates/pangolin-core/src/app.rs` | The fan-out to all four referer sinks, the writer lifecycle, and that the retired `log.referer.enabled` key does not silence the side-channel (issue #227); the fan-out shares one allocation — the ring buffer, the writer queue and the live channel carry the same `Arc<RefererLogEntry>` (issue #335) |
-| Unit (core) | `crates/pangolin-core/src/supervisor.rs` | The restart loop a panicked writer goes through: the panic surfaces as a `JoinError`, the supervisor restarts the task, the rolling budget is spent after five restarts, a stable run resets it, and a shutdown stops the restarts (issue #219) |
+| Unit (core) | `crates/kyno-core/src/referer.rs` | Referer parsing (userinfo / port / case / non-absolute / `about:blank`), the document-navigation rule, the site-boundary rule |
+| Unit (core) | `crates/kyno-core/src/referer_log.rs` | The JSONL wire format and its exact key set, the ring buffer's eviction, the writer's append + daily rotation, a burst of rows becoming **one** batch (the coalescing window) and a batch costing no disk barrier while the shutdown fdatasyncs once (issue #336), the history reader's filters and pagination, the statistics rollup |
+| Unit (core) | `crates/kyno-core/src/referer_stats.rs` | Per-pair keying, hit aggregation, last-seen updates, the distinct-pair cap; the top-N query's sort order (`hits` desc → `referer_host` asc → `host` asc) and its tie-break, the scope predicate keeping a row out of the result *and* out of the summary, and the summary describing the scoped rows rather than the returned ones (issue #221) |
+| Unit (core) | `crates/kyno-core/src/config.rs` | The `log.referer` keys, their defaults, the `FRONT_LOG__REFERER__DIR` override, that the shipped `front.yml` parses, and that the retired `log.referer.enabled` key still parses (issue #227) |
+| Unit (core) | `crates/kyno-core/src/app.rs` | The fan-out to all four referer sinks, the writer lifecycle, and that the retired `log.referer.enabled` key does not silence the side-channel (issue #227); the fan-out shares one allocation — the ring buffer, the writer queue and the live channel carry the same `Arc<RefererLogEntry>` (issue #335) |
+| Unit (core) | `crates/kyno-core/src/supervisor.rs` | The restart loop a panicked writer goes through: the panic surfaces as a `JoinError`, the supervisor restarts the task, the rolling budget is spent after five restarts, a stable run resets it, and a shutdown stops the restarts (issue #219) |
 | Unit (admin) | `crates/admin/src/routes/logs.rs` | The three pages, the site selector, the site scoping, the date-sidebar links, the JSONL writer's status panel (issue #219); the saturation banner under the summary cards — with the dropped count and the cap — and no banner when nothing was dropped (issue #221); the polled summary fragment (issue #226): the counters it carries, the site scope it keeps, the markup it shares with the page; that the pages carry no "disabled" notice (issue #227) |
-| End-to-end | `tests/src/referer_log_e2e.rs` | A real `pangolin-ngx`: an external document navigation writes a row; an internal referral, a subresource request and a request without a referer write none; a configuration that still carries the retired `log.referer.enabled: false` records the row anyway, and the gateway's log names the retired key (issue #227) |
+| End-to-end | `tests/src/referer_log_e2e.rs` | A real `kyno-front`: an external document navigation writes a row; an internal referral, a subresource request and a request without a referer write none; a configuration that still carries the retired `log.referer.enabled: false` records the row anyway, and the gateway's log names the retired key (issue #227) |
 | End-to-end | `tests/src/admin_ui_e2e.rs` | The polled summary endpoint answers a signed-in operator with the scoped fragment, and an anonymous one with the login redirect (issue #226) |

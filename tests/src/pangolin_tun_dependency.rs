@@ -1,8 +1,8 @@
 //! Regression tests for the `pangolin-tun` dependency swap (issue #159).
 //!
 //! The tunnel's wire protocol and its client used to live in this
-//! repository — the protocol at `crates/pangolin-core/src/tunnel.rs`
-//! (plus `crates/pangolin-core/src/tunnel/`) and the client at
+//! repository — the protocol at `crates/kyno-core/src/tunnel.rs`
+//! (plus `crates/kyno-core/src/tunnel/`) and the client at
 //! `crates/tun/src/client.rs`.  They are now the published crate
 //! `pangolin-tun` on crates.io, consumed from the registry, and the
 //! in-tree copies are gone.
@@ -70,12 +70,12 @@ fn the_in_tree_tunnel_protocol_is_gone() {
     let root = repo_root();
 
     assert!(
-        !root.join("crates/pangolin-core/src/tunnel.rs").exists(),
-        "crates/pangolin-core/src/tunnel.rs must be gone — the protocol is published"
+        !root.join("crates/kyno-core/src/tunnel.rs").exists(),
+        "crates/kyno-core/src/tunnel.rs must be gone — the protocol is published"
     );
     assert!(
-        !root.join("crates/pangolin-core/src/tunnel").exists(),
-        "crates/pangolin-core/src/tunnel/ must be gone — the protocol is published"
+        !root.join("crates/kyno-core/src/tunnel").exists(),
+        "crates/kyno-core/src/tunnel/ must be gone — the protocol is published"
     );
     assert!(
         !root.join("crates/tun/src/client.rs").exists(),
@@ -127,11 +127,11 @@ fn no_crate_imports_the_in_tree_tunnel_module() {
                 .strip_prefix("pub use ")
                 .or_else(|| trimmed.strip_prefix("use "));
             let names_the_module = import.is_some_and(|rest| {
-                rest.contains("pangolin_core::tunnel") || rest.contains("pangolin_core::{tunnel")
+                rest.contains("kyno_core::tunnel") || rest.contains("kyno_core::{tunnel")
             });
             assert!(
                 !names_the_module,
-                "{}:{} still imports pangolin_core::tunnel — the protocol is published as pangolin-tun",
+                "{}:{} still imports kyno_core::tunnel — the protocol is published as pangolin-tun",
                 file.strip_prefix(&root).unwrap_or(&file).display(),
                 number + 1
             );
@@ -220,8 +220,8 @@ fn the_requirement_does_not_admit_the_buggy_release() {
 #[test]
 fn the_consumers_inherit_the_dependency() {
     for consumer in [
-        "crates/pangolin-core/Cargo.toml",
-        "crates/ngx/Cargo.toml",
+        "crates/kyno-core/Cargo.toml",
+        "crates/front/Cargo.toml",
         "crates/tun/Cargo.toml",
         "tests/Cargo.toml",
     ] {

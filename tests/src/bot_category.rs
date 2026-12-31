@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 
-use pangolin_core::bot::{BotCategory, BotCategoryStyle, NEUTRAL_CATEGORY_CLASS};
+use kyno_core::bot::{BotCategory, BotCategoryStyle, NEUTRAL_CATEGORY_CLASS};
 
 use crate::common::read_repo_file;
 
@@ -48,7 +48,7 @@ const BOTS_PAGE: &str = "crates/admin/templates/pages/logs_bots.html";
 /// would break the queries of every operator who filters on it.
 #[test]
 fn the_registry_buckets_are_the_ones_the_rows_carry() {
-    let bots = pangolin_core::bot::registry(None);
+    let bots = kyno_core::bot::registry(None);
 
     for (name, category) in [
         ("googlebot", BotCategory::SearchEngine),

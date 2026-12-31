@@ -119,7 +119,7 @@ fn a_provider_without_published_ranges_needs_manual_ranges() {
         .copied()
         .filter(|key| {
             !matches!(key, ProviderKey::Direct | ProviderKey::CustomLb)
-                && pangolin_core::provider::spec(*key).ranges.is_none()
+                && kyno_core::provider::spec(*key).ranges.is_none()
         })
         .collect();
     assert!(

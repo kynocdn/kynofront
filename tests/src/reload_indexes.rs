@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site};
-use pangolin_core::{App, CertManager, Indexes};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site};
+use kyno_core::{App, CertManager, Indexes};
 
 fn make_cert_manager(cert_dir: &Path) -> CertManager {
     CertManager::new(
@@ -35,7 +35,7 @@ fn make_test_app(dir: &tempfile::TempDir) -> Arc<App> {
     Arc::new(
         App::new(
             db_path.to_str().unwrap(),
-            pangolin_core::config::Config::default(),
+            kyno_core::config::Config::default(),
             cert_manager,
         )
         .unwrap(),
@@ -52,7 +52,7 @@ async fn reload_indexes_triggered() {
     // Initial state: no sites
     {
         let idx = app.indexes.load_full();
-        assert!(pangolin_core::index::lookup_site(&idx, "new-site.com").is_none());
+        assert!(kyno_core::index::lookup_site(&idx, "new-site.com").is_none());
     }
 
     // Insert site + domain via DB
@@ -85,7 +85,7 @@ async fn reload_indexes_triggered() {
     // Verify site is now routable by domain
     {
         let idx = app.indexes.load_full();
-        let found = pangolin_core::index::lookup_site(&idx, "new-site.example.com");
+        let found = kyno_core::index::lookup_site(&idx, "new-site.example.com");
         assert!(
             found.is_some(),
             "site should be routable after reload_indexes"
@@ -118,7 +118,7 @@ async fn reload_indexes_domain_triggers_routing() {
     // Initially, no domain
     {
         let idx = app.indexes.load_full();
-        assert!(pangolin_core::index::lookup_site(&idx, "mydomain.example.com").is_none());
+        assert!(kyno_core::index::lookup_site(&idx, "mydomain.example.com").is_none());
     }
 
     // Add domain
@@ -137,7 +137,7 @@ async fn reload_indexes_domain_triggers_routing() {
     // Now routable
     {
         let idx = app.indexes.load_full();
-        let found = pangolin_core::index::lookup_site(&idx, "mydomain.example.com");
+        let found = kyno_core::index::lookup_site(&idx, "mydomain.example.com");
         assert!(found.is_some(), "domain should be routable after reload");
         assert_eq!(found.unwrap().name, "routing-site");
     }
@@ -171,14 +171,14 @@ async fn reload_indexes_no_change_is_idempotent() {
     // Get first index state
     let idx1 = app.indexes.load_full();
     let site1_name =
-        pangolin_core::index::lookup_site(&idx1, "stable-site.com").map(|s| s.name.clone());
+        kyno_core::index::lookup_site(&idx1, "stable-site.com").map(|s| s.name.clone());
 
     // Reload again — nothing changed
     app.reload_indexes().await;
 
     let idx2 = app.indexes.load_full();
     let site2_name =
-        pangolin_core::index::lookup_site(&idx2, "stable-site.com").map(|s| s.name.clone());
+        kyno_core::index::lookup_site(&idx2, "stable-site.com").map(|s| s.name.clone());
     assert_eq!(site1_name, site2_name, "index should be unchanged");
 }
 
@@ -293,15 +293,15 @@ fn classification_mismatch(
     classification: &std::collections::HashSet<String>,
     host: &str,
 ) -> Option<String> {
-    let routes_through_tunnel = pangolin_core::index::lookup_site(revision, host)
+    let routes_through_tunnel = kyno_core::index::lookup_site(revision, host)
         .map(|site| {
             matches!(
-                pangolin_core::parse::parse_backend(&site.backend),
+                kyno_core::parse::parse_backend(&site.backend),
                 Ok((ref tun, _)) if !tun.is_empty()
             )
         })
         .unwrap_or(false);
-    let classified_as_tunnel = pangolin_core::index::host_matches_set(classification, host);
+    let classified_as_tunnel = kyno_core::index::host_matches_set(classification, host);
     if routes_through_tunnel == classified_as_tunnel {
         return None;
     }
@@ -389,7 +389,7 @@ async fn reload_publishes_the_routing_table_and_the_tunnel_classification_togeth
         let observed = observed.clone();
         let first_mismatch = first_mismatch.clone();
         std::thread::spawn(move || {
-            let mut previous: Option<pangolin_core::TunnelClassification> = None;
+            let mut previous: Option<kyno_core::TunnelClassification> = None;
             while !stop.load(Ordering::Relaxed) {
                 // The ALPN view, read the way the handshake reads it.
                 let before = app.tunnel_classification();

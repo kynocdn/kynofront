@@ -1,5 +1,5 @@
 // tests/js/console_switch.test.js — behavioural tests for the
-// KynoCDN Console switch (issue #423).
+// KynoDash switch (issue #423).
 //
 // The admin UI has no JavaScript test runner, so this file drives
 // `assets/app.js` itself: the script is evaluated in a `vm` context

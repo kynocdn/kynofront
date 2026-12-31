@@ -33,7 +33,7 @@ use crate::release_version::step_script;
 const RELEASE_VERSION: &str = "v1.2.3";
 
 /// The install directory the repository's systemd units point at.
-const DEFAULT_INSTALL_DIR: &str = "/usr/local/pangolin";
+const DEFAULT_INSTALL_DIR: &str = "/usr/local/kynofront";
 
 // ── the fake release server ─────────────────────────────────────────────────
 
@@ -65,7 +65,7 @@ fn sums_for_version(version: &str, archive: &[u8], units: &[(&str, &[u8])]) -> V
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     for target in ["linux_amd64", "linux_arm64", "macos_arm64", "macos_x64"] {
         entries.push((
-            format!("pangolin_{version}_{target}.tar.gz"),
+            format!("kynofront_{version}_{target}.tar.gz"),
             archive.to_vec(),
         ));
     }
@@ -89,11 +89,11 @@ fn sums_for_version(version: &str, archive: &[u8], units: &[(&str, &[u8])]) -> V
 /// file and not about a fixture.
 fn build_archive(stage: &Path) -> Vec<u8> {
     fs::create_dir_all(stage).expect("create the staging directory");
-    fs::write(stage.join("pangolin-ngx"), "#!/bin/sh\necho pangolin-ngx\n")
+    fs::write(stage.join("kyno-front"), "#!/bin/sh\necho kyno-front\n")
         .expect("write the fake gateway");
-    fs::write(stage.join("pangolin-tun"), "#!/bin/sh\necho pangolin-tun\n")
+    fs::write(stage.join("kyno-tun"), "#!/bin/sh\necho kyno-tun\n")
         .expect("write the fake tunnel node");
-    for name in ["ngx.yml", "tun.yml"] {
+    for name in ["front.yml", "tun.yml"] {
         fs::copy(repo_root().join(name), stage.join(name)).expect("copy the configuration");
     }
 
@@ -103,9 +103,9 @@ fn build_archive(stage: &Path) -> Vec<u8> {
         .arg(stage)
         .arg("-czf")
         .arg(&archive)
-        .arg("pangolin-ngx")
-        .arg("pangolin-tun")
-        .arg("ngx.yml")
+        .arg("kyno-front")
+        .arg("kyno-tun")
+        .arg("front.yml")
         .arg("tun.yml")
         .status()
         .expect("run tar");
@@ -172,16 +172,16 @@ printf '%s\n' "$FAKE_HOSTNAME"
 "#;
 
 /// The fake `id`.  It answers two questions: "am I root?" and "does
-/// the `pangolin` user exist?".
+/// the `kynofront` user exist?".
 const FAKE_ID: &str = r#"#!/bin/sh
 case "$1" in
   -u)
-    if [ "$2" = "pangolin" ]; then
+    if [ "$2" = "kynofront" ]; then
       if [ "$FAKE_USER_EXISTS" = "1" ]; then
         printf '%s\n' "$FAKE_USER_UID"
         exit 0
       fi
-      printf 'id: pangolin: no such user\n' >&2
+      printf 'id: kynofront: no such user\n' >&2
       exit 1
     fi
     printf '%s\n' "$FAKE_ID_UID"
@@ -250,13 +250,13 @@ printf 'adduser %s\n' "$*" >> "$FAKE_CALLS"
 exit 0
 "#;
 
-/// The fake `getent` — it reports the `pangolin` group as missing
+/// The fake `getent` — it reports the `kynofront` group as missing
 /// unless the test says otherwise, because a release host does not
 /// necessarily have it yet.
 const FAKE_GETENT: &str = r#"#!/bin/sh
-if [ "$1" = "group" ] && [ "$2" = "pangolin" ]; then
+if [ "$1" = "group" ] && [ "$2" = "kynofront" ]; then
   if [ "$FAKE_GROUP_EXISTS" = "1" ]; then
-    printf 'pangolin:x:4242:\n'
+    printf 'kynofront:x:4242:\n'
     exit 0
   fi
   exit 2
@@ -342,7 +342,7 @@ impl Sandbox {
         self.run_args(base_url, &[], extra)
     }
 
-    /// Run the installer with positional arguments (`install.sh ngx|tun`).
+    /// Run the installer with positional arguments (`install.sh front|tun`).
     fn run_args(&self, base_url: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
         const ATTEMPTS: usize = 3;
         for attempt in 1..=ATTEMPTS {
@@ -400,11 +400,14 @@ impl Sandbox {
             .env("FAKE_GROUP_EXISTS", "0")
             .env("FAKE_SYSTEMCTL_ACTIVE", "starting")
             .env("FAKE_SYSTEMCTL_FAIL", "")
-            .env("PANGOLIN_BASE_URL", base_url)
-            .env("PANGOLIN_LATEST_URL", format!("{base_url}/releases/latest"))
-            .env("PANGOLIN_INSTALL_DIR", &self.install_dir)
-            .env("PANGOLIN_SYSTEMD_DIR", &self.systemd_dir)
-            .env("PANGOLIN_COMPONENT", "ngx")
+            .env("KYNO_FRONT_BASE_URL", base_url)
+            .env(
+                "KYNO_FRONT_LATEST_URL",
+                format!("{base_url}/releases/latest"),
+            )
+            .env("KYNO_FRONT_INSTALL_DIR", &self.install_dir)
+            .env("KYNO_FRONT_SYSTEMD_DIR", &self.systemd_dir)
+            .env("KYNO_FRONT_COMPONENT", "front")
             // The ambient proxy of a developer machine would swallow
             // the requests to the fake release.
             .env("NO_PROXY", "127.0.0.1,localhost")
@@ -527,11 +530,11 @@ impl FakeRelease {
         let mut units = Vec::new();
         if with_units {
             units.push((
-                "pangolin-ngx.service".to_string(),
-                read_repo_file("deploy/playbooks/roles/ngx/files/ngx.service").into_bytes(),
+                "kyno-front.service".to_string(),
+                read_repo_file("deploy/playbooks/roles/front/files/front.service").into_bytes(),
             ));
             units.push((
-                "pangolin-tun.service".to_string(),
+                "kyno-tun.service".to_string(),
                 read_repo_file("deploy/playbooks/roles/tun/files/tun.service").into_bytes(),
             ));
         }
@@ -582,7 +585,7 @@ impl FakeRelease {
                         } else {
                             archive.clone()
                         };
-                        entries.push((format!("pangolin_{version}_{target}.tar.gz"), bytes));
+                        entries.push((format!("kynofront_{version}_{target}.tar.gz"), bytes));
                     }
                     for (unit_name, bytes) in &units {
                         entries.push((unit_name.clone(), bytes.clone()));
@@ -600,7 +603,7 @@ impl FakeRelease {
                         .map(|(_, bytes)| bytes.clone())
                         .unwrap_or_default(),
                 ),
-                name if name.starts_with("pangolin_") && name.ends_with(".tar.gz") => {
+                name if name.starts_with("kynofront_") && name.ends_with(".tar.gz") => {
                     Reply::Body(archive.clone())
                 }
                 _ => Reply::NotFound,
@@ -779,14 +782,14 @@ fn install_script_picks_the_archive_for_the_platform() {
     }
 
     for (os, machine, expected) in [
-        ("Linux", "x86_64", "pangolin_v1.2.3_linux_amd64.tar.gz"),
-        ("Linux", "amd64", "pangolin_v1.2.3_linux_amd64.tar.gz"),
-        ("Linux", "aarch64", "pangolin_v1.2.3_linux_arm64.tar.gz"),
-        ("Linux", "arm64", "pangolin_v1.2.3_linux_arm64.tar.gz"),
-        ("Darwin", "arm64", "pangolin_v1.2.3_macos_arm64.tar.gz"),
-        ("Darwin", "aarch64", "pangolin_v1.2.3_macos_arm64.tar.gz"),
-        ("Darwin", "x86_64", "pangolin_v1.2.3_macos_x64.tar.gz"),
-        ("Darwin", "amd64", "pangolin_v1.2.3_macos_x64.tar.gz"),
+        ("Linux", "x86_64", "kynofront_v1.2.3_linux_amd64.tar.gz"),
+        ("Linux", "amd64", "kynofront_v1.2.3_linux_amd64.tar.gz"),
+        ("Linux", "aarch64", "kynofront_v1.2.3_linux_arm64.tar.gz"),
+        ("Linux", "arm64", "kynofront_v1.2.3_linux_arm64.tar.gz"),
+        ("Darwin", "arm64", "kynofront_v1.2.3_macos_arm64.tar.gz"),
+        ("Darwin", "aarch64", "kynofront_v1.2.3_macos_arm64.tar.gz"),
+        ("Darwin", "x86_64", "kynofront_v1.2.3_macos_x64.tar.gz"),
+        ("Darwin", "amd64", "kynofront_v1.2.3_macos_x64.tar.gz"),
     ] {
         let release = FakeRelease::new();
         let sandbox = Sandbox::new();
@@ -846,7 +849,7 @@ fn install_script_refuses_an_unsupported_platform() {
 
 // ── the version ─────────────────────────────────────────────────────────────
 
-/// Without `PANGOLIN_VERSION` the installer follows the redirect of
+/// Without `KYNO_FRONT_VERSION` the installer follows the redirect of
 /// `releases/latest` — the tag is the version, and no API call is
 /// needed.
 #[test]
@@ -870,7 +873,7 @@ fn install_script_resolves_the_latest_release() {
     assert!(
         requested
             .iter()
-            .any(|path| path.ends_with(&format!("pangolin_{RELEASE_VERSION}_linux_amd64.tar.gz"))),
+            .any(|path| path.ends_with(&format!("kynofront_{RELEASE_VERSION}_linux_amd64.tar.gz"))),
         "the installer must ask for the latest release's archive, it asked for {requested:?}"
     );
     assert!(
@@ -879,7 +882,7 @@ fn install_script_resolves_the_latest_release() {
     );
 }
 
-/// `PANGOLIN_VERSION` pins the version — with or without the leading
+/// `KYNO_FRONT_VERSION` pins the version — with or without the leading
 /// `v`, because both spellings are what people type.
 #[test]
 fn install_script_honours_pinned_versions() {
@@ -891,7 +894,7 @@ fn install_script_honours_pinned_versions() {
     for pinned in ["0.3.0", "v0.3.0"] {
         let release = FakeRelease::new();
         let sandbox = Sandbox::new();
-        let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", pinned)]);
+        let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", pinned)]);
         assert!(
             output.status.success(),
             "the install of {pinned} failed:\n{}{}",
@@ -904,7 +907,7 @@ fn install_script_honours_pinned_versions() {
             requested
                 .iter()
                 .any(|path| path.contains("/v0.3.0/") && path.ends_with(".tar.gz")),
-            "PANGOLIN_VERSION={pinned} must ask for the v0.3.0 archive, it asked for {requested:?}"
+            "KYNO_FRONT_VERSION={pinned} must ask for the v0.3.0 archive, it asked for {requested:?}"
         );
         assert!(
             !requested.iter().any(|path| path == "/releases/latest"),
@@ -931,8 +934,8 @@ fn install_script_honours_the_environment() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_INSTALL_DIR", install_dir.to_str().unwrap()),
-            ("PANGOLIN_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_INSTALL_DIR", install_dir.to_str().unwrap()),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
         ],
     );
     assert!(
@@ -942,20 +945,23 @@ fn install_script_honours_the_environment() {
         stderr_of(&output)
     );
     assert!(
-        install_dir.join("pangolin-ngx").is_file(),
-        "the installer must honour PANGOLIN_INSTALL_DIR"
+        install_dir.join("kyno-front").is_file(),
+        "the installer must honour KYNO_FRONT_INSTALL_DIR"
     );
     assert!(
         !sandbox.install_dir.exists(),
         "the installer must not write to the default install directory"
     );
 
-    // PANGOLIN_NO_SERVICE skips the whole systemd half.
+    // KYNO_FRONT_NO_SERVICE skips the whole systemd half.
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_NO_SERVICE", "1"), ("PANGOLIN_VERSION", "v1.2.3")],
+        &[
+            ("KYNO_FRONT_NO_SERVICE", "1"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+        ],
     );
     assert!(
         output.status.success(),
@@ -966,11 +972,11 @@ fn install_script_honours_the_environment() {
     let calls = sandbox.calls();
     assert!(
         !calls.iter().any(|call| call.starts_with("systemctl")),
-        "PANGOLIN_NO_SERVICE=1 must not call systemctl, it called {calls:?}"
+        "KYNO_FRONT_NO_SERVICE=1 must not call systemctl, it called {calls:?}"
     );
     assert!(
         !sandbox.systemd_dir.exists(),
-        "PANGOLIN_NO_SERVICE=1 must not install a unit"
+        "KYNO_FRONT_NO_SERVICE=1 must not install a unit"
     );
 }
 
@@ -987,7 +993,7 @@ fn install_script_verifies_before_it_installs() {
 
     let release = FakeRelease::with_broken_checksum();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
 
     assert!(
         !output.status.success(),
@@ -995,7 +1001,7 @@ fn install_script_verifies_before_it_installs() {
         stdout_of(&output)
     );
     assert!(
-        stderr_of(&output).contains("pangolin_v1.2.3_linux_amd64.tar.gz"),
+        stderr_of(&output).contains("kynofront_v1.2.3_linux_amd64.tar.gz"),
         "the error must name the file that failed:\n{}",
         stderr_of(&output)
     );
@@ -1021,7 +1027,7 @@ fn install_script_checks_only_what_it_downloaded() {
     // its absence.
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the install failed:\n{}{}",
@@ -1033,19 +1039,19 @@ fn install_script_checks_only_what_it_downloaded() {
     let release = FakeRelease::new();
     let (base_url, _requests) = spawn_server({
         let archive = release.archive.clone();
-        let ngx_unit = release.units[0].1.clone();
+        let front_unit = release.units[0].1.clone();
         let tun_unit = release.units[1].1.clone();
         // The checksum file covers the units, but not the archive.
         let sums = sums_file(&[
-            ("pangolin-ngx.service", &ngx_unit),
-            ("pangolin-tun.service", &tun_unit),
+            ("kyno-front.service", &front_unit),
+            ("kyno-tun.service", &tun_unit),
         ]);
         Box::new(
             move |path: &str| match path.rsplit('/').next().unwrap_or("") {
                 "SHA256SUMS.txt" => Reply::Body(sums.clone()),
-                "pangolin-ngx.service" => Reply::Body(ngx_unit.clone()),
-                "pangolin-tun.service" => Reply::Body(tun_unit.clone()),
-                name if name.starts_with("pangolin_") && name.ends_with(".tar.gz") => {
+                "kyno-front.service" => Reply::Body(front_unit.clone()),
+                "kyno-tun.service" => Reply::Body(tun_unit.clone()),
+                name if name.starts_with("kynofront_") && name.ends_with(".tar.gz") => {
                     Reply::Body(archive.clone())
                 }
                 _ => Reply::NotFound,
@@ -1054,14 +1060,14 @@ fn install_script_checks_only_what_it_downloaded() {
     });
 
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         !output.status.success(),
         "a missing checksum entry must fail the install:\n{}",
         stdout_of(&output)
     );
     assert!(
-        stderr_of(&output).contains("pangolin_v1.2.3_linux_amd64.tar.gz"),
+        stderr_of(&output).contains("kynofront_v1.2.3_linux_amd64.tar.gz"),
         "the error must name the missing entry:\n{}",
         stderr_of(&output)
     );
@@ -1080,7 +1086,7 @@ fn install_script_explains_a_release_without_the_units() {
 
     let release = FakeRelease::without_units();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v0.0.2")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v0.0.2")]);
 
     assert!(
         !output.status.success(),
@@ -1089,7 +1095,7 @@ fn install_script_explains_a_release_without_the_units() {
     );
     let stderr = stderr_of(&output);
     assert!(
-        stderr.contains("pangolin-ngx.service"),
+        stderr.contains("kyno-front.service"),
         "the error must name the missing asset:\n{stderr}"
     );
     assert!(
@@ -1121,16 +1127,16 @@ fn install_script_explains_a_release_without_a_configuration() {
     let dir = TempDir::new().expect("temp dir");
     let stage = dir.path().join("stage");
     fs::create_dir_all(&stage).expect("create the staging directory");
-    fs::write(stage.join("pangolin-ngx"), "#!/bin/sh\n").expect("write the fake gateway");
-    fs::write(stage.join("pangolin-tun"), "#!/bin/sh\n").expect("write the fake tun");
+    fs::write(stage.join("kyno-front"), "#!/bin/sh\n").expect("write the fake gateway");
+    fs::write(stage.join("kyno-tun"), "#!/bin/sh\n").expect("write the fake tun");
     let archive_path = dir.path().join("archive.tar.gz");
     let status = Command::new(host_tool("tar").expect("tar"))
         .arg("-C")
         .arg(&stage)
         .arg("-czf")
         .arg(&archive_path)
-        .arg("pangolin-ngx")
-        .arg("pangolin-tun")
+        .arg("kyno-front")
+        .arg("kyno-tun")
         .status()
         .expect("run tar");
     assert!(status.success(), "tar failed to build the test archive");
@@ -1139,19 +1145,19 @@ fn install_script_explains_a_release_without_a_configuration() {
     let release = FakeRelease::new();
     let (base_url, _requests) = spawn_server({
         let archive = archive.clone();
-        let ngx_unit = release.units[0].1.clone();
+        let front_unit = release.units[0].1.clone();
         let tun_unit = release.units[1].1.clone();
         let sums = sums_file(&[
-            ("pangolin_v1.2.3_linux_amd64.tar.gz", &archive),
-            ("pangolin-ngx.service", &ngx_unit),
-            ("pangolin-tun.service", &tun_unit),
+            ("kynofront_v1.2.3_linux_amd64.tar.gz", &archive),
+            ("kyno-front.service", &front_unit),
+            ("kyno-tun.service", &tun_unit),
         ]);
         Box::new(
             move |path: &str| match path.rsplit('/').next().unwrap_or("") {
                 "SHA256SUMS.txt" => Reply::Body(sums.clone()),
-                "pangolin-ngx.service" => Reply::Body(ngx_unit.clone()),
-                "pangolin-tun.service" => Reply::Body(tun_unit.clone()),
-                name if name.starts_with("pangolin_") && name.ends_with(".tar.gz") => {
+                "kyno-front.service" => Reply::Body(front_unit.clone()),
+                "kyno-tun.service" => Reply::Body(tun_unit.clone()),
+                name if name.starts_with("kynofront_") && name.ends_with(".tar.gz") => {
                     Reply::Body(archive.clone())
                 }
                 _ => Reply::NotFound,
@@ -1160,7 +1166,7 @@ fn install_script_explains_a_release_without_a_configuration() {
     });
 
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
 
     assert!(
         !output.status.success(),
@@ -1169,7 +1175,7 @@ fn install_script_explains_a_release_without_a_configuration() {
     );
     let stderr = stderr_of(&output);
     assert!(
-        stderr.contains("ngx.yml"),
+        stderr.contains("front.yml"),
         "the error must name the missing configuration:\n{stderr}"
     );
     assert!(
@@ -1192,7 +1198,7 @@ fn install_script_falls_back_to_another_digest_tool() {
     if host_tool("shasum").is_some() {
         let release = FakeRelease::new();
         let sandbox = Sandbox::with_digest(Some("shasum"));
-        let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+        let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
         assert!(
             output.status.success(),
             "the install must work without sha256sum:\n{}{}",
@@ -1206,7 +1212,7 @@ fn install_script_falls_back_to_another_digest_tool() {
     if host_tool("openssl").is_some() {
         let release = FakeRelease::new();
         let sandbox = Sandbox::with_digest(Some("openssl"));
-        let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+        let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
         assert!(
             output.status.success(),
             "the install must work with openssl alone:\n{}{}",
@@ -1218,7 +1224,7 @@ fn install_script_falls_back_to_another_digest_tool() {
     // Without any of the three it has to say so.
     let release = FakeRelease::new();
     let sandbox = Sandbox::with_digest(None);
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         !output.status.success(),
         "a host without a digest tool must fail the install:\n{}",
@@ -1245,7 +1251,7 @@ fn install_script_rejects_a_malicious_version() {
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
     for version in ["v1.2.3/../../etc", "v1.2.3;rm -rf /", "../v1.2.3"] {
-        let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", version)]);
+        let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", version)]);
         assert!(
             !output.status.success(),
             "the version `{version}` must be refused:\n{}",
@@ -1272,16 +1278,16 @@ fn install_script_sets_the_installed_permissions() {
     }
 
     for (component, binary, config) in [
-        ("ngx", "pangolin-ngx", "ngx.yml"),
-        ("tun", "pangolin-tun", "tun.yml"),
+        ("front", "kyno-front", "front.yml"),
+        ("tun", "kyno-tun", "tun.yml"),
     ] {
         let release = FakeRelease::new();
         let sandbox = Sandbox::new();
         let output = sandbox.run(
             &release.base_url,
             &[
-                ("PANGOLIN_VERSION", "v1.2.3"),
-                ("PANGOLIN_COMPONENT", component),
+                ("KYNO_FRONT_VERSION", "v1.2.3"),
+                ("KYNO_FRONT_COMPONENT", component),
             ],
         );
         assert!(
@@ -1316,7 +1322,7 @@ fn install_script_creates_the_runtime_directories() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the install failed:\n{}{}",
@@ -1345,7 +1351,7 @@ fn install_script_hands_the_directory_over_only_when_the_user_exists() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "1")],
+        &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "1")],
     );
     assert!(
         output.status.success(),
@@ -1357,8 +1363,8 @@ fn install_script_hands_the_directory_over_only_when_the_user_exists() {
     assert!(
         calls
             .iter()
-            .any(|call| call.contains("chown -R pangolin:pangolin")),
-        "the installer must hand the directory over to the pangolin user, it called {calls:?}"
+            .any(|call| call.contains("chown -R kynofront:kynofront")),
+        "the installer must hand the directory over to the kynofront user, it called {calls:?}"
     );
 
     // Without the user there is nobody to hand it over to.
@@ -1366,7 +1372,7 @@ fn install_script_hands_the_directory_over_only_when_the_user_exists() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "0")],
+        &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "0")],
     );
     assert!(
         output.status.success(),
@@ -1377,7 +1383,7 @@ fn install_script_hands_the_directory_over_only_when_the_user_exists() {
     let calls = sandbox.calls();
     assert!(
         !calls.iter().any(|call| call.starts_with("chown")),
-        "without the pangolin user the installer must not chown, it called {calls:?}"
+        "without the kynofront user the installer must not chown, it called {calls:?}"
     );
 }
 
@@ -1395,7 +1401,7 @@ fn install_script_rewrites_the_five_production_settings() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the install failed:\n{}{}",
@@ -1403,19 +1409,20 @@ fn install_script_rewrites_the_five_production_settings() {
         stderr_of(&output)
     );
 
-    let installed = fs::read_to_string(sandbox.install_dir.join("ngx.yml")).expect("read ngx.yml");
-    let original = read_repo_file("ngx.yml");
+    let installed =
+        fs::read_to_string(sandbox.install_dir.join("front.yml")).expect("read front.yml");
+    let original = read_repo_file("front.yml");
 
     for expected in [
         "  http: 0.0.0.0:80 ",
         "  https: 0.0.0.0:443 ",
-        "  password: pangolin ",
-        "  email: \"pangolin@web01.local\" ",
+        "  password: kynofront ",
+        "  email: \"kynofront@web01.local\" ",
         "  level: info ",
     ] {
         assert!(
             installed.contains(expected),
-            "the installed ngx.yml must contain `{expected}`:\n{installed}"
+            "the installed front.yml must contain `{expected}`:\n{installed}"
         );
     }
 
@@ -1461,16 +1468,16 @@ fn install_script_derives_the_acme_email_from_the_host_name() {
     }
 
     for (host, expected) in [
-        ("Web01", "pangolin@web01.local"),
-        ("gw-01.example", "pangolin@gw-01-example.local"),
-        ("", "pangolin@localhost.local"),
-        ("...", "pangolin@localhost.local"),
+        ("Web01", "kynofront@web01.local"),
+        ("gw-01.example", "kynofront@gw-01-example.local"),
+        ("", "kynofront@localhost.local"),
+        ("...", "kynofront@localhost.local"),
     ] {
         let release = FakeRelease::new();
         let sandbox = Sandbox::new();
         let output = sandbox.run(
             &release.base_url,
-            &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_HOSTNAME", host)],
+            &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_HOSTNAME", host)],
         );
         assert!(
             output.status.success(),
@@ -1480,7 +1487,7 @@ fn install_script_derives_the_acme_email_from_the_host_name() {
         );
 
         let installed =
-            fs::read_to_string(sandbox.install_dir.join("ngx.yml")).expect("read ngx.yml");
+            fs::read_to_string(sandbox.install_dir.join("front.yml")).expect("read front.yml");
         assert!(
             installed.contains(&format!("  email: \"{expected}\" ")),
             "a host name of `{host}` must produce {expected}:\n{installed}"
@@ -1503,8 +1510,8 @@ fn install_script_installs_tun_yml_untouched() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
-            ("PANGOLIN_COMPONENT", "tun"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_COMPONENT", "tun"),
         ],
     );
     assert!(
@@ -1521,8 +1528,8 @@ fn install_script_installs_tun_yml_untouched() {
         "tun.yml must be installed byte for byte"
     );
     assert!(
-        !sandbox.install_dir.join("ngx.yml").exists(),
-        "the tun component must not install ngx.yml"
+        !sandbox.install_dir.join("front.yml").exists(),
+        "the tun component must not install front.yml"
     );
     let printed = stdout_of(&output);
     for instruction in [
@@ -1552,7 +1559,7 @@ fn install_script_starts_the_gateway_and_not_the_tunnel_node() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the install failed:\n{}{}",
@@ -1568,30 +1575,66 @@ fn install_script_starts_the_gateway_and_not_the_tunnel_node() {
     assert!(
         calls
             .iter()
-            .any(|call| call == "systemctl enable --now pangolin-ngx"),
+            .any(|call| call == "systemctl enable --now kyno-front"),
         "the installer must enable and start the gateway, it called {calls:?}"
     );
     assert!(
-        !calls.iter().any(|call| call.contains("pangolin-tun")),
+        !calls.iter().any(|call| call.contains("kyno-tun")),
         "the installer must not start the tunnel node, it called {calls:?}"
     );
 
     // Only the gateway's unit is installed; the tunnel node is a
     // separate component for another host.
-    let path = sandbox.systemd_dir.join("pangolin-ngx.service");
-    assert!(path.is_file(), "pangolin-ngx.service must be installed");
+    let path = sandbox.systemd_dir.join("kyno-front.service");
+    assert!(path.is_file(), "kyno-front.service must be installed");
     assert_eq!(
         mode_of(&path),
         0o644,
-        "pangolin-ngx.service must be installed 0644"
+        "kyno-front.service must be installed 0644"
     );
     assert!(
-        !sandbox.systemd_dir.join("pangolin-tun.service").exists(),
+        !sandbox.systemd_dir.join("kyno-tun.service").exists(),
         "the gateway install must not install the tunnel node's unit"
     );
     assert!(
-        !sandbox.install_dir.join("pangolin-tun").exists(),
+        !sandbox.install_dir.join("kyno-tun").exists(),
         "the gateway install must not install the tunnel node's binary"
+    );
+}
+
+/// Re-running the installer on a host that still has the previous
+/// release's unit must stop that unit: it holds the same ports, so
+/// `kyno-front` would otherwise fail to bind.
+#[test]
+fn install_script_stops_the_pre_rebrand_gateway_unit() {
+    if !prerequisites_available() {
+        eprintln!("sh or curl is missing — skipping");
+        return;
+    }
+
+    let release = FakeRelease::new();
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(&sandbox.systemd_dir).expect("create the systemd directory");
+    fs::write(
+        sandbox.systemd_dir.join("pangolin-ngx.service"),
+        "[Unit]\nDescription=legacy\n",
+    )
+    .expect("write the legacy unit");
+
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
+    assert!(
+        output.status.success(),
+        "the install failed:\n{}{}",
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+
+    let calls = sandbox.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "systemctl disable --now pangolin-ngx.service"),
+        "the installer must stop the previous release's unit, it called {calls:?}"
     );
 }
 
@@ -1609,7 +1652,10 @@ fn install_script_requires_a_component() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("PANGOLIN_COMPONENT", "")],
+        &[
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_COMPONENT", ""),
+        ],
     );
     assert!(
         !output.status.success(),
@@ -1622,7 +1668,7 @@ fn install_script_requires_a_component() {
         "the error must say a component has to be chosen:\n{stderr}"
     );
     assert!(
-        stderr.contains("ngx") && stderr.contains("tun"),
+        stderr.contains("front") && stderr.contains("tun"),
         "the error must name both components:\n{stderr}"
     );
     assert!(
@@ -1645,8 +1691,8 @@ fn install_script_rejects_an_unknown_component() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
-            ("PANGOLIN_COMPONENT", "both"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_COMPONENT", "both"),
         ],
     );
     assert!(
@@ -1662,7 +1708,7 @@ fn install_script_rejects_an_unknown_component() {
 }
 
 /// Installing the tunnel node must leave the gateway alone: another
-/// host, another install directory, no ngx files and no ngx service.
+/// host, another install directory, no front files and no front service.
 #[test]
 fn install_script_tun_component_installs_only_the_tunnel_node() {
     if !prerequisites_available() {
@@ -1675,8 +1721,8 @@ fn install_script_tun_component_installs_only_the_tunnel_node() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
-            ("PANGOLIN_COMPONENT", "tun"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_COMPONENT", "tun"),
         ],
     );
     assert!(
@@ -1686,24 +1732,24 @@ fn install_script_tun_component_installs_only_the_tunnel_node() {
         stderr_of(&output)
     );
 
-    assert!(sandbox.install_dir.join("pangolin-tun").is_file());
+    assert!(sandbox.install_dir.join("kyno-tun").is_file());
     assert!(sandbox.install_dir.join("tun.yml").is_file());
-    for absent in ["pangolin-ngx", "ngx.yml", "certs", "logs"] {
+    for absent in ["kyno-front", "front.yml", "certs", "logs"] {
         assert!(
             !sandbox.install_dir.join(absent).exists(),
             "the tun install must not create {absent}"
         );
     }
 
-    let tun_unit = sandbox.systemd_dir.join("pangolin-tun.service");
-    assert!(tun_unit.is_file(), "pangolin-tun.service must be installed");
+    let tun_unit = sandbox.systemd_dir.join("kyno-tun.service");
+    assert!(tun_unit.is_file(), "kyno-tun.service must be installed");
     assert_eq!(
         mode_of(&tun_unit),
         0o644,
-        "pangolin-tun.service must be installed 0644"
+        "kyno-tun.service must be installed 0644"
     );
     assert!(
-        !sandbox.systemd_dir.join("pangolin-ngx.service").exists(),
+        !sandbox.systemd_dir.join("kyno-front.service").exists(),
         "the tun install must not install the gateway unit"
     );
 
@@ -1721,13 +1767,13 @@ fn install_script_tun_component_installs_only_the_tunnel_node() {
         "the installer must not enable or start the tunnel node, it called {calls:?}"
     );
     assert!(
-        !calls.iter().any(|call| call.contains("pangolin-ngx")),
+        !calls.iter().any(|call| call.contains("kyno-front")),
         "the tun install must not touch the gateway service, it called {calls:?}"
     );
 
     let printed = stdout_of(&output);
     assert!(
-        printed.contains("systemctl enable --now pangolin-tun"),
+        printed.contains("systemctl enable --now kyno-tun"),
         "the summary must tell the operator how to start the tunnel node:\n{printed}"
     );
     assert!(
@@ -1750,7 +1796,10 @@ fn install_script_accepts_the_component_as_an_argument() {
     let output = sandbox.run_args(
         &release.base_url,
         &["tun"],
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("PANGOLIN_COMPONENT", "")],
+        &[
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_COMPONENT", ""),
+        ],
     );
     assert!(
         output.status.success(),
@@ -1758,8 +1807,8 @@ fn install_script_accepts_the_component_as_an_argument() {
         stdout_of(&output),
         stderr_of(&output)
     );
-    assert!(sandbox.install_dir.join("pangolin-tun").is_file());
-    assert!(!sandbox.install_dir.join("pangolin-ngx").exists());
+    assert!(sandbox.install_dir.join("kyno-tun").is_file());
+    assert!(!sandbox.install_dir.join("kyno-front").exists());
 
     // An argument that contradicts the environment is refused instead
     // of silently picking one of them.
@@ -1769,8 +1818,8 @@ fn install_script_accepts_the_component_as_an_argument() {
         &release.base_url,
         &["tun"],
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
-            ("PANGOLIN_COMPONENT", "ngx"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_COMPONENT", "front"),
         ],
     );
     assert!(
@@ -1785,10 +1834,10 @@ fn install_script_accepts_the_component_as_an_argument() {
     );
 }
 
-/// An existing `pangolin` user is kept — recreating it would change
+/// An existing `kynofront` user is kept — recreating it would change
 /// the ownership of every file the operator already has.
 #[test]
-fn install_script_keeps_an_existing_pangolin_user() {
+fn install_script_keeps_an_existing_kynofront_user() {
     if !prerequisites_available() {
         eprintln!("sh or curl is missing — skipping");
         return;
@@ -1798,7 +1847,7 @@ fn install_script_keeps_an_existing_pangolin_user() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "1")],
+        &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "1")],
     );
     assert!(
         output.status.success(),
@@ -1822,7 +1871,7 @@ fn install_script_keeps_an_existing_pangolin_user() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "0")],
+        &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "0")],
     );
     assert!(
         output.status.success(),
@@ -1837,19 +1886,19 @@ fn install_script_keeps_an_existing_pangolin_user() {
                 && call.contains("--system")
                 && call.contains("--no-create-home")
                 && call.contains("/usr/sbin/nologin")
-                && call.ends_with("pangolin")
+                && call.ends_with("kynofront")
         }),
         "the installer must create the system user, it called {calls:?}"
     );
 }
 
-/// The user needs a group of its own: the unit says `Group=pangolin`
-/// and the install directory is handed over to `pangolin:pangolin`.
+/// The user needs a group of its own: the unit says `Group=kynofront`
+/// and the install directory is handed over to `kynofront:kynofront`.
 /// `useradd` only creates a same-named group where USERGROUPS_ENAB is
 /// yes — on the RHEL family it is not, and the user would land in the
 /// default group instead.
 #[test]
-fn install_script_creates_the_pangolin_group() {
+fn install_script_creates_the_kynofront_group() {
     if !prerequisites_available() {
         eprintln!("sh or curl is missing — skipping");
         return;
@@ -1859,7 +1908,7 @@ fn install_script_creates_the_pangolin_group() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "0")],
+        &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_USER_EXISTS", "0")],
     );
     assert!(
         output.status.success(),
@@ -1887,7 +1936,7 @@ fn install_script_keeps_a_previous_unit() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the first install failed:\n{}{}",
@@ -1896,10 +1945,10 @@ fn install_script_keeps_a_previous_unit() {
     );
 
     // The operator edits the unit.
-    let unit = sandbox.systemd_dir.join("pangolin-ngx.service");
+    let unit = sandbox.systemd_dir.join("kyno-front.service");
     fs::write(&unit, "# edited by the operator\n").expect("edit the unit");
 
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the second install failed:\n{}{}",
@@ -1907,11 +1956,8 @@ fn install_script_keeps_a_previous_unit() {
         stderr_of(&output)
     );
     assert!(
-        sandbox
-            .systemd_dir
-            .join("pangolin-ngx.service.bak")
-            .is_file(),
-        "the previous unit must be kept as pangolin-ngx.service.bak"
+        sandbox.systemd_dir.join("kyno-front.service.bak").is_file(),
+        "the previous unit must be kept as kyno-front.service.bak"
     );
     assert!(
         fs::read_to_string(&unit)
@@ -1935,7 +1981,7 @@ fn install_script_restarts_a_running_gateway() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
             ("FAKE_SYSTEMCTL_ACTIVE", "already"),
         ],
     );
@@ -1949,7 +1995,7 @@ fn install_script_restarts_a_running_gateway() {
     assert!(
         calls
             .iter()
-            .any(|call| call == "systemctl restart pangolin-ngx"),
+            .any(|call| call == "systemctl restart kyno-front"),
         "a gateway that was already running must be restarted, it called {calls:?}"
     );
 }
@@ -1969,7 +2015,7 @@ fn install_script_still_summarizes_a_gateway_that_did_not_start() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
             ("FAKE_SYSTEMCTL_FAIL", "enable"),
         ],
     );
@@ -1980,14 +2026,14 @@ fn install_script_still_summarizes_a_gateway_that_did_not_start() {
         stdout_of(&output)
     );
     let printed = stdout_of(&output);
-    for expected in ["9081", "9001", "pangolin-tun", "pangolin.db"] {
+    for expected in ["9081", "9001", "kyno-tun", "kynofront.db"] {
         assert!(
             printed.contains(expected),
             "the summary must still mention {expected}:\n{printed}"
         );
     }
     assert!(
-        stderr_of(&output).contains("systemctl status pangolin-ngx"),
+        stderr_of(&output).contains("systemctl status kyno-front"),
         "the failure must say where to look:\n{}",
         stderr_of(&output)
     );
@@ -2007,8 +2053,8 @@ fn install_script_requires_an_absolute_install_dir() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
-            ("PANGOLIN_INSTALL_DIR", "relative/pangolin"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_INSTALL_DIR", "relative/kynofront"),
         ],
     );
 
@@ -2036,12 +2082,12 @@ fn install_script_rewrites_the_unit_paths() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let install_dir = sandbox.dir.path().join("opt/pangolin");
+    let install_dir = sandbox.dir.path().join("opt/kynofront");
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
-            ("PANGOLIN_INSTALL_DIR", install_dir.to_str().unwrap()),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_INSTALL_DIR", install_dir.to_str().unwrap()),
         ],
     );
     assert!(
@@ -2051,7 +2097,7 @@ fn install_script_rewrites_the_unit_paths() {
         stderr_of(&output)
     );
 
-    let unit = fs::read_to_string(sandbox.systemd_dir.join("pangolin-ngx.service"))
+    let unit = fs::read_to_string(sandbox.systemd_dir.join("kyno-front.service"))
         .expect("read the installed unit");
     assert!(
         !unit.contains(DEFAULT_INSTALL_DIR),
@@ -2059,7 +2105,7 @@ fn install_script_rewrites_the_unit_paths() {
     );
     assert!(
         unit.contains(&format!(
-            "ExecStart={}/pangolin-ngx --config {}/ngx.yml",
+            "ExecStart={}/kyno-front --config {}/front.yml",
             install_dir.display(),
             install_dir.display()
         )),
@@ -2085,7 +2131,7 @@ fn install_script_skips_the_service_on_macos() {
     let output = sandbox.run(
         &release.base_url,
         &[
-            ("PANGOLIN_VERSION", "v1.2.3"),
+            ("KYNO_FRONT_VERSION", "v1.2.3"),
             ("FAKE_UNAME_S", "Darwin"),
             ("FAKE_UNAME_M", "arm64"),
         ],
@@ -2107,7 +2153,7 @@ fn install_script_skips_the_service_on_macos() {
         "macOS has no systemd, the installer must not write a unit"
     );
     assert!(
-        stdout_of(&output).contains("pangolin-ngx"),
+        stdout_of(&output).contains("kyno-front"),
         "the installer must print how to start the gateway:\n{}",
         stdout_of(&output)
     );
@@ -2125,7 +2171,7 @@ fn install_script_skips_the_service_without_systemctl() {
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
     sandbox.remove_fake("systemctl");
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
 
     assert!(
         output.status.success(),
@@ -2153,7 +2199,7 @@ fn install_script_is_idempotent() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the first install failed:\n{}{}",
@@ -2162,14 +2208,14 @@ fn install_script_is_idempotent() {
     );
 
     // The operator edits the configuration.
-    let ngx_yml = sandbox.install_dir.join("ngx.yml");
+    let front_yml = sandbox.install_dir.join("front.yml");
     let edited = format!(
         "{}\n# the operator was here\n",
-        fs::read_to_string(&ngx_yml).unwrap()
+        fs::read_to_string(&front_yml).unwrap()
     );
-    fs::write(&ngx_yml, &edited).expect("edit the configuration");
+    fs::write(&front_yml, &edited).expect("edit the configuration");
 
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the second install failed:\n{}{}",
@@ -2178,13 +2224,13 @@ fn install_script_is_idempotent() {
     );
 
     assert_eq!(
-        fs::read_to_string(&ngx_yml).unwrap(),
+        fs::read_to_string(&front_yml).unwrap(),
         edited,
-        "an existing ngx.yml must not be overwritten"
+        "an existing front.yml must not be overwritten"
     );
     assert!(
-        sandbox.install_dir.join("pangolin-ngx.bak").is_file(),
-        "the previous binary must be kept as pangolin-ngx.bak"
+        sandbox.install_dir.join("kyno-front.bak").is_file(),
+        "the previous binary must be kept as kyno-front.bak"
     );
 }
 
@@ -2201,7 +2247,7 @@ fn install_script_warns_about_the_admin_interface() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the install failed:\n{}{}",
@@ -2215,7 +2261,7 @@ fn install_script_warns_about_the_admin_interface() {
         "the warning must name the admin address:\n{combined}"
     );
     assert!(
-        combined.contains("pangolin"),
+        combined.contains("kynofront"),
         "the warning must name the password:\n{combined}"
     );
     assert!(
@@ -2243,7 +2289,7 @@ fn install_script_prints_the_closing_summary() {
 
     let release = FakeRelease::new();
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&release.base_url, &[("PANGOLIN_VERSION", "v1.2.3")]);
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
     assert!(
         output.status.success(),
         "the install failed:\n{}{}",
@@ -2255,12 +2301,12 @@ fn install_script_prints_the_closing_summary() {
     for expected in [
         "9081",
         "9001",
-        "pangolin.db",
-        "pangolin-tun",
+        "kynofront.db",
+        "kyno-tun",
         "If you need a tunnel",
         "80",
         "443",
-        "pangolin",
+        "kynofront",
     ] {
         assert!(
             printed.contains(expected),
@@ -2290,7 +2336,7 @@ fn install_script_asks_for_sudo_when_it_is_not_root() {
     let sandbox = Sandbox::new();
     let output = sandbox.run(
         &release.base_url,
-        &[("PANGOLIN_VERSION", "v1.2.3"), ("FAKE_ID_UID", "1000")],
+        &[("KYNO_FRONT_VERSION", "v1.2.3"), ("FAKE_ID_UID", "1000")],
     );
 
     assert!(
@@ -2326,8 +2372,8 @@ fn release_publishes_the_installer_and_the_units() {
 
     for asset in [
         "dist/install.sh",
-        "dist/pangolin-ngx.service",
-        "dist/pangolin-tun.service",
+        "dist/kyno-front.service",
+        "dist/kyno-tun.service",
     ] {
         assert!(
             release_job.contains(asset),
@@ -2352,10 +2398,10 @@ fn release_publishes_the_installer_and_the_units() {
         .next()
         .unwrap_or_default();
     assert!(
-        hashed.contains("pangolin_*.tar.gz") && hashed.contains("pangolin_*.zip"),
+        hashed.contains("kynofront_*.tar.gz") && hashed.contains("kynofront_*.zip"),
         "the checksum step must keep hashing the archives:\n{checksum_step}"
     );
-    for asset in ["install.sh", "pangolin-ngx.service", "pangolin-tun.service"] {
+    for asset in ["install.sh", "kyno-front.service", "kyno-tun.service"] {
         assert!(
             hashed.contains(asset),
             "the checksum file must cover {asset}:\n{checksum_step}"
@@ -2365,12 +2411,12 @@ fn release_publishes_the_installer_and_the_units() {
     // And the units are copied from the repository, not written twice.
     for (source, destination) in [
         (
-            "deploy/playbooks/roles/ngx/files/ngx.service",
-            "dist/pangolin-ngx.service",
+            "deploy/playbooks/roles/front/files/front.service",
+            "dist/kyno-front.service",
         ),
         (
             "deploy/playbooks/roles/tun/files/tun.service",
-            "dist/pangolin-tun.service",
+            "dist/kyno-tun.service",
         ),
         ("install.sh", "dist/install.sh"),
     ] {
@@ -2391,18 +2437,18 @@ fn the_release_units_are_the_repository_files() {
         return;
     }
 
-    let ngx_unit = read_repo_file("deploy/playbooks/roles/ngx/files/ngx.service");
+    let front_unit = read_repo_file("deploy/playbooks/roles/front/files/front.service");
     let tun_unit = read_repo_file("deploy/playbooks/roles/tun/files/tun.service");
 
     assert!(
-        ngx_unit.contains(&format!(
-            "ExecStart={DEFAULT_INSTALL_DIR}/pangolin-ngx --config {DEFAULT_INSTALL_DIR}/ngx.yml"
+        front_unit.contains(&format!(
+            "ExecStart={DEFAULT_INSTALL_DIR}/kyno-front --config {DEFAULT_INSTALL_DIR}/front.yml"
         )),
-        "the gateway unit must start the gateway of the default install directory:\n{ngx_unit}"
+        "the gateway unit must start the gateway of the default install directory:\n{front_unit}"
     );
     assert!(
         tun_unit.contains(&format!(
-            "ExecStart={DEFAULT_INSTALL_DIR}/pangolin-tun --config {DEFAULT_INSTALL_DIR}/tun.yml"
+            "ExecStart={DEFAULT_INSTALL_DIR}/kyno-tun --config {DEFAULT_INSTALL_DIR}/tun.yml"
         )),
         "the tunnel unit must start the tunnel node of the default install directory:\n{tun_unit}"
     );
@@ -2411,16 +2457,16 @@ fn the_release_units_are_the_repository_files() {
     // install directory folded in — nothing else is changed, so the two
     // cannot drift apart.  Each component is installed on its own.
     for (component, unit, original) in [
-        ("ngx", "pangolin-ngx.service", &ngx_unit),
-        ("tun", "pangolin-tun.service", &tun_unit),
+        ("front", "kyno-front.service", &front_unit),
+        ("tun", "kyno-tun.service", &tun_unit),
     ] {
         let release = FakeRelease::new();
         let sandbox = Sandbox::new();
         let output = sandbox.run(
             &release.base_url,
             &[
-                ("PANGOLIN_VERSION", "v1.2.3"),
-                ("PANGOLIN_COMPONENT", component),
+                ("KYNO_FRONT_VERSION", "v1.2.3"),
+                ("KYNO_FRONT_COMPONENT", component),
             ],
         );
         assert!(

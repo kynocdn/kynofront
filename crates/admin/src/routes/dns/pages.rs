@@ -8,7 +8,7 @@ use bytes::Bytes;
 use http::Response;
 use http_body_util::Full;
 
-use pangolin_core::DnsProviderKind;
+use kyno_core::DnsProviderKind;
 
 use crate::App;
 use crate::i18n::Lang;
@@ -29,11 +29,11 @@ fn ok_html(body: String) -> http::Result<Resp> {
 pub async fn render(app: &Arc<App>, csrf: &str, lang: Lang) -> http::Result<Resp> {
     // The reads run on the blocking pool (issue #254).
     let providers = app
-        .with_db_or(|db| pangolin_core::db::list_dns_providers(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_dns_providers(db).unwrap_or_default())
         .await;
     let mut domain_counts: HashMap<String, usize> = HashMap::new();
     let domains = app
-        .with_db_or(|db| pangolin_core::db::list_domains(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_domains(db).unwrap_or_default())
         .await;
     for d in domains {
         if let Some(p) = d.dns_provider {
@@ -66,7 +66,7 @@ pub async fn render_edit_page(
         return Ok(crate::not_found(lang, csrf));
     };
     let provider = app
-        .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &name).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_dns_provider(db, &name).unwrap_or(None))
         .await;
     let Some(provider) = provider else {
         return Ok(crate::not_found(lang, csrf));
@@ -104,7 +104,7 @@ pub(super) fn build_new_form<'a>(
 /// `empty_form(Some(p), None, "dns")` from the pre-refactor
 /// `routes/dns.rs`.
 pub(super) fn build_edit_form<'a>(
-    provider: &'a pangolin_core::types::DnsProvider,
+    provider: &'a kyno_core::types::DnsProvider,
     error: Option<&'a str>,
     lang: Lang,
 ) -> DnsProvidersEditTemplate<'a> {

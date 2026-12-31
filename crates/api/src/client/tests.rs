@@ -25,7 +25,7 @@ fn a_request_carries_no_signature() {
     // not, and the header is gone from the protocol.
     let req = client().get("/api/v1/connect");
     assert!(
-        req.headers.get("x-pangolin-node-sig").is_none(),
+        req.headers.get("kyno-node-sig").is_none(),
         "the node signs nothing any more: {:?}",
         req.headers
     );

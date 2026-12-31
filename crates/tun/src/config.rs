@@ -1,10 +1,10 @@
-//! Configuration for the `pangolin-tun` binary. Loaded from `tun.yml`
+//! Configuration for the `kyno-tun` binary. Loaded from `tun.yml`
 //! (see `docs/configuration.md#tunyml--tunnel-client-configuration`).
 //! The top level of `tun.yml` is the list of **gateways** the tun
 //! connects to — one entry per gateway, each with its own connection
 //! target, auth token and node name — plus the `[log]` sub-section
 //! for log routing and the `lock_dir` the instance locks live in. The
-//! file is intentionally separate from `ngx.yml`: the two binaries
+//! file is intentionally separate from `front.yml`: the two binaries
 //! share a protocol, not a process, and mixing their configs would
 //! hide which knob affects which surface.
 //!
@@ -35,8 +35,8 @@ use figment::providers::{Env, Format, Yaml};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use pangolin_core::config::LogConfig;
-use pangolin_core::parse::{TUN_NAME_MAX, is_valid_tun_name};
+use kyno_core::config::LogConfig;
+use kyno_core::parse::{TUN_NAME_MAX, is_valid_tun_name};
 use pangolin_tun::{TransportSelector, TunSettings};
 
 use crate::instance_lock;
@@ -155,8 +155,8 @@ pub struct GatewayEntry {
     /// [`GatewayEntry::resolved_pin_path`].
     ///
     /// The packaged deployment needs the explicit form: its
-    /// configuration lives in `/etc/pangolin/tun.yml`, and the
-    /// derived path would put the pin file in `/etc/pangolin/`,
+    /// configuration lives in `/etc/kynofront/tun.yml`, and the
+    /// derived path would put the pin file in `/etc/kynofront/`,
     /// which the service user cannot write to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_path: Option<PathBuf>,
@@ -252,7 +252,7 @@ impl GatewayEntry {
     }
 }
 
-/// Top-level config for the `pangolin-tun` binary. Read once at startup.
+/// Top-level config for the `kyno-tun` binary. Read once at startup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct TunConfig {
     /// The gateways the tun connects to.
@@ -319,7 +319,7 @@ impl TunConfig {
     /// Unix: `$XDG_RUNTIME_DIR`, and `/tmp` when that variable is not
     /// set — the runtime directory belongs to the user session, so
     /// the lock is per user, while the `/tmp` fallback is shared by
-    /// everybody on the machine. Windows: `%LOCALAPPDATA%\Pangolin\lock`,
+    /// everybody on the machine. Windows: `%LOCALAPPDATA%\KynoFront\lock`,
     /// and the temporary directory when `LOCALAPPDATA` is not set.
     ///
     /// The directory is created by the lock itself when it does not
@@ -327,8 +327,8 @@ impl TunConfig {
     pub fn default_lock_dir() -> PathBuf {
         if cfg!(windows) {
             return match std::env::var("LOCALAPPDATA") {
-                Ok(dir) if !dir.is_empty() => PathBuf::from(dir).join("Pangolin").join("lock"),
-                _ => std::env::temp_dir().join("Pangolin").join("lock"),
+                Ok(dir) if !dir.is_empty() => PathBuf::from(dir).join("KynoFront").join("lock"),
+                _ => std::env::temp_dir().join("KynoFront").join("lock"),
             };
         }
         match std::env::var("XDG_RUNTIME_DIR") {
@@ -490,7 +490,7 @@ pub fn validate(c: &TunConfig) -> anyhow::Result<()> {
 
 /// The rules one gateway entry has to satisfy.
 ///
-/// The name rule is the gateway's own rule: `pangolin_core::parse`
+/// The name rule is the gateway's own rule: `kyno_core::parse`
 /// holds it, because the gateway stores the name as the primary key
 /// of its `tun` table and parses it out of a `backend:` prefix. The
 /// client refuses the same names the gateway would, from the same

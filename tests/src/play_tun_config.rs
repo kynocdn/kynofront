@@ -1,7 +1,7 @@
 //! The deploy switch that keeps a hand-written remote `tun.yml`
 //! (issue #294).
 //!
-//! `make play-tun` re-renders `/usr/local/pangolin/tun.yml` on every
+//! `make play-tun` re-renders `/usr/local/kynofront/tun.yml` on every
 //! tun host from the values in `.env`. An operator who keeps a
 //! per-host `tun.yml` on the box needs a deploy that leaves it alone:
 //! `PLAY_TUN_CONFIG=skip` is that switch.
@@ -27,8 +27,8 @@ use crate::common::{read_repo_file, repo_root};
 const TUN_ROLE_TASKS: [&str; 10] = [
     "Check the remote tun.yml exists (PLAY_TUN_CONFIG=skip)",
     "Fail when skipping the upload on a host without tun.yml",
-    "Check if pangolin user exists",
-    "Create pangolin user (only if absent)",
+    "Check if kynofront user exists",
+    "Create kynofront user (only if absent)",
     "Create workdir",
     "Backup existing tun binary to .bak",
     "Upload tun binary",
@@ -39,7 +39,7 @@ const TUN_ROLE_TASKS: [&str; 10] = [
 
 /// The path the tun client reads its configuration from — the file
 /// the switch protects.
-const REMOTE_TUN_CONFIG: &str = "/usr/local/pangolin/tun.yml";
+const REMOTE_TUN_CONFIG: &str = "/usr/local/kynofront/tun.yml";
 
 /// Run `make -n -f <repo>/Makefile <target>` in `cwd`.
 ///
@@ -168,7 +168,7 @@ fn play_tun_skips_config_upload_when_play_tun_config_is_skip() {
         .find(|line| line.contains("PLAY_TUN_CONFIG=skip"))
         .unwrap_or_else(|| panic!("the skip deploy must announce itself:\n{stdout}"));
     assert!(
-        notice.contains("keeping the remote /usr/local/pangolin/tun.yml"),
+        notice.contains("keeping the remote /usr/local/kynofront/tun.yml"),
         "the notice must name the file it keeps:\n{notice}"
     );
     assert!(
@@ -473,11 +473,11 @@ fn tun_role_fails_fast_when_skipping_upload_without_remote_config() {
 #[test]
 fn play_targets_run_even_when_a_same_named_file_exists() {
     let dir = deploy_dir();
-    for target in ["play", "play-ngx", "play-tun"] {
+    for target in ["play", "play-front", "play-tun"] {
         fs::write(dir.path().join(target), "").expect("write the shadowing file");
     }
 
-    for target in ["play", "play-ngx", "play-tun"] {
+    for target in ["play", "play-front", "play-tun"] {
         let Some(output) = make_dry_run(dir.path(), target, None) else {
             return;
         };

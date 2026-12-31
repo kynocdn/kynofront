@@ -2,7 +2,7 @@
 //!
 //! ## What we exercise
 //!
-//! A real `pangolin-ngx` and a real `pangolin-tun`. The tun log is
+//! A real `kyno-front` and a real `kyno-tun`. The tun log is
 //! the only place an operator can see **why** a tun-backed request
 //! failed, so these tests pin the four things that matter:
 //!
@@ -20,14 +20,14 @@
 //!    comes online and goes offline produces one `kind=event` row
 //!    each.
 //!
-//! Prerequisite: `make build` (the tests spawn `pangolin-ngx` and
-//! `pangolin-tun` from `target/release/` or `bin/`).
+//! Prerequisite: `make build` (the tests spawn `kyno-front` and
+//! `kyno-tun` from `target/release/` or `bin/`).
 
 use std::time::Duration;
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::types::{Domain, HostMode, Site};
 use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -35,7 +35,7 @@ use tokio::time::timeout;
 
 use crate::admin_harness::AdminClient;
 use crate::harness::{
-    NgxProcess, TunProcess, admin_session_cookie, init_pangolin_db, raw_request,
+    FrontProcess, TunProcess, admin_session_cookie, init_kynofront_db, raw_request,
     read_sse_data_frames, wait_for_log,
 };
 
@@ -80,7 +80,7 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 /// Insert a tun row with a known token. The token is stored in the
 /// clear, which is what the tun presents.
 fn seed_tun(conn: &Connection, name: &str) {
-    use pangolin_core::types::Tun;
+    use kyno_core::types::Tun;
     db::upsert_tun(
         conn,
         &Tun {
@@ -180,12 +180,12 @@ fn rows_of_kind<'a>(rows: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_
 
 /// Read the SSE frames of one stream.
 async fn read_stream(
-    ngx: &NgxProcess,
+    front: &FrontProcess,
     path: &str,
     cookie: Option<&str>,
     within: Duration,
 ) -> Vec<String> {
-    let addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let addr = format!("127.0.0.1:{}", front.admin_port);
     read_sse_data_frames(&addr, path, within, cookie)
         .await
         .unwrap_or_else(|e| panic!("read {path}: {e}"))
@@ -197,11 +197,11 @@ async fn read_stream(
 /// registers the session — the gateway answers the tun's handshake
 /// first — so a test that depends on the tun being *usable* has to
 /// wait for the gateway's own line.
-async fn wait_for_the_gateway_to_register_the_tun(ngx: &NgxProcess) {
+async fn wait_for_the_gateway_to_register_the_tun(front: &FrontProcess) {
     assert!(
-        wait_for_log(&ngx.log, "connected over", Duration::from_secs(15)).await,
-        "the gateway never registered the tun session\nngx log:\n{}",
-        ngx.log_string()
+        wait_for_log(&front.log, "connected over", Duration::from_secs(15)).await,
+        "the gateway never registered the tun session\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -217,8 +217,8 @@ async fn wait_for_the_gateway_to_register_the_tun(ngx: &NgxProcess) {
 /// short-circuits to a plain-JSON 401 whose body names the stream.
 #[tokio::test]
 async fn tun_log_sse_requires_auth() {
-    let ngx = NgxProcess::start(init_pangolin_db).await;
-    let addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let front = FrontProcess::start(init_kynofront_db).await;
+    let addr = format!("127.0.0.1:{}", front.admin_port);
 
     let mut stream: TcpStream = timeout(Duration::from_secs(5), TcpStream::connect(&addr))
         .await
@@ -242,8 +242,8 @@ async fn tun_log_sse_requires_auth() {
     assert_eq!(
         status,
         401,
-        "expected 401 Unauthorized, got {status}. body={text:?}\nngx log:\n{}",
-        ngx.log_string()
+        "expected 401 Unauthorized, got {status}. body={text:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         text.to_ascii_lowercase().contains("application/json"),
@@ -265,10 +265,10 @@ async fn tun_log_sse_requires_auth() {
 async fn tun_log_sse_replays_then_streams_live() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office");
             seed_site(&conn, "tun-site", &format!("office:http://{backend_addr}"));
@@ -279,18 +279,18 @@ async fn tun_log_sse_replays_then_streams_live() {
 
     // The tun has to be online, or the request never reaches the
     // tunnel at all.
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
-    wait_for_the_gateway_to_register_the_tun(&ngx).await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
+    wait_for_the_gateway_to_register_the_tun(&front).await;
 
-    let session_cookie = admin_session_cookie(&ngx).await;
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let session_cookie = admin_session_cookie(&front).await;
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     // 1) A request **before** the stream opens — it must be replayed.
     let (status_before, _) = raw_request(&http_addr, "tun.test", "GET", "/before", b"").await;
     assert_eq!(status_before, 200, "the tun request must succeed");
 
     // 2) Open the stream and let the replay drain.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let sse_cookie = session_cookie.clone();
     let sse_task = tokio::spawn(async move {
         read_sse_data_frames(
@@ -311,8 +311,8 @@ async fn tun_log_sse_replays_then_streams_live() {
     let rows = rows(&frames);
     assert!(
         !rows.is_empty(),
-        "expected at least one tun log row, got 0. frames={frames:?}\nngx log:\n{}",
-        ngx.log_string()
+        "expected at least one tun log row, got 0. frames={frames:?}\nfront log:\n{}",
+        front.log_string()
     );
 
     for path in ["/before", "/after"] {
@@ -321,8 +321,8 @@ async fn tun_log_sse_replays_then_streams_live() {
             .find(|r| r.get("path").and_then(|p| p.as_str()) == Some(path))
             .unwrap_or_else(|| {
                 panic!(
-                    "no tun log row for path={path}. rows={rows:?}\nngx log:\n{}",
-                    ngx.log_string()
+                    "no tun log row for path={path}. rows={rows:?}\nfront log:\n{}",
+                    front.log_string()
                 )
             });
         assert_eq!(row["kind"], "request");
@@ -350,9 +350,9 @@ async fn tun_log_sse_replays_then_streams_live() {
 /// failure and the reason.
 #[tokio::test]
 async fn tun_offline_request_appears_in_the_tun_log_with_the_reason() {
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office");
             // A backend nobody listens on — the tun is not running
@@ -363,21 +363,21 @@ async fn tun_offline_request_appears_in_the_tun_log_with_the_reason() {
     })
     .await;
 
-    let session_cookie = admin_session_cookie(&ngx).await;
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let session_cookie = admin_session_cookie(&front).await;
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     // The request fails — the client sees a 502.
     let (status, _) = raw_request(&http_addr, "tun.test", "GET", "/offline", b"").await;
     assert_eq!(
         status,
         502,
-        "an offline tun must answer 502\nngx log:\n{}",
-        ngx.log_string()
+        "an offline tun must answer 502\nfront log:\n{}",
+        front.log_string()
     );
 
     // The tun log carries the failure.
     let tun_frames = read_stream(
-        &ngx,
+        &front,
         "/api/logs/tun/stream",
         Some(&session_cookie),
         Duration::from_secs(2),
@@ -388,8 +388,8 @@ async fn tun_offline_request_appears_in_the_tun_log_with_the_reason() {
     assert_eq!(
         errors.len(),
         1,
-        "exactly one failure row, got {errors:?}\nngx log:\n{}",
-        ngx.log_string()
+        "exactly one failure row, got {errors:?}\nfront log:\n{}",
+        front.log_string()
     );
     let row = errors[0];
     assert_eq!(row["error_kind"], "not_online");
@@ -410,7 +410,7 @@ async fn tun_offline_request_appears_in_the_tun_log_with_the_reason() {
     // issue keeps on purpose: the access log records what reached a
     // backend, the tun log records what the tunnel did.
     let access_frames = read_stream(
-        &ngx,
+        &front,
         "/api/logs/stream",
         Some(&session_cookie),
         Duration::from_secs(2),
@@ -442,10 +442,10 @@ async fn tun_refused_backend_appears_with_the_tun_reason() {
         port
     };
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let dead_port = dead_port;
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office");
             seed_site(
@@ -458,22 +458,22 @@ async fn tun_refused_backend_appears_with_the_tun_reason() {
     })
     .await;
 
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
-    wait_for_the_gateway_to_register_the_tun(&ngx).await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
+    wait_for_the_gateway_to_register_the_tun(&front).await;
 
-    let session_cookie = admin_session_cookie(&ngx).await;
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let session_cookie = admin_session_cookie(&front).await;
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     let (status, _) = raw_request(&http_addr, "tun.test", "GET", "/refused", b"").await;
     assert_eq!(
         status,
         502,
-        "a refused backend must answer 502\nngx log:\n{}",
-        ngx.log_string()
+        "a refused backend must answer 502\nfront log:\n{}",
+        front.log_string()
     );
 
     let tun_frames = read_stream(
-        &ngx,
+        &front,
         "/api/logs/tun/stream",
         Some(&session_cookie),
         Duration::from_secs(2),
@@ -486,8 +486,8 @@ async fn tun_refused_backend_appears_with_the_tun_reason() {
         .find(|r| r.get("error_kind").and_then(|k| k.as_str()) == Some("backend_refused"))
         .unwrap_or_else(|| {
             panic!(
-                "no backend_refused row: {errors:?}\nngx log:\n{}",
-                ngx.log_string()
+                "no backend_refused row: {errors:?}\nfront log:\n{}",
+                front.log_string()
             )
         });
     assert_eq!(refused["tun"], "office");
@@ -507,10 +507,10 @@ async fn tun_refused_backend_appears_with_the_tun_reason() {
 async fn tun_connect_and_disconnect_appear_as_events() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_tun(&conn, "office");
             seed_site(&conn, "tun-site", &format!("office:http://{backend_addr}"));
@@ -519,11 +519,11 @@ async fn tun_connect_and_disconnect_appear_as_events() {
     })
     .await;
 
-    let session_cookie = admin_session_cookie(&ngx).await;
+    let session_cookie = admin_session_cookie(&front).await;
 
     // The stream is open **before** the tun arrives, so both events
     // arrive on the live tail.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let sse_cookie = session_cookie.clone();
     let sse_task = tokio::spawn(async move {
         read_sse_data_frames(
@@ -545,8 +545,8 @@ async fn tun_connect_and_disconnect_appear_as_events() {
     // test's budget — and the tun has no signal handler that would
     // close the connection on the way out.
     {
-        let _tun = TunProcess::start_with_transport(&ngx, "office", "test-token", "tcp").await;
-        wait_for_the_gateway_to_register_the_tun(&ngx).await;
+        let _tun = TunProcess::start_with_transport(&front, "office", "test-token", "tcp").await;
+        wait_for_the_gateway_to_register_the_tun(&front).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     // The tun is killed by the drop above; the gateway sees the
@@ -562,13 +562,13 @@ async fn tun_connect_and_disconnect_appear_as_events() {
         .collect();
     assert!(
         names.contains(&"connected"),
-        "the tun's arrival must be an event: {events:?}\nngx log:\n{}",
-        ngx.log_string()
+        "the tun's arrival must be an event: {events:?}\nfront log:\n{}",
+        front.log_string()
     );
     assert!(
         names.contains(&"disconnected"),
-        "the tun's departure must be an event: {events:?}\nngx log:\n{}",
-        ngx.log_string()
+        "the tun's departure must be an event: {events:?}\nfront log:\n{}",
+        front.log_string()
     );
     for event in &events {
         assert_eq!(event["kind"], "event");
@@ -584,7 +584,7 @@ async fn tun_connect_and_disconnect_appear_as_events() {
 /// session, and points at the stream.
 #[tokio::test]
 async fn tun_log_admin_page_renders() {
-    let ngx = NgxProcess::start(init_pangolin_db).await;
+    let front = FrontProcess::start(init_kynofront_db).await;
 
     // Without a session the page is not reachable (the same as every
     // other admin page).
@@ -593,7 +593,7 @@ async fn tun_log_admin_page_renders() {
         .build()
         .expect("client");
     let resp = anonymous
-        .get(&format!("http://127.0.0.1:{}/logs/tun", ngx.admin_port))
+        .get(&format!("http://127.0.0.1:{}/logs/tun", front.admin_port))
         .send()
         .await
         .expect("GET /logs/tun");
@@ -603,7 +603,7 @@ async fn tun_log_admin_page_renders() {
         "an unauthenticated /logs/tun must not be readable"
     );
 
-    let client = AdminClient::new(&ngx);
+    let client = AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
     let resp = client.get("/logs/tun").await.expect("GET /logs/tun");
     assert_eq!(resp.status().as_u16(), 200, "/logs/tun must be 200 OK");

@@ -1,7 +1,7 @@
 # Bot logs
 
 Bot logs record requests from verified search crawlers, AI scrapers, social
-link preview bots, and monitoring probes. Pangolin writes the entries to
+link preview bots, and monitoring probes. KynoFront writes the entries to
 daily JSONL files, streams them over a dedicated SSE endpoint, and counts
 requests by bot and host. The existing `AccessLogEntry` pipeline still
 feeds the in-memory ring buffer and SSE stream for `/logs`.
@@ -61,7 +61,7 @@ in background tasks started by `App::start_bot_writer`. Disk I/O for
 JSONL happens in `BotLogWriter::run`.
 
 The crawler is verified **once** per request (issue #253): the verdict
-is computed in `request_filter` — where the `P-Known-Bot` header and
+is computed in `request_filter` — where the `Kyno-Known-Bot` header and
 the rate limiter's bot exemption need it — and travels with the
 request to the bot side-channel. `App::push_access_log_verified` takes
 the verdict; `App::push_access_log` is the variant for a caller that
@@ -98,7 +98,7 @@ the difference to the upstream Go library — is documented in
   (operator files that were skipped) and `rdns_overflow()` (reverse-DNS
   lookups dropped because the queue was full).
 
-### `crates/pangolin-core/src/bot.rs`
+### `crates/kyno-core/src/bot.rs`
 
 Thin adapter: `verify_bot` → `Option<BotIdentity>` only when verified.
 `BotCategory` is **the crate's** type: the crate owns the vocabulary of the
@@ -115,13 +115,13 @@ fallback for a bucket the crate gains later.
 admin panel's badge shows — every bot that is not `Ready`, i.e. whose
 address list is missing or stale (issue #158).
 
-### `crates/pangolin-core/src/bot_log.rs`
+### `crates/kyno-core/src/bot_log.rs`
 
 JSONL writer + ring buffer + (stage-3) history reader.
 
 The writer *mechanism* — the queue, the coalescing window, the daily
 rotation, the fdatasync timer, the overflow policy — lives in
-`crates/pangolin-core/src/jsonl.rs` (`JsonlWriter<T>`), which the
+`crates/kyno-core/src/jsonl.rs` (`JsonlWriter<T>`), which the
 referral log and the access log (issue #385) share. This section
 describes what is specific to the bot channel.
 
@@ -192,7 +192,7 @@ describes what is specific to the bot channel.
     helpers, pin the same wire format the live-tail page renders
     so the two views look identical.
 
-### `crates/pangolin-core/src/supervisor.rs`
+### `crates/kyno-core/src/supervisor.rs`
 
 The writer task is supervised: a panic in it must not stop the JSONL file
 from growing for the rest of the process lifetime. Without a supervisor the
@@ -256,7 +256,7 @@ view of the write path:
   returns is alive by every measure the panel has; the queue-full warning is
   the signal there.
 
-### `crates/pangolin-core/src/bot_stats.rs`
+### `crates/kyno-core/src/bot_stats.rs`
 
 `BotStats` — `Arc<BotStats>` shared with admin handlers.
 
@@ -319,7 +319,7 @@ own drop counter, reported by the writer panel. The banner quotes the
 cap from the code constant, so a bump of `MAX_UNIQUE_PAIRS` shows up
 on the page without a translation change.
 
-### `crates/pangolin-core/src/app.rs`
+### `crates/kyno-core/src/app.rs`
 
 Wires everything together. New `App` fields:
 
@@ -337,7 +337,7 @@ Wires everything together. New `App` fields:
 
 `App::new` spawns the writer task on the current tokio runtime (no-op in
 test contexts without a runtime). `App::push_access_log` runs the fan-out.
-`App::shutdown_bot_writer` is called from `ngx::main` after the pingora
+`App::shutdown_bot_writer` is called from `front::main` after the pingora
 drain to flush the JSONL queue before the process exits.
 
 The writer task runs under a supervisor (`supervisor::supervise`), so a panic
@@ -345,7 +345,7 @@ in it restarts the task instead of killing the side channel. The supervisor's
 handle is the one `App::shutdown_bot_writer` awaits; the writer's own handle
 stays inside the supervisor.
 
-### `crates/ngx/src/proxy.rs`
+### `crates/front/src/proxy.rs`
 
 - `request_user_agent(&RequestHeader) -> Option<&str>` — reads the
   `User-Agent` **in place** out of the request headers (issue #224). The
@@ -363,7 +363,7 @@ stays inside the supervisor.
   the same referer for the same request — the analyst joins the two
   tables on it.
 
-### `crates/ngx/src/main.rs`
+### `crates/front/src/main.rs`
 
 Calls `app.shutdown_bot_writer()` after `drain_services` returns so the
 most-recent bot entries are flushed before the runtime drops.
@@ -439,8 +439,8 @@ repository, not an operator error, and must never reach production
 silently.
 
 The health crosses the crate boundary as plain data
-(`pangolin_core::bot::BotVerificationHealth`), because `crates/admin`
-depends on `pangolin-core` and not on `knownbots`.
+(`kyno_core::bot::BotVerificationHealth`), because `crates/admin`
+depends on `kyno-core` and not on `knownbots`.
 
 ## JSONL wire format
 
@@ -509,7 +509,7 @@ Five rules make that safe:
   `Cache-Control: no-store` — a reused aggregate is a stale aggregate, and
   at a 30-second cadence a cache hit would be visibly wrong.
 - **Only the fragment is swapped in.** The fragment marks its own response
-  with `X-Pangolin-Fragment`, and the page's `htmx:beforeSwap` guard skips
+  with `Kyno-Fragment`, and the page's `htmx:beforeSwap` guard skips
   the swap when the marker is missing. Without the guard an expired session
   would be worse than a stale counter: the admin redirects an
   unauthenticated request to `/login`, the browser's XHR follows that
@@ -586,12 +586,12 @@ duckdb -c "
   (add `BotLogConfig`), `app.rs` (5 new fields + side-channel),
   `proxy.rs` (the `User-Agent` capture — since issue #224 read in place
   instead of copied into the per-request context), `main.rs` (shutdown
-  hook), `ngx.yml` (`log.bot` block), `docs/configuration.md` + this file.
+  hook), `front.yml` (`log.bot` block), `docs/configuration.md` + this file.
 - **stage-2** — UI: SSE handler for `/api/logs/bots/stream` +
   `/logs/bots` admin page + nav link.
 - **stage-3** — Historical view. Read-only side of the JSONL
   archive:
-  - `pangolin-core::bot_log` — `BotHistoryQuery` / `BotHistoryPage`
+  - `kyno-core::bot_log` — `BotHistoryQuery` / `BotHistoryPage`
     / `list_dates` / `file_size_for` / `query_history` (read-only,
     zero new deps). `BotLogEntry.bot_name` / `bot_vendor` are
     `Cow<'static, str>` so JSONL round-trips through `Deserialize`.
@@ -642,9 +642,9 @@ duckdb -c "
 | Unit | `admin::routes::logs::tests::*` (stage-3) | `parse_history_params` round-trips every filter, drops invalid status, decodes URL escapes, ignores unknown keys; `build_history_url` preserves all filters + omits empty ones; `render_bots_history` renders filter values back into the form + only matched rows in the table; date sidebar and pagination are full-page `/logs/bots/history` links (no HTMX fragment); `BotHistorySummary` row range + `file_size_human` bucketing |
 | Unit | `knownbots::model::registry::tests::*` (in the crate's own repository, issue #136) | A malformed operator override is skipped + reported (path + reason) and the rest of the registry still loads; a malformed **or incomplete** **embedded** config stays fatal, and every shipped embedded config is complete; `refresh_status()` derives `Ready` / `Cold` / `Failed`; `rdns_overflow()` counts the dropped reverse-DNS lookups |
 | Unit | `knownbots::model::registry::tests::embedded_bot_configs_satisfy_the_contract` (in the crate's own repository, issue #137) | The embedded bot configs satisfy the seven-rule contract — unique + non-empty `name`, non-empty `ua`, a known parser for every URL-backed bot, a usable domain list for every RDNS bot, valid `custom:` CIDRs, every `conf.d/` file compiled into `EMBEDDED_CONFIGS`, and a `category` every definition states and its `kind` allows. Offline; reports every violation in one message. `domain_usability_mirrors_the_ptr_comparison` pins the domain check against the PTR comparison it stands in for. See [`knownbots.md`](./knownbots.md) |
-| Unit | `pangolin_core::bot::tests::*` (issue #136) | `verification_health()` maps a seeded `RefreshFailure::Unreachable` to `Failed` + `Unreachable`, counts cold / ready bots, carries the config errors, and returns an empty (unavailable) health for `None`; a failed bot with a loaded prefix set still verifies and the panel row says how many prefixes are still in use; the five wire labels of the crate's vocabulary are unchanged and every one of them serializes to its snake_case label, the badge class of every bucket is pinned exactly, and a bucket the crate gains later falls into the neutral style (issue #230); an operator definition that names no `category` never reaches the registry and is reported (issue #230); `not_ready_count()` counts the cold and the failed bots, ignores the ready ones and the config errors, equals `problem_bots().len()`, and still counts a failed bot that holds its cached prefix set (issue #158) |
-| Unit | `pangolin_integration_tests::bot_category` (issue #230) | The bucket of every crawler of the registry is the one the JSONL rows carry — including the ad-quality crawlers in `ads_bot`, the one bucket the crate's own contract test cannot pin (`Monitor` allows two); the badge class of a category is the same in the Rust table and in the live-tail page's JavaScript, and the two neutral fallbacks agree |
-| Unit | `pangolin_integration_tests::knownbots_dependency` (issue #146) | The in-tree copy of the crate is gone and is not a workspace member; `pangolin-core` depends on the published crate from the registry (not a path), with the `full` feature enabled; the lockfile resolves `knownbots 0.4.0` from crates.io |
+| Unit | `kyno_core::bot::tests::*` (issue #136) | `verification_health()` maps a seeded `RefreshFailure::Unreachable` to `Failed` + `Unreachable`, counts cold / ready bots, carries the config errors, and returns an empty (unavailable) health for `None`; a failed bot with a loaded prefix set still verifies and the panel row says how many prefixes are still in use; the five wire labels of the crate's vocabulary are unchanged and every one of them serializes to its snake_case label, the badge class of every bucket is pinned exactly, and a bucket the crate gains later falls into the neutral style (issue #230); an operator definition that names no `category` never reaches the registry and is reported (issue #230); `not_ready_count()` counts the cold and the failed bots, ignores the ready ones and the config errors, equals `problem_bots().len()`, and still counts a failed bot that holds its cached prefix set (issue #158) |
+| Unit | `kyno_integration_tests::bot_category` (issue #230) | The bucket of every crawler of the registry is the one the JSONL rows carry — including the ad-quality crawlers in `ads_bot`, the one bucket the crate's own contract test cannot pin (`Monitor` allows two); the badge class of a category is the same in the Rust table and in the live-tail page's JavaScript, and the two neutral fallbacks agree |
+| Unit | `kyno_integration_tests::knownbots_dependency` (issue #146) | The in-tree copy of the crate is gone and is not a workspace member; `kyno-core` depends on the published crate from the registry (not a path), with the `full` feature enabled; the lockfile resolves `knownbots 0.4.0` from crates.io |
 | Unit | `admin::routes::logs::tests::*` (issue #136) | The `/logs/bots` page renders the verification panel with its three counts; a failed bot shows its kind + message; a config error shows its path + reason; a healthy bot is not listed; `All IP lists loaded` when nothing needs attention; the `RDNS lookups dropped` line only when the count is non-zero |
 | Unit | `admin::routes::logs::tests::*` (issue #158) | The panel header badges the bot address lists that are not ready — `data-not-ready="<count>"`, the count itself and the "may fail closed" tooltip; a failed bot that still holds its cached prefix set is counted too, and the row still reports the cached prefixes; the badge is absent when every list is loaded, when no verifier is attached, and when only an operator config file is broken |
 | Unit | `supervisor::tests::*` (issue #219) | A panicked task is restarted — the panic surfaces as a `JoinError` and the supervisor survives it; a task that always panics spends the budget after five restarts and leaves the side channel dead (`gave_up`), with the window's restart count published for the panel; a stable run resets the rolling window; a shutdown stops the supervisor from restarting; a clean exit is not restarted; an aborted supervisor takes the writer task with it |

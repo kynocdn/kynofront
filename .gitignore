@@ -56,22 +56,28 @@ Cargo.lock.bak
 /.env
 .env.local
 
-# SQLite databases created at runtime by `pangolin-ngx` (e.g. from `make start-ngx`)
+# SQLite databases created at runtime by `kyno-front` (e.g. from `make start-front`)
+/kynofront.db
+/kynofront.db-shm
+/kynofront.db-wal
+# A checkout that ran the previous release still has the old database
+# next to the old config; keep ignoring it so `git add -A` cannot
+# commit admin credentials and tunnel tokens.
 /pangolin.db
 /pangolin.db-shm
 /pangolin.db-wal
 
 # The edge cache's disk tier (issue #259).  A run from the repository
-# root leaves it next to `ngx.yml`, under the default `cache.dir`.
+# root leaves it next to `front.yml`, under the default `cache.dir`.
 /cache/
 
 # The gateway's PID file (issue #233).  Without `pid.pid_file` the
-# path is derived from the configuration file's own name (`ngx.yml` →
-# `ngx.pid`), so a run from the repository root leaves `ngx.pid` next
-# to `ngx.yml` — and a run with a renamed config (`ngx.local.yml`)
-# leaves `ngx.local.pid`.  The packaged deployments name the path
+# path is derived from the configuration file's own name (`front.yml` →
+# `front.pid`), so a run from the repository root leaves `front.pid` next
+# to `front.yml` — and a run with a renamed config (`front.local.yml`)
+# leaves `front.local.pid`.  The packaged deployments name the path
 # explicitly, outside the repository.
-/ngx.pid
+/front.pid
 *.pid
 
 # Local log files. `make init-data` writes fixture JSONL under ./logs/bots;

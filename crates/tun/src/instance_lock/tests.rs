@@ -21,7 +21,7 @@ fn process_lock_dir(dir: &Path) -> PathBuf {
 fn the_lock_file_is_named_after_the_tun() {
     assert_eq!(
         lock_path(Path::new("/run/user/1000"), "office"),
-        PathBuf::from("/run/user/1000/pangolin-tun-office.lock")
+        PathBuf::from("/run/user/1000/kyno-tun-office.lock")
     );
 }
 
@@ -269,7 +269,7 @@ fn a_refusal_without_a_readable_pid_still_names_the_tun_and_the_lock_file() {
         "the message must name the tun: {message}"
     );
     assert!(
-        message.contains("pangolin-tun-office.lock"),
+        message.contains("kyno-tun-office.lock"),
         "the message must name the lock file: {message}"
     );
     assert!(
@@ -354,9 +354,9 @@ impl HolderChild {
     fn spawn(dir: &Path, marker: &Path) -> Self {
         let child = Command::new(std::env::current_exe().expect("the test binary"))
             .args(["--exact", "instance_lock::tests::lock_holder_child"])
-            .env("PANGOLIN_TUN_LOCK_DIR", process_lock_dir(dir))
-            .env("PANGOLIN_TUN_LOCK_NAME", "killed")
-            .env("PANGOLIN_TUN_LOCK_MARKER", marker)
+            .env("KYNO_FRONT_TUN_LOCK_DIR", process_lock_dir(dir))
+            .env("KYNO_FRONT_TUN_LOCK_NAME", "killed")
+            .env("KYNO_FRONT_TUN_LOCK_MARKER", marker)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -384,11 +384,11 @@ impl Drop for HolderChild {
 /// parent that it holds it and waits to be killed.
 #[test]
 fn lock_holder_child() {
-    let Ok(dir) = std::env::var("PANGOLIN_TUN_LOCK_DIR") else {
+    let Ok(dir) = std::env::var("KYNO_FRONT_TUN_LOCK_DIR") else {
         return;
     };
-    let name = std::env::var("PANGOLIN_TUN_LOCK_NAME").expect("the parent names the tun");
-    let marker = std::env::var("PANGOLIN_TUN_LOCK_MARKER").expect("the parent names the marker");
+    let name = std::env::var("KYNO_FRONT_TUN_LOCK_NAME").expect("the parent names the tun");
+    let marker = std::env::var("KYNO_FRONT_TUN_LOCK_MARKER").expect("the parent names the marker");
     let _lock = acquire(Path::new(&dir), &name).expect("the helper takes the lock");
     fs::write(&marker, "held").expect("the helper tells the parent that it holds the lock");
     // The lock is held until the process dies.

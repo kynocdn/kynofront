@@ -8,8 +8,8 @@
 //! survive the end of the request.
 //!
 //! The end-to-end happy-path tests for the relay live in
-//! `real_e2e::ws_*` (which spawn the real `pangolin-ngx` and
-//! `pangolin-tun` binaries). This file keeps the low-level tests for
+//! `real_e2e::ws_*` (which spawn the real `kyno-front` and
+//! `kyno-tun` binaries). This file keeps the low-level tests for
 //! the half-close pump's invariants.
 
 use std::time::Duration;

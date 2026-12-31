@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-use pangolin_core::db;
-use pangolin_core::types::{Cert, Domain, HostMode, Site, Tun};
+use kyno_core::db;
+use kyno_core::types::{Cert, Domain, HostMode, Site, Tun};
 
 fn temp_conn() -> (TempDir, Connection) {
     let dir = TempDir::new().unwrap();
@@ -205,7 +205,7 @@ fn admin_certs_crud() {
         acme_dns_provider: None,
         acme_account_id: None,
         issued_at: 0,
-        status: pangolin_core::CertStatus::Issued,
+        status: kyno_core::CertStatus::Issued,
         started_at: None,
         last_error: None,
         next_retry_at: None,
@@ -260,10 +260,10 @@ fn admin_reload_indexes() {
     // Build indexes
     let sites = db::list_sites(&conn).unwrap();
     let domains = db::list_domains(&conn).unwrap();
-    let indexes = pangolin_core::index::Indexes::build(sites, domains);
+    let indexes = kyno_core::index::Indexes::build(sites, domains);
 
     // Look up
-    let result = pangolin_core::index::lookup_site(&indexes, "reload.example.com");
+    let result = kyno_core::index::lookup_site(&indexes, "reload.example.com");
     assert!(result.is_some());
     assert_eq!(result.unwrap().name, "reload-test");
 }

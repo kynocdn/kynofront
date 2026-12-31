@@ -15,7 +15,7 @@ bot. It is a Rust port of the upstream Go library
 This document defines the bot configuration format, what verification
 guarantees, and which upstream features are out of scope.
 
-Pangolin uses the published `knownbots` 0.4.0 crate. This repository
+KynoFront uses the published `knownbots` 0.4.0 crate. This repository
 documents how the admin UI exposes verification and which settings
 operators can configure. The crate defines and assigns
 [bot categories](#the-category-vocabulary).
@@ -124,14 +124,14 @@ definition states its own. Two things follow for the operator.
 `category` as a required field: a document without one is incomplete, so
 it never reaches the registry. The crawler in it is then **not verified** —
 its traffic is not recognised as a bot's, it gets no bot-log row, no
-`P-Known-Bot` header and no rate-limit exemption, and it is missing from
+`Kyno-Known-Bot` header and no rate-limit exemption, and it is missing from
 the site's bot list. The file is **not** fatal: the rest of the registry
 loads, the gateway starts, and the file is reported as skipped — on
 `/logs/bots` under "Verification status", and in the gateway log at
 startup:
 
 ```
-WARN bot config skipped: /var/lib/pangolin/logs/bots/cache/conf.d/mybot.yaml — missing required 'category' field
+WARN bot config skipped: /var/lib/kynofront/logs/bots/cache/conf.d/mybot.yaml — missing required 'category' field
 ```
 
 **So an existing override file needs one line.** A file written for 0.3.0
@@ -243,12 +243,12 @@ off, so a token of the vendor does not reach the log.
 A list that fails to refresh **keeps the prefixes that were already loaded**
 — the crawler keeps verifying from them.
 
-The crate logs through `tracing`, and pangolin installs no tracing
+The crate logs through `tracing`, and kynofront installs no tracing
 subscriber, so the reason reaches the operator through
 `Validator::refresh_status()` and the "Verification status" panel, not
 through the gateway log. The one line the operator misses is the repair
 itself — *"the endpoint refused the request; the other address family
-delivered the list"* — which the crate logs and pangolin drops.
+delivered the list"* — which the crate logs and kynofront drops.
 
 ### The order the verifier uses
 
@@ -265,7 +265,7 @@ request that triggered it fails closed. See
 
 | Verdict field | Where it ends up |
 | ------------- | ---------------- |
-| `name` (the registry id, e.g. `googlebot`) | JSONL `bot_name`, and the `P-Known-Bot` response header (empty when the request is not a verified bot) |
+| `name` (the registry id, e.g. `googlebot`) | JSONL `bot_name`, and the `Kyno-Known-Bot` response header (empty when the request is not a verified bot) |
 | `vendor` (e.g. `Google`) | JSONL `bot_vendor` |
 | `kind` (e.g. `SearchEngine`) | the fine-grained kind of the crawler — **not persisted**; the row carries the coarse `category` |
 | `category` (e.g. `SearchEngine`) | JSONL `bot_category`, the coarse bucket of the crate's vocabulary (`search_engine`, `ai_bot`, `social`, `ads_bot`, `monitoring`) |
@@ -282,7 +282,7 @@ The crate classifies a bot by `BotKind` (`SearchEngine`, `SocialMedia`,
 The **category** is the coarse bucket the admin UI groups by, and since 0.4.0
 the crate owns it: every bot definition states its own `category:`, the crate
 publishes the `BotCategory` type with its wire labels, and the host consumes
-both. Pangolin keeps no second copy of the enum, so there is no second source
+both. KynoFront keeps no second copy of the enum, so there is no second source
 of truth that could drift away from the labels the JSONL rows carry.
 
 | `BotKind` | Category | Wire label |
@@ -304,8 +304,8 @@ The wire labels are the JSONL `bot_category` of every row and the values of
 the `/logs/bots` filters; they must not drift. They are the crate's
 vocabulary now — the label the crate publishes is the label the rows carry.
 
-The **badge** that paints a category is pangolin's own vocabulary and stays
-here: `BotCategoryStyle` in `crates/pangolin-core/src/bot.rs` is an
+The **badge** that paints a category is kynofront's own vocabulary and stays
+here: `BotCategoryStyle` in `crates/kyno-core/src/bot.rs` is an
 extension trait — the category type belongs to the crate, so it cannot carry
 an inherent method — that maps a category to its Tailwind classes. Its
 fallback branch paints a bucket the crate gains later the neutral way, the
@@ -316,7 +316,7 @@ not know.
 
 The verifier **fails closed**: everything that is not positively verified is
 an ordinary request. No bot-log row is written, no bot counter moves, and
-`P-Known-Bot` stays empty. The generic access log still records it — a
+`Kyno-Known-Bot` stays empty. The generic access log still records it — a
 forged bot is still a request.
 
 Four consequences follow, each from a specific mechanism:
@@ -371,7 +371,7 @@ reads:
 Notes:
 
 - **`name` is the id.** It is the value written to the JSONL `bot_name` field
-  and to the `P-Known-Bot` header. It is also the key an operator override
+  and to the `Kyno-Known-Bot` header. It is also the key an operator override
   replaces on.
 - **`category` is the coarse bucket the crawler is grouped into**, and it is
   the crate's vocabulary: the definition states it, the crate publishes the
@@ -460,7 +460,7 @@ cargo test --all-features --test live -- --ignored
 
 Embedded bots are added in the **crate's own repository**
 ([`cnlangzi/knownbots-rust`](https://github.com/cnlangzi/knownbots-rust)),
-not here — pangolin consumes the published crate and does not carry a copy of
+not here — kynofront consumes the published crate and does not carry a copy of
 its registry.
 
 1. Write the YAML file into the crate's `conf.d/`.
@@ -492,7 +492,7 @@ its registry.
 
 Removing a bot is the same in reverse: delete the file **and** its
 `EMBEDDED_CONFIGS` entry. A file left behind without the entry is caught by
-rule 6. A new bot reaches pangolin when the crate is re-published and the
+rule 6. A new bot reaches kynofront when the crate is re-published and the
 dependency is bumped.
 
 ### An operator override
@@ -566,7 +566,7 @@ carries one parses here and the key is ignored.
 - **The PTR lookup is asynchronous here.** Upstream resolves the hostname
   inline on the request path; this port queues the lookup and fails the
   current request closed. See [What is not logged](#what-is-not-logged).
-- **`vendor:` is a pangolin addition.** Upstream's configs have no vendor
+- **`vendor:` is a kynofront addition.** Upstream's configs have no vendor
   field at all; the JSONL `bot_vendor` and the admin UI's vendor column are
   this port's own.
 - The configs **both projects ship** are otherwise identical, with these

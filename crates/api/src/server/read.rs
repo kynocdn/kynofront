@@ -23,9 +23,9 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
     let runtime = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::get_api_config(db).unwrap_or(None))
+        .with_db_or(|db| kyno_core::db::get_api_config(db).unwrap_or(None))
         .await;
-    // The node dials the KynoCDN Console, so the address the KynoCDN Console has
+    // The node dials the KynoDash, so the address the KynoDash has
     // to reach is the one the node dials **out** to — the console API.
     let (console_api, console_enabled, sync_epoch, sync_version) = match runtime {
         Some(row) => {
@@ -38,7 +38,7 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
             )
         }
         None => (
-            pangolin_core::db::DEFAULT_CONSOLE_API.to_string(),
+            kyno_core::db::DEFAULT_CONSOLE_API.to_string(),
             false,
             String::new(),
             String::new(),
@@ -48,7 +48,7 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
         .state
         .app
         .with_db_or(|db| {
-            pangolin_core::db::list_tuns(db)
+            kyno_core::db::list_tuns(db)
                 .unwrap_or_default()
                 .into_iter()
                 .map(|t| TunnelNodeView {
@@ -62,8 +62,8 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
     let view = InstanceView {
         // The node id is the machine's hostname, read at runtime
         // (issue #364) — it is not stored anywhere.
-        node_id: pangolin_core::node_id(),
-        version: pangolin_core::VERSION,
+        node_id: kyno_core::node_id(),
+        version: kyno_core::VERSION,
         uptime_seconds: ctx.state.app.ratelimit_snapshot().uptime_secs,
         dashboard_key_fingerprint: ctx.state.dashboard_key.fingerprint(),
         console_api,
@@ -85,7 +85,7 @@ pub async fn instance(ctx: &Ctx<'_>) -> ApiResponse {
 /// The list is the node's own snapshot of what the console pushed: the
 /// console reconciles against it after a reconnect, because the
 /// store is in memory and a restart empties it.
-pub fn peer_block_views(store: &pangolin_core::peer_blocks::PeerBlockList) -> Vec<PeerBlockView> {
+pub fn peer_block_views(store: &kyno_core::peer_blocks::PeerBlockList) -> Vec<PeerBlockView> {
     store
         .list()
         .into_iter()
@@ -124,7 +124,7 @@ pub async fn list_peer_blocks(ctx: &Ctx<'_>) -> ApiResponse {
 /// `None` when the file is gone: the row survives a missing file (an
 /// operator may have removed it by hand), and the view then carries
 /// no digest and no size.
-pub async fn read_blob(cert: &pangolin_core::types::Cert) -> Option<Vec<u8>> {
+pub async fn read_blob(cert: &kyno_core::types::Cert) -> Option<Vec<u8>> {
     if cert.cert_file.is_empty() {
         return None;
     }
@@ -134,11 +134,11 @@ pub async fn read_blob(cert: &pangolin_core::types::Cert) -> Option<Vec<u8>> {
 /// The view of one stored certificate.
 ///
 /// The digest and the size describe the blob the node actually holds,
-/// so the KynoCDN Console can tell whether the copy in its central store is
+/// so the KynoDash can tell whether the copy in its central store is
 /// behind the one on the node.
-pub async fn cert_view(cert: &pangolin_core::types::Cert) -> pangolin_core::CertView {
+pub async fn cert_view(cert: &kyno_core::types::Cert) -> kyno_core::CertView {
     let blob = read_blob(cert).await;
-    pangolin_core::CertView::of(cert, blob.as_deref())
+    kyno_core::CertView::of(cert, blob.as_deref())
 }
 
 /// `GET /api/v1/certs` — the certificates this node holds.
@@ -150,7 +150,7 @@ pub async fn list_certs(ctx: &Ctx<'_>) -> ApiResponse {
     let certs = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_certs(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_certs(db).unwrap_or_default())
         .await;
     // The views are built before the page is cut: the page carries
     // whole entries, digest and size included.
@@ -168,7 +168,7 @@ pub async fn get_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     let found = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_cert(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_cert(db, &key).unwrap_or(None))
         .await;
     match found {
         Some(cert) => {
@@ -188,7 +188,7 @@ pub async fn get_cert_blob(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     let found = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_cert(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_cert(db, &key).unwrap_or(None))
         .await;
     let Some(cert) = found else {
         return ApiResponse::error(&cert_not_found(domain));
@@ -213,7 +213,7 @@ pub async fn list_sites(ctx: &Ctx<'_>) -> ApiResponse {
     let sites = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_sites(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_sites(db).unwrap_or_default())
         .await;
     let items = page.slice(&sites);
     ApiResponse::json_of(200, &items)
@@ -225,7 +225,7 @@ pub async fn get_site(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
     let site = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_site(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_site(db, &key).unwrap_or(None))
         .await;
     match site {
         Some(site) => ApiResponse::json_of(200, &site),
@@ -242,7 +242,7 @@ pub async fn list_domains(ctx: &Ctx<'_>) -> ApiResponse {
     let domains = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_domains(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_domains(db).unwrap_or_default())
         .await;
     let items = page.slice(&domains);
     ApiResponse::json_of(200, &items)
@@ -254,7 +254,7 @@ pub async fn get_domain(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
     let found = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_domain(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_domain(db, &key).unwrap_or(None))
         .await;
     match found {
         Some(d) => ApiResponse::json_of(200, &d),
@@ -275,7 +275,7 @@ pub async fn list_dns_providers(ctx: &Ctx<'_>) -> ApiResponse {
         .state
         .app
         .with_db_or(|db| {
-            pangolin_core::db::list_dns_providers(db)
+            kyno_core::db::list_dns_providers(db)
                 .unwrap_or_default()
                 .iter()
                 .map(DnsProviderView::of)
@@ -292,7 +292,7 @@ pub async fn get_dns_provider(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
     let found = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_dns_provider(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_dns_provider(db, &key).unwrap_or(None))
         .await;
     match found {
         Some(p) => ApiResponse::json_of(200, &DnsProviderView::of(&p)),
@@ -313,7 +313,7 @@ pub async fn list_tuns(ctx: &Ctx<'_>) -> ApiResponse {
         .state
         .app
         .with_db_or(|db| {
-            pangolin_core::db::list_tuns(db)
+            kyno_core::db::list_tuns(db)
                 .unwrap_or_default()
                 .iter()
                 .map(TunView::of)
@@ -330,7 +330,7 @@ pub async fn get_tun(ctx: &Ctx<'_>, name: &str) -> ApiResponse {
     let found = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_tun(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_tun(db, &key).unwrap_or(None))
         .await;
     match found {
         Some(t) => ApiResponse::json_of(200, &TunView::of(&t)),
@@ -350,7 +350,7 @@ pub async fn list_ip_rules(ctx: &Ctx<'_>) -> ApiResponse {
     let rules = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_ip_rules(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_ip_rules(db).unwrap_or_default())
         .await;
     let items = page.slice(&rules);
     ApiResponse::json_of(200, &items)
@@ -365,7 +365,7 @@ pub async fn list_site_rate_limits(ctx: &Ctx<'_>) -> ApiResponse {
     let limits = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_site_rate_limits(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_site_rate_limits(db).unwrap_or_default())
         .await;
     let mut views = limits
         .into_iter()
@@ -384,7 +384,7 @@ pub async fn get_site_rate_limit(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
     let policy = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_site_rate_limit(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_site_rate_limit(db, &key).unwrap_or(None))
         .await;
     match policy {
         Some(policy) => ApiResponse::json_of(
@@ -410,7 +410,7 @@ pub async fn list_site_rate_limit_bots(ctx: &Ctx<'_>) -> ApiResponse {
     let bots = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_site_rate_limit_bots(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_site_rate_limit_bots(db).unwrap_or_default())
         .await;
     let mut views = bots
         .into_iter()
@@ -434,9 +434,7 @@ pub async fn get_site_rate_limit_bots(ctx: &Ctx<'_>, site: &str) -> ApiResponse 
     let bots = ctx
         .state
         .app
-        .with_db_or(move |db| {
-            pangolin_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default()
-        })
+        .with_db_or(move |db| kyno_core::db::get_site_rate_limit_bots(db, &key).unwrap_or_default())
         .await;
     ApiResponse::json_of(
         200,
@@ -456,7 +454,7 @@ pub async fn list_site_providers(ctx: &Ctx<'_>) -> ApiResponse {
     let providers = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_site_providers(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_site_providers(db).unwrap_or_default())
         .await;
     let mut views = providers
         .into_iter()
@@ -475,7 +473,7 @@ pub async fn get_site_provider(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
     let over = ctx
         .state
         .app
-        .with_db_or(move |db| pangolin_core::db::get_site_provider(db, &key).unwrap_or(None))
+        .with_db_or(move |db| kyno_core::db::get_site_provider(db, &key).unwrap_or(None))
         .await;
     match over {
         Some(over) => ApiResponse::json_of(200, &SiteProviderView::of(site, &over)),
@@ -495,7 +493,7 @@ pub async fn list_site_origin_allow(ctx: &Ctx<'_>) -> ApiResponse {
     let ranges = ctx
         .state
         .app
-        .with_db_or(|db| pangolin_core::db::list_site_origin_allow(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_site_origin_allow(db).unwrap_or_default())
         .await;
     let mut views = ranges
         .into_iter()
@@ -514,9 +512,7 @@ pub async fn get_site_origin_allow(ctx: &Ctx<'_>, site: &str) -> ApiResponse {
     let cidrs = ctx
         .state
         .app
-        .with_db_or(move |db| {
-            pangolin_core::db::get_site_origin_allow(db, &key).unwrap_or_default()
-        })
+        .with_db_or(move |db| kyno_core::db::get_site_origin_allow(db, &key).unwrap_or_default())
         .await;
     ApiResponse::json_of(
         200,
@@ -559,8 +555,8 @@ pub async fn get_providers(ctx: &Ctx<'_>) -> ApiResponse {
         .into_iter()
         .map(|s| ProviderStatusView {
             key: s.key.as_str().to_string(),
-            label: pangolin_core::provider::spec(s.key).label,
-            description: pangolin_core::provider::spec(s.key).description,
+            label: kyno_core::provider::spec(s.key).label,
+            description: kyno_core::provider::spec(s.key).description,
             range_count: s.range_count,
             fetched_at: s.fetched_at,
             status: s.status,
@@ -577,7 +573,7 @@ pub async fn get_providers(ctx: &Ctx<'_>) -> ApiResponse {
 /// for, newest first.
 pub async fn bot_log_dates(ctx: &Ctx<'_>) -> ApiResponse {
     let dir = ctx.state.app.config.log.bot.dir.clone();
-    let dates = pangolin_core::bot_log::list_dates(&dir).unwrap_or_default();
+    let dates = kyno_core::bot_log::list_dates(&dir).unwrap_or_default();
     let views = dates
         .into_iter()
         .map(|d| d.format("%Y-%m-%d").to_string())
@@ -605,14 +601,14 @@ pub async fn bot_log_raw(ctx: &Ctx<'_>) -> ApiResponse {
             ));
         }
     };
-    let path = pangolin_core::bot_log::file_path_for(&dir, date);
+    let path = kyno_core::bot_log::file_path_for(&dir, date);
     raw_file(&path, "bot_log_not_found").await
 }
 
 /// `GET /api/v1/logs/referer/dates`
 pub async fn referer_log_dates(ctx: &Ctx<'_>) -> ApiResponse {
     let dir = ctx.state.app.config.log.referer.dir.clone();
-    let dates = pangolin_core::referer_log::list_dates(&dir).unwrap_or_default();
+    let dates = kyno_core::referer_log::list_dates(&dir).unwrap_or_default();
     let views = dates
         .into_iter()
         .map(|d| d.format("%Y-%m-%d").to_string())
@@ -640,7 +636,7 @@ pub async fn referer_log_raw(ctx: &Ctx<'_>) -> ApiResponse {
             ));
         }
     };
-    let path = pangolin_core::referer_log::file_path_for(&dir, date);
+    let path = kyno_core::referer_log::file_path_for(&dir, date);
     raw_file(&path, "referer_log_not_found").await
 }
 

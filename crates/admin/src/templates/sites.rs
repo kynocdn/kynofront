@@ -16,9 +16,9 @@ use crate::i18n::Lang;
 // belongs to the `knownbots` crate, so the class cannot be an inherent
 // method — and the template's `{{ bot.category.class() }}` needs the
 // trait in scope here, in the module the generated code lives in.
-use pangolin_core::bot::{BotCategoryStyle, BotInfo};
-use pangolin_core::ratelimit::RateLimitPolicy;
-use pangolin_core::types::{Site, Tun};
+use kyno_core::bot::{BotCategoryStyle, BotInfo};
+use kyno_core::ratelimit::RateLimitPolicy;
+use kyno_core::types::{Site, Tun};
 
 use crate::templates::ProviderOption;
 
@@ -164,10 +164,10 @@ impl<'a> SitesNewTemplate<'a> {
     ///
     /// The counter the operator reads has to equal the number of
     /// ticked boxes on the page, so the algorithm lives in
-    /// [`pangolin_core::bot::checked_bot_count`] — the same one the
+    /// [`kyno_core::bot::checked_bot_count`] — the same one the
     /// other two form structs use.
     pub fn checked_bot_count(&self) -> usize {
-        pangolin_core::bot::checked_bot_count(&self.rate_limit_bots, &self.known_bots)
+        kyno_core::bot::checked_bot_count(&self.rate_limit_bots, &self.known_bots)
     }
 
     /// The site's name, percent-encoded for a URL.
@@ -282,10 +282,10 @@ impl<'a> SitesEditTemplate<'a> {
     ///
     /// The counter the operator reads has to equal the number of
     /// ticked boxes on the page, so the algorithm lives in
-    /// [`pangolin_core::bot::checked_bot_count`] — the same one the
+    /// [`kyno_core::bot::checked_bot_count`] — the same one the
     /// other two form structs use.
     pub fn checked_bot_count(&self) -> usize {
-        pangolin_core::bot::checked_bot_count(&self.rate_limit_bots, &self.known_bots)
+        kyno_core::bot::checked_bot_count(&self.rate_limit_bots, &self.known_bots)
     }
 
     /// The site's name, percent-encoded for a URL.
@@ -411,10 +411,10 @@ impl<'a> SitesFormFieldsView<'a> {
     ///
     /// The counter the operator reads has to equal the number of
     /// ticked boxes on the page, so the algorithm lives in
-    /// [`pangolin_core::bot::checked_bot_count`] — the same one the
+    /// [`kyno_core::bot::checked_bot_count`] — the same one the
     /// other two form structs use.
     pub fn checked_bot_count(&self) -> usize {
-        pangolin_core::bot::checked_bot_count(&self.rate_limit_bots, &self.known_bots)
+        kyno_core::bot::checked_bot_count(&self.rate_limit_bots, &self.known_bots)
     }
 
     /// The site's name, percent-encoded for a URL.

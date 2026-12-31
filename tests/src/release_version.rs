@@ -13,7 +13,7 @@
 //! The tests are deliberately cheap and hermetic — they parse the
 //! manifest and the lockfile, and drive the workflow's own shell
 //! steps against a throwaway manifest.  No network, no Docker, no
-//! pangolin binaries — so they run in the day-to-day
+//! kynofront binaries — so they run in the day-to-day
 //! `cargo test --workspace` / `make lint` cycle.
 
 use std::collections::BTreeSet;
@@ -119,7 +119,7 @@ fn every_workspace_member_inherits_the_version() {
 
 /// No member may require a workspace member with an explicit version.
 /// The release workflow rewrites the shared version to the tag's, so a
-/// requirement like `pangolin-core = { path = "…", version = "0.0.0" }`
+/// requirement like `kyno-core = { path = "…", version = "0.0.0" }`
 /// would stop resolving — cargo fails with "candidate versions found
 /// which didn't match" before anything is compiled.
 #[test]

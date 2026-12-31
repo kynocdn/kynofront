@@ -14,9 +14,9 @@
 //!   the answer is the refreshed table, so the row that was deleted
 //!   disappears without a full page reload.
 //!
-//! The cache answers through the [`pangolin_core::CacheAdmin`]
+//! The cache answers through the [`kyno_core::CacheAdmin`]
 //! bridge the gateway installs on the [`App`]: the admin crate
-//! cannot depend on `ngx` (that would pull pingora and the TLS stack
+//! cannot depend on `front` (that would pull pingora and the TLS stack
 //! into the admin library), so the cache answers through a trait.
 //!
 //! CSRF is enforced globally in `lib.rs` for every POST, so this
@@ -29,8 +29,8 @@ use askama::Template;
 use bytes::Bytes;
 use http::{Response, StatusCode};
 use http_body_util::Full;
-use pangolin_core::App;
-use pangolin_core::cache::{CacheEntryQuery, CacheEntrySort, CachePurgeScope, CacheTier};
+use kyno_core::App;
+use kyno_core::cache::{CacheEntryQuery, CacheEntrySort, CachePurgeScope, CacheTier};
 
 use crate::i18n::Lang;
 use crate::routes::helpers::{internal_error_html, ok_html, ok_html_no_store, parse_form};
@@ -114,7 +114,7 @@ pub async fn render(app: &Arc<App>, csrf: &str, params: &[u8], lang: Lang) -> ht
         rows: rows_for(app, &page, lang, &query),
         pages: page_links(&query, page.page_count, lang),
         filtered: query.host.is_some() || query.path.is_some() || query.tier.is_some(),
-        total_size_display: pangolin_core::traffic::format_bytes(page.total_bytes),
+        total_size_display: kyno_core::traffic::format_bytes(page.total_bytes),
     })
     .render()
     {
@@ -206,7 +206,7 @@ pub async fn handle_purge(
 fn entries_view(
     app: &Arc<App>,
     csrf: &str,
-    page: &pangolin_core::cache::CacheEntryPage,
+    page: &kyno_core::cache::CacheEntryPage,
     query: &CacheEntryQuery,
     lang: Lang,
 ) -> CacheEntriesView {
@@ -218,7 +218,7 @@ fn entries_view(
         page: page.clone(),
         rows: rows_for(app, page, lang, query),
         pages: page_links(query, page.page_count, lang),
-        total_size_display: pangolin_core::traffic::format_bytes(page.total_bytes),
+        total_size_display: kyno_core::traffic::format_bytes(page.total_bytes),
     }
 }
 
@@ -227,17 +227,14 @@ fn entries_view(
 /// The scan walks both tiers' indexes: it is a short walk over the
 /// entries, but a cache with a hundred thousand objects is a walk
 /// that does not belong on the admin's async worker.
-async fn entries_page(
-    app: &Arc<App>,
-    query: &CacheEntryQuery,
-) -> pangolin_core::cache::CacheEntryPage {
+async fn entries_page(app: &Arc<App>, query: &CacheEntryQuery) -> kyno_core::cache::CacheEntryPage {
     let app = Arc::clone(app);
     let query = query.clone();
     match tokio::task::spawn_blocking(move || app.cache_entries(&query)).await {
         Ok(page) => page,
         Err(e) => {
             log::warn!("cache: the catalog scan died: {e}");
-            pangolin_core::cache::CacheEntryPage::default()
+            kyno_core::cache::CacheEntryPage::default()
         }
     }
 }
@@ -315,7 +312,7 @@ fn site_domains(app: &Arc<App>, site: &str) -> Vec<String> {
 /// host to it.
 fn rows_for(
     app: &Arc<App>,
-    page: &pangolin_core::cache::CacheEntryPage,
+    page: &kyno_core::cache::CacheEntryPage,
     lang: Lang,
     query: &CacheEntryQuery,
 ) -> Vec<CacheEntryRow> {
@@ -324,7 +321,7 @@ fn rows_for(
     page.entries
         .iter()
         .map(|entry| {
-            let site = pangolin_core::index::lookup_site(&indexes, &entry.label.host)
+            let site = kyno_core::index::lookup_site(&indexes, &entry.label.host)
                 .map(|site| site.name.clone())
                 .unwrap_or_default();
             let address = format!("{}{}", entry.label.host, entry.label.path);
@@ -338,7 +335,7 @@ fn rows_for(
                 on_disk: entry.on_disk,
                 is_primary: entry.is_primary,
                 size: entry.size,
-                size_display: pangolin_core::traffic::format_bytes(entry.size),
+                size_display: kyno_core::traffic::format_bytes(entry.size),
                 age: age_display(entry.created, now, lang),
                 fresh_until: timestamp_display(entry.fresh_until),
                 hits: entry.hits,

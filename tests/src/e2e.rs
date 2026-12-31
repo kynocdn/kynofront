@@ -1,6 +1,6 @@
 //! E2E HTTP proxy integration tests.
 //!
-//! Run with: `cargo test --features integration -p pangolin-integration-tests e2e`
+//! Run with: `cargo test --features integration -p kyno-integration-tests e2e`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,8 +9,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 
-use pangolin_core::index::{Indexes, lookup_site};
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::index::{Indexes, lookup_site};
+use kyno_core::types::{Domain, HostMode, Site};
 
 // ---------------------------------------------------------------------------
 // Raw TCP HTTP request helper. We bypass reqwest because reqwest
@@ -276,7 +276,7 @@ async fn handle_proxy_connection(mut client: TcpStream, indexes: Arc<Indexes>) {
         }
     }
 
-    let host = pangolin_core::normalize::normalize_host(&host);
+    let host = kyno_core::normalize::normalize_host(&host);
     log::info!("[proxy] host={}, buf_len={}", host, n);
 
     let site = match lookup_site(&indexes, &host) {
@@ -291,7 +291,7 @@ async fn handle_proxy_connection(mut client: TcpStream, indexes: Arc<Indexes>) {
 
     log::info!("[proxy] site={}, backend={}", site.name, site.backend);
 
-    let (tun_name, backend_url) = match pangolin_core::parse::parse_backend(&site.backend) {
+    let (tun_name, backend_url) = match kyno_core::parse::parse_backend(&site.backend) {
         Ok((t, u)) => (t, u),
         Err(e) => {
             log::info!("[proxy] backend parse error: {:?}", e);

@@ -3,7 +3,7 @@
 > **Status:** implemented. This contract covers client disconnects and
 > reconnects during SSE and long-lived chunked responses.
 
-Since issue #153, Pangolin uses the same Pingora HTTP client for direct
+Since issue #153, KynoFront uses the same Pingora HTTP client for direct
 and tunneled streaming responses. A client disconnect must reach the
 backend promptly on both paths. For tunneled requests, closing the
 tunnel stream notifies the tunnel client's relay.
@@ -14,9 +14,9 @@ and transports. For direct streaming without proxy buffering, see
 
 ## Context
 
-`pangolin-ngx` identifies SSE and other long-lived streaming responses
+`kyno-front` identifies SSE and other long-lived streaming responses
 using `is_streaming_header`. On both delivery paths, Pingora forwards
-response bytes as they arrive. Pangolin adds no buffering layer or
+response bytes as they arrive. KynoFront adds no buffering layer or
 separate body-forwarding loop.
 
 When a client disconnects midstream, Pingora drops the upstream connection.
@@ -94,7 +94,7 @@ products** — Mercure, Ably, PubNub, Pusher, Server-Sent Events: a
 simpler alternative to WebSockets. Those are the correct answer when
 an operator needs "no event lost."
 
-**Pangolin is in the reverse-proxy category, not the specialty-product
+**KynoFront is in the reverse-proxy category, not the specialty-product
 category.** Operators who need replay should either pick a specialty
 product or implement `Last-Event-ID` in their own backend.
 
@@ -103,7 +103,7 @@ product or implement `Last-Event-ID` in their own backend.
 | File | Change | Reason |
 |---|---|---|
 | `pangolin-tun` crate (the tun-side client, issue #159) | **Before issue #153** the tun matched on the result of its own `tokio::io::copy` and called `backend.shutdown().await` on `Err`. The published crate's relay does the same job differently: it copies bytes in both directions and ends the relay on the **first error** either side reports — both directions are torn down and the error is returned. A failed read is not an end-of-file: it says the bytes that were still to come will never come. | Close the backend TCP promptly when the tunnel stream fails, so a client disconnect reaches the backend instead of lingering until the OS-level FIN/RST timeout. |
-| `crates/ngx/src/proxy.rs` | A comment block above the streaming handling in `request_filter`. **No code change.** | Lock the contract that the gateway does not relay the body itself — pingora does — and that a streaming request is not routed down a separate path. |
+| `crates/front/src/proxy.rs` | A comment block above the streaming handling in `request_filter`. **No code change.** | Lock the contract that the gateway does not relay the body itself — pingora does — and that a streaming request is not routed down a separate path. |
 | `tests/src/sse_e2e.rs` | New `ObservableSseBackend` mock + `real_e2e_tunnel_sse_client_disconnect_propagates_to_backend` and `real_e2e_direct_sse_client_disconnect_propagates_to_backend` tests | Verify that the backend sees the end of its request within 2 s of the client disconnect on the tunnel path and within 1 s on the direct path (a tighter SLO — the direct path skips the tun hop, so it should propagate faster). |
 | `docs/design/sse-reconnect.md` | This document | Record the contract. |
 
@@ -113,7 +113,7 @@ The teardown on the tunnelled path runs from the gateway outwards:
 
 1. pingora drops the upstream connection when the client goes away.
    That upstream connection is the socket the tunnel stream is
-   bridged onto (`crates/ngx/src/tunnel/connector.rs`), so the bridge
+   bridged onto (`crates/front/src/tunnel/connector.rs`), so the bridge
    sees the end of file.
 2. The bridge shuts the tunnel stream's write half down and then
    drops it. The tun reads an **end-of-file** on that stream: the
@@ -157,11 +157,11 @@ future refactor does not try to "improve" it.
 
 ## Data-loss contract (CDN-equivalent)
 
-Pangolin provides the same five behaviours as nginx / Cloudflare /
+KynoFront provides the same five behaviours as nginx / Cloudflare /
 Fastly. Operators reading this should expect exactly what they expect
 from any other byte-pump proxy.
 
-| Scenario | nginx behaviour | pangolin behaviour |
+| Scenario | nginx behaviour | kynofront behaviour |
 |---|---|---|
 | Client disconnects mid-stream | Drop upstream connection within milliseconds; backend receives FIN/RST | Drop the upstream connection; on the tunnel path that closes the tunnel stream, and the relay's teardown reaches the backend — the backend sees the end of its request well inside a second (the e2e pins 2 s on the tunnel path and 1 s on the direct path) |
 | Backend pushes while no listener is connected | Events lost at the nginx boundary | Events lost at the tun boundary — same model, different host |
@@ -179,7 +179,7 @@ own backend.**
 
 ## Backend heartbeat recommendation
 
-SSE backends that proxy through pangolin should:
+SSE backends that proxy through kynofront should:
 
 1. **Send a heartbeat** every 15–30 seconds. The standard format is an
    SSE comment line:
@@ -196,9 +196,9 @@ SSE backends that proxy through pangolin should:
    nginx-equivalent of `proxy_read_timeout`). This catches clients
    that disconnect without sending FIN cleanly.
 
-3. **Use `Content-Type: text/event-stream`** so pangolin's
+3. **Use `Content-Type: text/event-stream`** so kynofront's
    `is_streaming_header` detection (in
-   `crates/pangolin-core/src/proxy.rs`) recognises the request as a
+   `crates/kyno-core/src/proxy.rs`) recognises the request as a
    stream. The detection does **not** route anything — both the direct
    and the tunnelled path are forwarded by pingora's own HTTP client,
    which streams the response natively, and there is no buffered path
@@ -209,7 +209,7 @@ SSE backends that proxy through pangolin should:
 
 ## Direct path note
 
-The **direct path** (no tunnel — backend reachable from the `ngx`
+The **direct path** (no tunnel — backend reachable from the `front`
 host) is unaffected. pingora's HTTP/1 proxy runs the downstream writer
 and the upstream reader as a `tokio::try_join!` pair
 (`pingora-proxy/src/proxy_h1.rs`); when the downstream errors (client
@@ -220,32 +220,32 @@ is dropped. No code change is needed; this doc records the fact.
 ## Verification
 
 Static checks
-- `cargo build -p ngx -p tun -p pangolin-core`
+- `cargo build -p front -p tun -p kyno-core`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo fmt --check`
 
 Unit
-- `cargo test -p pangolin-core --lib`
-- `cargo test -p pangolin-core is_streaming_*`
-- `cargo test -p ngx --lib is_streaming_*` — the gateway's own detection
+- `cargo test -p kyno-core --lib`
+- `cargo test -p kyno-core is_streaming_*`
+- `cargo test -p front --lib is_streaming_*` — the gateway's own detection
 
-e2e — the suite drives the **real** `pangolin-ngx` and `pangolin-tun`
+e2e — the suite drives the **real** `kyno-front` and `kyno-tun`
 binaries as subprocesses, so it needs the release binaries in
 `target/release/`: run `make build` (or
-`cargo build --release -p ngx -p tun`) first.
+`cargo build --release -p front -p tun`) first.
 
 e2e (existing — must still pass)
-- `cargo test -p pangolin-integration-tests --features integration --lib sse_e2e::`
+- `cargo test -p kyno-integration-tests --features integration --lib sse_e2e::`
   — the whole SSE suite
-- `cargo test -p pangolin-integration-tests --features integration --lib`
+- `cargo test -p kyno-integration-tests --features integration --lib`
   — full workspace, no regressions
 
 e2e (the disconnect contract — must pass)
-- `cargo test -p pangolin-integration-tests --features integration --lib sse_e2e::real_e2e_tunnel_sse_client_disconnect_propagates_to_backend`
-- `cargo test -p pangolin-integration-tests --features integration --lib sse_e2e::real_e2e_direct_sse_client_disconnect_propagates_to_backend`
+- `cargo test -p kyno-integration-tests --features integration --lib sse_e2e::real_e2e_tunnel_sse_client_disconnect_propagates_to_backend`
+- `cargo test -p kyno-integration-tests --features integration --lib sse_e2e::real_e2e_direct_sse_client_disconnect_propagates_to_backend`
 
 Manual smoke
-- Three terminals: `pangolin-tun`, a Python SSE backend writing
+- Three terminals: `kyno-tun`, a Python SSE backend writing
   `data: alive <ts>\n\n` every 1 s, and `curl -N -H "Accept: text/event-stream"`.
   `kill -9` the curl after 5 s; backend's `wfile.write` must raise
   `BrokenPipeError` within ~1 RTT.
@@ -272,10 +272,10 @@ Observability
 - `pangolin_tun::relay_bidirectional` — the tun-side copy loop (the
   tun's client moved to the published `pangolin-tun` crate in issue
   #159); it ends the relay on the first error either side reports
-- `crates/ngx/src/tunnel/connector.rs` — the bridge between the tunnel
+- `crates/front/src/tunnel/connector.rs` — the bridge between the tunnel
   stream and the socket pingora writes into; the end of the socket is
   what closes the tunnel stream
-- `crates/ngx/src/proxy.rs` — the streaming detection in `request_filter`
+- `crates/front/src/proxy.rs` — the streaming detection in `request_filter`
   and the `SSE:` log lines
 - `tests/src/sse_e2e.rs::real_e2e_tunnel_sse_client_disconnect_propagates_to_backend`
   — the tunnel-path e2e test
@@ -289,13 +289,13 @@ Observability
   `retry:` field)
 - nginx [`proxy_buffering`](https://nginx.org/r/proxy_buffering),
   [`proxy_read_timeout`](https://nginx.org/r/proxy_read_timeout)
-  directives — the byte-pump reference semantics pangolin aligns with
+  directives — the byte-pump reference semantics kynofront aligns with
 
 ## Failure modes
 
 | Symptom | Cause | Operator action |
 |---|---|---|
-| Client reports "stream ended after reconnect" | Expected — pangolin does not replay events. The browser's `EventSource` reconnects automatically and gets a brand-new stream. | Use Mercure / Ably / PubNub / Pusher, or implement `Last-Event-ID` in the backend. |
-| Backend log shows `BrokenPipeError` shortly after a client disconnect | Expected — pangolin now closes the backend TCP promptly. | None; this is the new contract. |
+| Client reports "stream ended after reconnect" | Expected — kynofront does not replay events. The browser's `EventSource` reconnects automatically and gets a brand-new stream. | Use Mercure / Ably / PubNub / Pusher, or implement `Last-Event-ID` in the backend. |
+| Backend log shows `BrokenPipeError` shortly after a client disconnect | Expected — kynofront now closes the backend TCP promptly. | None; this is the new contract. |
 | Backend log shows `BrokenPipeError` for connections that are still "live" on the client | Cross-edge routing or a misbehaving NAT; the client closed without FIN. | Investigate the client side. The backend must heartbeat to detect dead peers independently. |
 | Long-lived idle streams cut at ~60–120 s | An upstream CDN is applying its own idle timeout. | Backend must send a `: keepalive` heartbeat every 15–30 s. |

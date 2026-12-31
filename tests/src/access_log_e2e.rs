@@ -46,15 +46,15 @@
 //! backend does, so the SSE assertions do not depend on the
 //! backend's body.
 //!
-//! Prerequisite: `make build` (the tests spawn `pangolin-ngx`
+//! Prerequisite: `make build` (the tests spawn `kyno-front`
 //! from `target/release/` or `bin/`).
 
 use std::time::Duration;
 
 use chrono::Utc;
-use pangolin_core::db;
-use pangolin_core::events::AccessLogEntry;
-use pangolin_core::types::{Domain, HostMode, Site};
+use kyno_core::db;
+use kyno_core::events::AccessLogEntry;
+use kyno_core::types::{Domain, HostMode, Site};
 use reqwest::Client;
 use rusqlite::Connection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -63,12 +63,12 @@ use tokio::time::timeout;
 
 use crate::admin_harness::AdminClient;
 use crate::harness::{
-    DEFAULT_USER_AGENT, NgxProcess, TunProcess, admin_session_cookie, init_pangolin_db,
+    DEFAULT_USER_AGENT, FrontProcess, TunProcess, admin_session_cookie, init_kynofront_db,
     raw_request, raw_request_with_headers, read_sse_data_frames,
 };
 
 // ─────────────────────────────────────────────────────────────────
-// DB seed helpers — thin wrappers over `pangolin_core::db::upsert_*`
+// DB seed helpers — thin wrappers over `kyno_core::db::upsert_*`
 // so the test stays in lock-step with the canonical column set
 // (schema additions land in db.rs, not here).
 // ─────────────────────────────────────────────────────────────────
@@ -116,8 +116,8 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 /// at insert time — that matches what `tun::auth_tun` expects
 /// (v3 hash-based lookup).
 fn seed_tun(conn: &Connection, name: &str) {
-    use pangolin_core::db::upsert_tun;
-    use pangolin_core::types::Tun;
+    use kyno_core::db::upsert_tun;
+    use kyno_core::types::Tun;
     upsert_tun(
         conn,
         &Tun {
@@ -216,14 +216,14 @@ impl MockHttpBackend {
 #[tokio::test]
 async fn access_log_sse_requires_auth() {
     let backend = MockHttpBackend::start().await;
-    let ngx = NgxProcess::start(move |db_path| {
-        init_pangolin_db(db_path);
+    let front = FrontProcess::start(move |db_path| {
+        init_kynofront_db(db_path);
         let conn = Connection::open(db_path).expect("open db");
         seed_site(&conn, "auth-site", &format!("http://{}", backend.addr()));
         seed_domain(&conn, "auth.test", "auth-site");
     })
     .await;
-    let addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let addr = format!("127.0.0.1:{}", front.admin_port);
 
     // Issue #73 invariant: 401 (not 200, not 302, not SSE). The
     // browser's EventSource will silently retry on any opaque
@@ -249,8 +249,8 @@ async fn access_log_sse_requires_auth() {
     assert_eq!(
         status,
         401,
-        "expected 401 Unauthorized, got {status}. body={text:?}\nngx log:\n{}",
-        ngx.log_string()
+        "expected 401 Unauthorized, got {status}. body={text:?}\nfront log:\n{}",
+        front.log_string()
     );
 }
 
@@ -273,10 +273,10 @@ async fn access_log_sse_requires_auth() {
 async fn access_log_sse_replays_then_streams_live() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "replay-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "replay.test", "replay-site");
@@ -289,16 +289,16 @@ async fn access_log_sse_replays_then_streams_live() {
     //    cookie here so the low-level SSE reader can send it on the
     //    `GET /api/logs/stream`. Logging in via `AdminClient` is
     //    convenient but its cookie store is opaque to us; the shared
-    //    helper POSTs /login and plucks the `pangolin_session`
+    //    helper POSTs /login and plucks the `kynofront_session`
     //    cookie out of `Set-Cookie`.
-    let session_cookie = admin_session_cookie(&ngx).await;
+    let session_cookie = admin_session_cookie(&front).await;
 
     // 1) Generate a request BEFORE the SSE connection opens. The
     //    proxy's response_filter pushes an AccessLogEntry to the
     //    ring buffer; we then expect it to be replayed as the
     //    first data frame on /api/logs/stream.
     let (status_before, _) = raw_request(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "replay.test",
         "GET",
         "/api/before",
@@ -309,7 +309,7 @@ async fn access_log_sse_replays_then_streams_live() {
 
     // 2) Open the SSE connection. We expect the pre-SSE entry
     //    to be replayed as the first data frame.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let within = Duration::from_secs(3);
 
     // Read frames in a separate task so we can keep pushing
@@ -326,7 +326,7 @@ async fn access_log_sse_replays_then_streams_live() {
     // 3) Generate a second request AFTER the SSE connection.
     //    This is the "real-time push" half of issue #73.
     let (status_after, _) = raw_request(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "replay.test",
         "GET",
         "/api/after",
@@ -340,8 +340,8 @@ async fn access_log_sse_replays_then_streams_live() {
     assert!(
         !frames.is_empty(),
         "expected at least one SSE data frame, got 0. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
 
     // First frame: replay of the pre-SSE request. The broadcast
@@ -419,10 +419,10 @@ async fn access_log_sse_replays_then_streams_live() {
 #[tokio::test]
 async fn access_log_sse_carries_the_referer_verbatim() {
     let backend = MockHttpBackend::start().await;
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "referer-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "referer.test", "referer-site");
@@ -432,11 +432,11 @@ async fn access_log_sse_carries_the_referer_verbatim() {
 
     // The SSE endpoint is admin-only — the raw session cookie goes
     // straight onto the wire (see `harness::admin_session_cookie`).
-    let session_cookie = admin_session_cookie(&ngx).await;
+    let session_cookie = admin_session_cookie(&front).await;
 
     // Open the stream first so both requests below land on the live
     // tail rather than in the replay snapshot.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let sse_cookie = session_cookie.clone();
     let sse_task = tokio::spawn(async move {
         read_sse_data_frames(
@@ -452,7 +452,7 @@ async fn access_log_sse_carries_the_referer_verbatim() {
     // requests go out.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
 
     // 1) A request WITH a referer. The query string and the fragment
     //    are part of the header's value and must survive: the proxy
@@ -485,8 +485,8 @@ async fn access_log_sse_carries_the_referer_verbatim() {
     assert!(
         !frames.is_empty(),
         "expected at least one SSE data frame, got 0. \
-         ngx log:\n{}",
-        ngx.log_string()
+         front log:\n{}",
+        front.log_string()
     );
 
     let entry_for = |path: &str| -> serde_json::Value {
@@ -501,8 +501,8 @@ async fn access_log_sse_carries_the_referer_verbatim() {
             })
             .unwrap_or_else(|| {
                 panic!(
-                    "no SSE frame for path={path}. frames={frames:?}\nngx log:\n{}",
-                    ngx.log_string()
+                    "no SSE frame for path={path}. frames={frames:?}\nfront log:\n{}",
+                    front.log_string()
                 )
             })
     };
@@ -528,8 +528,8 @@ async fn access_log_sse_carries_the_referer_verbatim() {
 /// missing route registration would.
 #[tokio::test]
 async fn access_log_admin_page_renders() {
-    let _ngx = NgxProcess::start(init_pangolin_db).await;
-    let client = AdminClient::new(&_ngx);
+    let _front = FrontProcess::start(init_kynofront_db).await;
+    let client = AdminClient::new(&_front);
     client.login("admin", "admin").await.expect("login");
 
     let resp = client.get("/logs").await.expect("GET /logs");
@@ -558,14 +558,14 @@ async fn access_log_admin_page_renders() {
 /// stream, but at least the page itself leaked).
 #[tokio::test]
 async fn access_log_admin_page_requires_auth() {
-    let _ngx = NgxProcess::start(init_pangolin_db).await;
+    let _front = FrontProcess::start(init_kynofront_db).await;
 
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let resp = client
-        .get(&format!("http://127.0.0.1:{}/logs", _ngx.admin_port))
+        .get(&format!("http://127.0.0.1:{}/logs", _front.admin_port))
         .send()
         .await
         .expect("GET /logs");
@@ -608,7 +608,7 @@ async fn access_log_all_backend_types_emit_entries() {
 
     // 2) Tunnel backend — uses the same mock upstream as the
     //    direct site, but routed through a `local:tun_name`
-    //    tunnel. Requires a real `pangolin-tun` binary.
+    //    tunnel. Requires a real `kyno-tun` binary.
     let tunnel_backend = MockHttpBackend::start().await;
     let tunnel_backend_addr = tunnel_backend.addr().to_string();
 
@@ -618,12 +618,12 @@ async fn access_log_all_backend_types_emit_entries() {
     std::fs::write(doc_root_path.join("hello.txt"), "hi from file\n").expect("write hello.txt");
     let doc_root_uri = format!("file://{}", doc_root_path.display());
 
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let direct_addr = direct_addr.clone();
         let tunnel_backend_addr = tunnel_backend_addr.clone();
         let doc_root_uri = doc_root_uri.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             // Direct site (pingora path → response_filter).
             seed_site(&conn, "direct-site", &format!("http://{direct_addr}"));
@@ -647,18 +647,18 @@ async fn access_log_all_backend_types_emit_entries() {
 
     // Spin up the tun binary — without it the tunnel request
     // returns 503 and the test fails on the wrong symptom.
-    let _tun = TunProcess::start(&ngx, "office", "test-token").await;
+    let _tun = TunProcess::start(&front, "office", "test-token").await;
 
     // Authenticate so the SSE endpoint will accept our stream.
-    // The shared helper returns the raw `pangolin_session=...`
+    // The shared helper returns the raw `kynofront_session=...`
     // cookie the low-level SSE reader puts on the wire — same dance
     // as `access_log_sse_replays_then_streams_live`.
-    let sse_cookie = admin_session_cookie(&ngx).await;
+    let sse_cookie = admin_session_cookie(&front).await;
 
     // Open SSE in the background; it will receive both the
     // pre-stream replay (empty — we haven't fired yet) and the
     // live entries pushed by the three requests below.
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let sse_task = tokio::spawn(async move {
         read_sse_data_frames(
             &sse_addr,
@@ -679,7 +679,7 @@ async fn access_log_all_backend_types_emit_entries() {
     // the matching code path) — otherwise a regression in the
     // unrelated proxy plumbing would mask the access-log bug
     // we're trying to catch.
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
     let (s_direct, _) = raw_request(&http_addr, "direct.test", "GET", "/d", b"").await;
     assert_eq!(s_direct, 200, "direct backend must return 200");
     let (s_tunnel, _) = raw_request(&http_addr, "tunnel.test", "GET", "/t", b"").await;
@@ -710,8 +710,8 @@ async fn access_log_all_backend_types_emit_entries() {
     ] {
         let entry = by_path.get(path).unwrap_or_else(|| {
             panic!(
-                "no SSE frame for path={path}. frames={frames:?}\nngx log:\n{}",
-                ngx.log_string()
+                "no SSE frame for path={path}. frames={frames:?}\nfront log:\n{}",
+                front.log_string()
             )
         });
         let backend = entry.get("backend").and_then(|b| b.as_str()).unwrap_or("");
@@ -781,10 +781,10 @@ async fn access_log_file_backend_reports_the_status_the_client_got() {
     }
 
     let doc_root_uri = format!("file://{}", doc_root_path.display());
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let doc_root_uri = doc_root_uri.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "file-site", &doc_root_uri);
             seed_domain(&conn, "file.test", "file-site");
@@ -792,8 +792,8 @@ async fn access_log_file_backend_reports_the_status_the_client_got() {
     })
     .await;
 
-    let sse_cookie = admin_session_cookie(&ngx).await;
-    let sse_addr = format!("127.0.0.1:{}", ngx.admin_port);
+    let sse_cookie = admin_session_cookie(&front).await;
+    let sse_addr = format!("127.0.0.1:{}", front.admin_port);
     let sse_task = tokio::spawn(async move {
         read_sse_data_frames(
             &sse_addr,
@@ -805,13 +805,13 @@ async fn access_log_file_backend_reports_the_status_the_client_got() {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let http_addr = format!("127.0.0.1:{}", ngx.http_port);
+    let http_addr = format!("127.0.0.1:{}", front.http_port);
     let (status, _body) = raw_request(&http_addr, "file.test", "GET", "/big.bin", b"").await;
     assert_eq!(
         status,
         500,
-        "a file the gateway cannot read must be a 500. ngx log:\n{}",
-        ngx.log_string()
+        "a file the gateway cannot read must be a 500. front log:\n{}",
+        front.log_string()
     );
 
     let frames = sse_task.await.expect("sse task join").expect("sse frames");
@@ -821,8 +821,8 @@ async fn access_log_file_backend_reports_the_status_the_client_got() {
         .find(|v| v.get("path").and_then(|p| p.as_str()) == Some("/big.bin"))
         .unwrap_or_else(|| {
             panic!(
-                "no SSE frame for /big.bin. frames={frames:?}\nngx log:\n{}",
-                ngx.log_string()
+                "no SSE frame for /big.bin. frames={frames:?}\nfront log:\n{}",
+                front.log_string()
             )
         });
     assert_eq!(
@@ -842,13 +842,13 @@ async fn access_log_file_backend_reports_the_status_the_client_got() {
 /// *relative* path — and the harness spawns the binary with its CWD
 /// set to the per-test tempdir, so the files land under
 /// `<work_dir>/logs/access/`.
-fn access_jsonl_dir(ngx: &NgxProcess) -> std::path::PathBuf {
-    ngx.work_dir().join("logs").join("access")
+fn access_jsonl_dir(front: &FrontProcess) -> std::path::PathBuf {
+    front.work_dir().join("logs").join("access")
 }
 
 /// The JSONL file the running gateway writes for `date`.
-fn access_jsonl_path(ngx: &NgxProcess, date: chrono::NaiveDate) -> std::path::PathBuf {
-    access_jsonl_dir(ngx).join(format!("access-{date}.jsonl"))
+fn access_jsonl_path(front: &FrontProcess, date: chrono::NaiveDate) -> std::path::PathBuf {
+    access_jsonl_dir(front).join(format!("access-{date}.jsonl"))
 }
 
 /// The days a row can be on: today, and yesterday.
@@ -867,10 +867,10 @@ fn access_jsonl_dates() -> Vec<chrono::NaiveDate> {
 
 /// Read the rows the gateway has written so far. Returns an empty
 /// vec when no file exists yet.
-fn read_access_rows(ngx: &NgxProcess) -> Vec<serde_json::Value> {
+fn read_access_rows(front: &FrontProcess) -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for date in access_jsonl_dates() {
-        let path = access_jsonl_path(ngx, date);
+        let path = access_jsonl_path(front, date);
         let Ok(body) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -890,10 +890,10 @@ fn read_access_rows(ngx: &NgxProcess) -> Vec<serde_json::Value> {
 /// the actual write happens on the writer's own task, so a row is
 /// not on disk the instant the response comes back. Polling (rather
 /// than a fixed sleep) keeps the test fast without being flaky.
-async fn wait_for_access_row(ngx: &NgxProcess, path: &str) -> serde_json::Value {
+async fn wait_for_access_row(front: &FrontProcess, path: &str) -> serde_json::Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
-        if let Some(row) = read_access_rows(ngx)
+        if let Some(row) = read_access_rows(front)
             .into_iter()
             .find(|r| r.get("path").and_then(|p| p.as_str()) == Some(path))
         {
@@ -901,9 +901,9 @@ async fn wait_for_access_row(ngx: &NgxProcess, path: &str) -> serde_json::Value 
         }
         if tokio::time::Instant::now() >= deadline {
             panic!(
-                "no access row for path={path}. rows={:?}\nngx log:\n{}",
-                read_access_rows(ngx),
-                ngx.log_string()
+                "no access row for path={path}. rows={:?}\nfront log:\n{}",
+                read_access_rows(front),
+                front.log_string()
             );
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -921,10 +921,10 @@ async fn wait_for_access_row(ngx: &NgxProcess, path: &str) -> serde_json::Value 
 async fn access_log_jsonl_records_the_request() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "jsonl-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "jsonl.test", "jsonl-site");
@@ -933,7 +933,7 @@ async fn access_log_jsonl_records_the_request() {
     .await;
 
     let (status, _) = raw_request(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "jsonl.test",
         "GET",
         "/persisted",
@@ -942,7 +942,7 @@ async fn access_log_jsonl_records_the_request() {
     .await;
     assert_eq!(status, 200, "the proxied request must succeed");
 
-    let row = wait_for_access_row(&ngx, "/persisted").await;
+    let row = wait_for_access_row(&front, "/persisted").await;
 
     // The row is the request the client made.
     assert_eq!(row["method"], "GET");
@@ -957,7 +957,7 @@ async fn access_log_jsonl_records_the_request() {
 
     // And it deserialises back into the very same entry type the
     // SSE stream pushes — one wire format, two sinks.
-    let line = read_access_rows(&ngx)
+    let line = read_access_rows(&front)
         .iter()
         .find(|r| r.get("path").and_then(|p| p.as_str()) == Some("/persisted"))
         .expect("the row must be in the file")
@@ -978,10 +978,10 @@ async fn access_log_jsonl_records_the_request() {
 #[tokio::test]
 async fn access_log_jsonl_records_a_plain_request() {
     let backend = MockHttpBackend::start().await;
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let addr = backend.addr().to_string();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "plain-site", &format!("http://{addr}"));
             seed_domain(&conn, "plain.test", "plain-site");
@@ -991,7 +991,7 @@ async fn access_log_jsonl_records_a_plain_request() {
 
     // A request with a browser-ish User-Agent that is not a crawler.
     let (status, _) = raw_request_with_headers(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "plain.test",
         "GET",
         "/not-a-bot",
@@ -1004,7 +1004,7 @@ async fn access_log_jsonl_records_a_plain_request() {
     .await;
     assert_eq!(status, 200, "the proxied request must succeed");
 
-    let row = wait_for_access_row(&ngx, "/not-a-bot").await;
+    let row = wait_for_access_row(&front, "/not-a-bot").await;
     assert_eq!(row["host"], "plain.test");
     assert_eq!(row["status"], 200);
 }
@@ -1041,11 +1041,11 @@ async fn access_log_jsonl_appends_to_an_existing_file() {
         std::fs::write(&path, "{\"path\":\"/from-the-previous-run\"}\n").unwrap();
     }
 
-    let ngx = NgxProcess::start_with_log_config(
+    let front = FrontProcess::start_with_log_config(
         {
             let backend_addr = backend_addr.clone();
             move |db_path| {
-                init_pangolin_db(db_path);
+                init_kynofront_db(db_path);
                 let conn = Connection::open(db_path).expect("open db");
                 seed_site(&conn, "restart-site", &format!("http://{backend_addr}"));
                 seed_domain(&conn, "restart.test", "restart-site");
@@ -1056,7 +1056,7 @@ async fn access_log_jsonl_appends_to_an_existing_file() {
     .await;
 
     let (status, _) = raw_request(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "restart.test",
         "GET",
         "/after-the-restart",
@@ -1091,8 +1091,8 @@ async fn access_log_jsonl_appends_to_an_existing_file() {
         if tokio::time::Instant::now() >= deadline {
             let body = bodies.join("");
             panic!(
-                "the row never landed. rows={body:?}\nngx log:\n{}",
-                ngx.log_string()
+                "the row never landed. rows={body:?}\nfront log:\n{}",
+                front.log_string()
             );
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1113,10 +1113,10 @@ async fn access_log_jsonl_appends_to_an_existing_file() {
 async fn access_admin_pages_render_the_rows_of_the_day() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "history-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "history.test", "history-site");
@@ -1125,7 +1125,7 @@ async fn access_admin_pages_render_the_rows_of_the_day() {
     .await;
 
     let (status, _) = raw_request(
-        &format!("127.0.0.1:{}", ngx.http_port),
+        &format!("127.0.0.1:{}", front.http_port),
         "history.test",
         "GET",
         "/persisted-row",
@@ -1135,10 +1135,10 @@ async fn access_admin_pages_render_the_rows_of_the_day() {
     assert_eq!(status, 200, "the proxied request must succeed");
 
     // The row has to be on disk before the page can show it.
-    let row = wait_for_access_row(&ngx, "/persisted-row").await;
+    let row = wait_for_access_row(&front, "/persisted-row").await;
     assert_eq!(row["host"], "history.test");
 
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let resp = client
@@ -1174,10 +1174,10 @@ async fn access_admin_pages_render_the_rows_of_the_day() {
 async fn access_admin_pages_require_auth() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "history-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "history.test", "history-site");
@@ -1192,7 +1192,7 @@ async fn access_admin_pages_require_auth() {
 
     for path in ["/logs/access/history", "/logs/access/stats"] {
         let resp = client
-            .get(format!("http://127.0.0.1:{}{}", ngx.admin_port, path))
+            .get(format!("http://127.0.0.1:{}{}", front.admin_port, path))
             .send()
             .await
             .expect("GET admin page");
@@ -1220,10 +1220,10 @@ async fn access_admin_pages_require_auth() {
 async fn access_pages_are_linked_by_the_subnav() {
     let backend = MockHttpBackend::start().await;
     let backend_addr = backend.addr().to_string();
-    let ngx = NgxProcess::start({
+    let front = FrontProcess::start({
         let backend_addr = backend_addr.clone();
         move |db_path| {
-            init_pangolin_db(db_path);
+            init_kynofront_db(db_path);
             let conn = Connection::open(db_path).expect("open db");
             seed_site(&conn, "history-site", &format!("http://{backend_addr}"));
             seed_domain(&conn, "history.test", "history-site");
@@ -1231,7 +1231,7 @@ async fn access_pages_are_linked_by_the_subnav() {
     })
     .await;
 
-    let client = crate::admin_harness::AdminClient::new(&ngx);
+    let client = crate::admin_harness::AdminClient::new(&front);
     client.login("admin", "admin").await.expect("login");
 
     let resp = client.get("/logs").await.expect("GET /logs");

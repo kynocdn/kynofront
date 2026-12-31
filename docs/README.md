@@ -1,20 +1,20 @@
-# Pangolin documentation
+# KynoFront documentation
 
-Install, configure, and operate Pangolin, a self-hosted reverse proxy with
+Install, configure, and operate KynoFront, a self-hosted reverse proxy with
 verified bot logs, per-site rate limits, and tunnels to private backends.
 
 ## Install and deploy
 
 - [Getting started](getting-started.en-US.md) ([中文](getting-started.md)): installation options, production checklist, and configuration and log locations.
-- [Install with APT or DNF](packaging.en-US.md) ([中文](packaging.md)): signed repositories, supported distributions, upgrades, and migration from `/usr/local/pangolin`.
-- [Run Pangolin locally](configuration.md#a-local-development-no-tls-no-acme-no-dns): start the gateway and tunnel client for development.
+- [Install with APT or DNF](packaging.en-US.md) ([中文](packaging.md)): signed repositories, supported distributions, upgrades, and migration from `/usr/local/kynofront`.
+- [Run KynoFront locally](configuration.md#a-local-development-no-tls-no-acme-no-dns): start the gateway and tunnel client for development.
 - [Deploy one gateway with HTTPS](configuration.md#b-single-host-production-https--acme-http-01): a production configuration example using ACME HTTP-01.
 - [Feature guide](features.en-US.md) ([中文](features.md)): hostname routing, the backend URL format, bot logs, rate limiting, and tunnels.
-- [Pangolin, NGINX, and Cloudflare compared](comparison.en-US.md) ([中文](comparison.md)): compare deployment models and decide what belongs at the CDN and at the gateway.
+- [KynoFront, NGINX, and Cloudflare compared](comparison.en-US.md) ([中文](comparison.md)): compare deployment models and decide what belongs at the CDN and at the gateway.
 
 ## Configure and operate
 
-- [Configuration](configuration.md): `ngx.yml` and `tun.yml` settings, environment variable overrides, and file discovery.
+- [Configuration](configuration.md): `front.yml` and `tun.yml` settings, environment variable overrides, and file discovery.
 - [Database schema](schema.md): table and column reference.
 - [Database migrations](migrations.md): SQLite schema versions and when migrations run.
 - [Graceful reload](design/graceful-reload.md): validate configuration and replace a gateway process without interrupting its listeners.
@@ -30,7 +30,7 @@ verified bot logs, per-site rate limits, and tunnels to private backends.
 
 ## APIs
 
-- [KynoCDN Console management API](apis/dash.md): outbound command channel, authentication, and `/api/v1/` resources.
+- [KynoDash management API](apis/dash.md): outbound command channel, authentication, and `/api/v1/` resources.
 - [Admin API](apis/admin.md): HTML fragments, JSON endpoints, and server-sent events on the local admin listener.
 
 ## Design
@@ -44,11 +44,11 @@ verified bot logs, per-site rate limits, and tunnels to private backends.
 - [Edge cache](design/cache.md): which static responses are cached, when they expire, and how storage is capped.
 - [Rate limiting](design/rate-limit.md): per-site limits, rule precedence, and rejection behavior.
 - [Peer blocks](design/peer-blocks.md): the fleet's rate-limit decisions, the block report, and the lease rules.
-- [Gateway request headers](design/gateway-headers.md): the `P-*` headers available to backends.
+- [Gateway request headers](design/gateway-headers.md): the `Kyno-*` headers available to backends.
 - [CDN providers and origin protection](design/provider.md): client IP headers, provider inheritance, and connecting IP allowlists.
 - [HTTP/3](design/http3.md): UDP listener, eligible sites, certificate handling, and `Alt-Svc`.
 - [Pingora dependency](design/pingora-dependency.md): version selection, upgrades, and known issues.
 - [Certificate selection](design/cert-link.md): map domain names to TLS certificates for SNI.
 - [Shared certificates](design/cert-central.md): issuance permits and certificate distribution in cluster mode.
 - [SSE reconnection](design/sse-reconnect.md): behavior when a server-sent event stream disconnects.
-- [KynoCDN Console connection](design/dashboard-channel.md): outbound connection, node key rotation, and reconnect behavior.
+- [KynoDash connection](design/dashboard-channel.md): outbound connection, node key rotation, and reconnect behavior.

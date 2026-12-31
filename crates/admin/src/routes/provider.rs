@@ -10,7 +10,7 @@
 //!   provider select, the custom header names, the guard tri-state
 //!   and the manual allow ranges.
 //!
-//! The registry itself lives in `pangolin_core::provider`; this module
+//! The registry itself lives in `kyno_core::provider`; this module
 //! only reads it. That is what keeps "add the next front CDN" a
 //! one-place change: the admin UI builds its dropdown from
 //! [`ProviderKey::all`] and never hard-codes a provider name.
@@ -18,8 +18,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pangolin_core::cidr::CidrSet;
-use pangolin_core::provider::{
+use kyno_core::cidr::CidrSet;
+use kyno_core::provider::{
     GlobalProviderConfig, ProviderKey, SiteProviderOverride, ranges_for, spec,
 };
 
@@ -65,10 +65,10 @@ pub struct ProviderRangeStatus {
 pub async fn provider_range_statuses(app: &Arc<App>, lang: Lang) -> Vec<ProviderRangeStatus> {
     // The read runs on the blocking pool (issue #254).
     let stored = app
-        .with_db_or(|db| pangolin_core::db::list_provider_ip_lists(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_provider_ip_lists(db).unwrap_or_default())
         .await;
 
-    let stored: HashMap<(ProviderKey, String), pangolin_core::provider::ProviderIpList> = stored
+    let stored: HashMap<(ProviderKey, String), kyno_core::provider::ProviderIpList> = stored
         .into_iter()
         .map(|row| ((row.provider, row.url.clone()), row))
         .collect();
@@ -97,8 +97,8 @@ pub async fn provider_range_statuses(app: &Arc<App>, lang: Lang) -> Vec<Provider
                 let Some(row) = stored.get(&(key, url.clone())) else {
                     continue;
                 };
-                if row.status == pangolin_core::provider::STATUS_ERROR {
-                    status = pangolin_core::provider::STATUS_ERROR.to_string();
+                if row.status == kyno_core::provider::STATUS_ERROR {
+                    status = kyno_core::provider::STATUS_ERROR.to_string();
                     last_error = row.last_error.clone().or(last_error);
                 } else if status.is_empty() {
                     status = row.status.clone();
@@ -134,7 +134,7 @@ pub fn total_guard_rejections(app: &Arc<App>) -> u64 {
 /// error code and the field the failure is about.
 ///
 /// The code is part of the **published** `/api/v1` contract (see
-/// `docs/apis/dash.md`): a KynoCDN Console branches on it, never on the
+/// `docs/apis/dash.md`): a KynoDash branches on it, never on the
 /// message. It therefore travels with the message instead of being
 /// derived from the field the parser happened to look at — which is
 /// what lets the two write paths (`PUT /api/v1/site_providers/{site}`
@@ -291,7 +291,7 @@ pub fn parse_site_provider(params: &HashMap<String, String>, lang: Lang) -> Pars
             // A default route matches every address: it is not a
             // range, it is "allow the whole internet". The guard's
             // allowlist is the one place where that must be refused.
-            if pangolin_core::cidr::is_default_route(line) {
+            if kyno_core::cidr::is_default_route(line) {
                 if error.is_none() {
                     error = Some(ProviderFieldError {
                         message: lang.tf(
@@ -304,7 +304,7 @@ pub fn parse_site_provider(params: &HashMap<String, String>, lang: Lang) -> Pars
                 }
                 continue;
             }
-            match pangolin_core::cidr::normalize_cidr(line) {
+            match kyno_core::cidr::normalize_cidr(line) {
                 Ok(normalized) => manual_ranges.push(normalized),
                 Err(e) => {
                     if error.is_none() {
@@ -514,11 +514,11 @@ pub async fn site_provider_view(
             let key = name.to_string();
             let (over, ranges) = app
                 .with_db_or(move |db| {
-                    let over = pangolin_core::db::get_site_provider(db, &key)
+                    let over = kyno_core::db::get_site_provider(db, &key)
                         .ok()
                         .flatten()
                         .unwrap_or_default();
-                    let ranges = pangolin_core::db::list_site_origin_allow(db)
+                    let ranges = kyno_core::db::list_site_origin_allow(db)
                         .ok()
                         .unwrap_or_default()
                         .remove(&key)
@@ -631,7 +631,7 @@ pub async fn provider_range_state(app: &Arc<App>, key: ProviderKey) -> (usize, O
     let count = provider_range_count(app, key);
     // The read runs on the blocking pool (issue #254).
     let rows = app
-        .with_db_or(|db| pangolin_core::db::list_provider_ip_lists(db).unwrap_or_default())
+        .with_db_or(|db| kyno_core::db::list_provider_ip_lists(db).unwrap_or_default())
         .await;
     let fetched_at = rows
         .iter()
