@@ -32,6 +32,10 @@
 # is named explicitly because the default falls back to `/tmp` for a
 # system service (no `XDG_RUNTIME_DIR`), and `/tmp` is shared with
 # every other user on the machine.
+#
+# Every string scalar below is emitted through `to_json`: JSON is a
+# valid YAML double-quoted scalar, so a `#`, a `:` or a leading `*` in
+# an inventory value cannot truncate or break the rendered file.
 
 {% set single_gateway = [
   {
@@ -43,11 +47,11 @@
 {% set gateways = tun_gateways | default([], true) or single_gateway %}
 gateways:
 {% for gateway in gateways %}
-  - server: {{ gateway.server }}
-    token: "{{ gateway.token }}"
-    name: {{ gateway.name }}
+  - server: {{ gateway.server | default('', true) | to_json }}
+    token: {{ gateway.token | default('', true) | to_json }}
+    name: {{ gateway.name | default('', true) | to_json }}
 {% endfor %}
-lock_dir: /usr/local/kynofront/lock
+lock_dir: {{ '/usr/local/kynofront/lock' | to_json }}
 
 log:
-  level: {{ tun_log_level | default('info') }}
+  level: {{ tun_log_level | default('info') | to_json }}

@@ -392,6 +392,24 @@ fn the_ansible_gateway_playbook_bridges_every_log_and_tls_variable() {
     );
 }
 
+/// The lines of `template` that render the scalar `key`.
+///
+/// A mapping key carries no value of its own — `addr:` on its own
+/// opens the listen-address block, while `addr:` under `tunnel:` and
+/// under `admin:` is a scalar — so only a line that renders a value
+/// is a candidate. A list item's `- ` prefix is stripped first, so
+/// `- server: …` is the `server:` scalar.
+fn rendered_scalars<'a>(template: &'a str, key: &str) -> Vec<&'a str> {
+    template
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            let trimmed = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+            trimmed.starts_with(key) && line.contains("{{")
+        })
+        .collect()
+}
+
 /// String scalars carrying credentials, paths or user input are emitted
 /// quoted (JSON is valid YAML) so a `#`, `:` or leading `*` cannot
 /// truncate or break the rendered configuration.
@@ -416,14 +434,35 @@ fn the_ansible_gateway_template_quotes_string_scalars() {
         "access_log_dir:",
         "dir:",
     ] {
-        let line = template
-            .lines()
-            .find(|line| line.trim_start().starts_with(key))
-            .unwrap_or_else(|| panic!("the template has no `{key}` line"));
-        assert!(
-            line.contains("| to_json"),
-            "the `{key}` scalar must be quoted with to_json: {line}"
-        );
+        // Every line that renders the scalar has to be quoted: the
+        // gateway template has two `addr:` scalars — the tunnel's bind
+        // address and the admin UI's.
+        let lines = rendered_scalars(&template, key);
+        assert!(!lines.is_empty(), "the template has no `{key}` scalar");
+        for line in lines {
+            assert!(
+                line.contains("| to_json"),
+                "the `{key}` scalar must be quoted with to_json: {line}"
+            );
+        }
+    }
+}
+
+/// The tunnel template's scalars come from the inventory as well — the
+/// gateway address, the token and the node name — so they are quoted
+/// the same way the gateway template's are.
+#[test]
+fn the_ansible_tunnel_template_quotes_string_scalars() {
+    let template = read_repo_file("deploy/playbooks/roles/tun/templates/tun.yml.j2");
+    for key in ["server:", "token:", "name:", "level:", "lock_dir:"] {
+        let lines = rendered_scalars(&template, key);
+        assert!(!lines.is_empty(), "the template has no `{key}` scalar");
+        for line in lines {
+            assert!(
+                line.contains("| to_json"),
+                "the `{key}` scalar must be quoted with to_json: {line}"
+            );
+        }
     }
 }
 

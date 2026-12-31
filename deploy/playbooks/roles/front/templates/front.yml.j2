@@ -67,6 +67,10 @@
 #                           deployment names it explicitly, because
 #                           its configuration lives in a directory
 #                           the service user cannot write to.
+#
+# Every string scalar below is emitted through `to_json`: JSON is a
+# valid YAML double-quoted scalar, so a `#`, a `:` or a leading `*` in
+# an inventory value cannot truncate or break the rendered file.
 
 # ── Proxy listen (top level) ────────────────────────────────────────────
 addr:
