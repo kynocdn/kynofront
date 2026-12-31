@@ -1,13 +1,13 @@
-Origin: Pangolin
-Label: Pangolin
+Origin: KynoFront
+Label: KynoFront
 Suite: stable
 Codename: stable
-Version: 0.0.13
+Version: 0.0.14
 Architectures: amd64 arm64
 Components: main
-Date: Thu, 31 Dec 2026 01:00:28 +0000
+Date: Thu, 31 Dec 2026 08:06:11 +0000
 SHA256:
- e59c70ec7ce437068446962dbb4e21646e851650639c217ac477eec498f7e847 1192 main/binary-amd64/Packages
- c903374935ad7ea527710d93c023f75a455e19a8f1fed76bebb3d0fcbc21ab42 593 main/binary-amd64/Packages.gz
- 7d6fae99015b19a04e53bf4c309e7c9ea00dcf2684ea7bc2ddc611b8336c2095 1192 main/binary-arm64/Packages
- 96928a551d80c7445385025c4bb11d8c42cc6485a2a6fb854c3a1cca334c042a 592 main/binary-arm64/Packages.gz
+ 60c90e3d6de289f51796f824fae32e43fa05f28b7d2acc0abd1dea02bd80c46c 1181 main/binary-amd64/Packages
+ 6fa8bfd05057a851874107ba23b16666510d334d82658546fac85ea4433607b4 593 main/binary-amd64/Packages.gz
+ 514a7b6bcfcb129c58bd487912ff3f9a933396f0f3e96d4aa5bf502f37006765 1181 main/binary-arm64/Packages
+ 45c76c6c7afd69bd9ec833b3b4129625aa9088699e72c3cb664bf5ac45c521f6 594 main/binary-arm64/Packages.gz

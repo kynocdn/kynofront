@@ -1,32 +1,32 @@
-Package: pangolin-ngx
-Version: 0.0.13-1
+Package: kyno-front
+Version: 0.0.14-1
 Architecture: arm64
-Maintainer: Pangolin maintainers <noreply@github.com>
-Installed-Size: 32008
+Maintainer: KynoFront maintainers <noreply@github.com>
+Installed-Size: 32012
 Depends: libc6 (>= 2.34), ca-certificates
-Filename: pool/main/p/pangolin-ngx/pangolin-ngx_0.0.13-1_arm64.deb
-Size: 15326724
-MD5sum: e864ec4ca20ee9a135a53beb6824b829
-SHA1: 02db640993b3df3a0f99f398a65e108cb82b6419
-SHA256: dfd61b5b047c56ecd76a19235293008d5e4bf62edd8fa784421b51c314f61906
+Filename: pool/main/k/kyno-front/kyno-front_0.0.14-1_arm64.deb
+Size: 15331122
+MD5sum: e684c0f5a60d8a754c2600eee549a324
+SHA1: 02e4549ca0647933d3bedf839c59a15ef805580a
+SHA256: 6f42a97607d700be2a638f613d3fb654298abdc679b8a9515a6ae781ed99cc86
 Section: net
 Priority: optional
-Homepage: https://github.com/kynocdn/pangolin
-Description: Pangolin gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting
+Homepage: https://github.com/kynocdn/kynofront
+Description: KynoFront gateway: a self-hosted reverse proxy with verified bot logs and per-site rate limiting
 
-Package: pangolin-tun
-Version: 0.0.13-1
+Package: kyno-tun
+Version: 0.0.14-1
 Architecture: arm64
-Maintainer: Pangolin maintainers <noreply@github.com>
+Maintainer: KynoFront maintainers <noreply@github.com>
 Installed-Size: 4875
 Depends: libc6 (>= 2.34), ca-certificates
-Filename: pool/main/p/pangolin-tun/pangolin-tun_0.0.13-1_arm64.deb
-Size: 2412156
-MD5sum: 43629586f3cc45871f64604025d1f9bb
-SHA1: 3f08339badd8e735bdc818a6463e6229db9cf10b
-SHA256: ab102c9c432e62f8e9a0496acb83392cb309a90060dd6da2d2a3728966ecd26b
+Filename: pool/main/k/kyno-tun/kyno-tun_0.0.14-1_arm64.deb
+Size: 2412264
+MD5sum: 8e3209c9c98142262e28a8de1ebdfed9
+SHA1: 316aec1ba65227b2781c730e80cc4f846dd5c60d
+SHA256: 59f14836999d4c05c6855dacf176cbc2379be1d94d74d9bfbee715538b6d4f45
 Section: net
 Priority: optional
-Homepage: https://github.com/kynocdn/pangolin
-Description: Pangolin tunnel client: connects private backends to a Pangolin gateway
+Homepage: https://github.com/kynocdn/kynofront
+Description: KynoFront tunnel client: connects private backends to a KynoFront gateway
 
