@@ -134,10 +134,13 @@ gpg --show-keys --with-fingerprint /etc/apt/keyrings/kynofront-archive-keyring.g
 ```
 pub   rsa4096 2026-12-15 [SC]
       8F20 3336 C201 90AA B01D  4C36 2181 D83D 6610 8B18
-uid                      KynoFront Archive Key <noreply@github.com>
+uid                      Pangolin Archive Key <noreply@github.com>
 ```
 
 **Fingerprint: `8F203336C20190AAB01D4C362181D83D66108B18`**
+
+The UID's old name predates the rename: the key was never reissued, so `gpg`
+still shows the user ID it was created with. Compare the fingerprint.
 
 The archive key signs `apt` and RPM repository metadata and the RPM packages
 in the repository. It does not sign the release archives and is separate from
