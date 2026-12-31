@@ -333,7 +333,7 @@ Every failure answers with the same shape:
 
 | code | HTTP | meaning |
 | --- | --- | --- |
-| `malformed_request` | 400 | a header is missing or malformed, or the body is not valid JSON. On a content write this is the **only** `4xx` answer: an empty or non-JSON body is a broken frame. |
+| `malformed_request` | 400 | a header is missing or malformed, the body is not valid JSON, or a domain is not filename-safe. On a content write this is the **only** `4xx` answer: an empty or non-JSON body or a non-filename-safe domain is a broken frame. |
 | `unauthorized` | 401 | the catch-all for an authentication failure |
 | `timestamp_out_of_window` | 401 | the timestamp is outside the ±300 s window |
 | `invalid_token` | 401 | the node key is not known |
@@ -702,7 +702,10 @@ creates a missing domain (`201`) and `POST` overwrites by name (`200`);
 an absent field keeps the stored value, `null` clears `dns_provider` /
 `challenge_kind`, and an unusable value keeps the stored one with a
 warning. Nothing refuses a reference to a site or DNS credential the
-node does not hold.
+node does not hold. A `domain` that is not filename-safe — empty,
+containing `/`, `\`, a control character, whitespace or `..`, or a
+malformed wildcard — is refused with `400 malformed_request` on both
+`POST` and `PUT`; no row is written.
 
 ### `DnsProviderView`
 
@@ -1237,7 +1240,10 @@ node never serves an HTTP request from the KynoDash.
 | `DELETE` | `/api/v1/certs/{domain}` | withdraw a certificate, idempotent |
 
 A wildcard in the path is percent-encoded (`%2A.example.com`); the
-node decodes it before it looks the certificate up.
+node decodes it before it looks the certificate up. A `{domain}` that
+is not filename-safe — empty, containing `/`, `\`, a control character,
+whitespace or `..`, or a malformed wildcard — is refused with
+`400 malformed_request` before any lookup or file access.
 
 `GET /api/v1/instance` reports the capability `"certs"` and the
 node's `console_enabled` mode.
@@ -1283,6 +1289,7 @@ The node validates the material before it stores anything:
 
 | what | the answer |
 | --- | --- |
+| the domain is not filename-safe | `400 malformed_request` |
 | the blob does not parse | `422 cert_invalid` |
 | the private key does not belong to the leaf | `422 cert_invalid` |
 | the leaf's SANs do not cover the name | `422 cert_invalid` |
@@ -1454,9 +1461,9 @@ that must never be refused on validation grounds. The rules:
   3. the resource as a whole cannot be produced or stored → `5xx`.
 - **Unknown fields** — ignored with a warning naming the field.
 - **Status codes** — a content write answers `2xx` or `5xx` only. The
-  sole `4xx` is `400 malformed_request` for an empty or non-JSON body;
-  `DELETE` stays idempotent and answers `2xx` even for a resource the
-  node does not hold.
+  sole `4xx` is `400 malformed_request` for an empty or non-JSON body
+  or a non-filename-safe domain name; `DELETE` stays idempotent and
+  answers `2xx` even for a resource the node does not hold.
 - **Explicit `null`** — keeps its meaning for the fields where `null`
   means "clear" or "inherit": `host_custom`, `dns_provider`,
   `challenge_kind`, the per-site provider fields, the system-config
@@ -1875,9 +1882,10 @@ the staged model:
   existing resource replaces it and `PUT` of a missing resource creates
   it; no content write answers `409` or `404`;
 - content writes answer `2xx` or `5xx` only — the sole `4xx` is
-  `400 malformed_request` for an empty or non-JSON body; unknown fields
-  are ignored, and an absent or unusable field keeps the stored value and
-  logs a warning naming the field;
+  `400 malformed_request` for an empty or non-JSON body or a
+  non-filename-safe domain name; unknown fields are ignored, and an
+  absent or unusable field keeps the stored value and logs a warning
+  naming the field;
 - `PUT /api/v1/sync_state` stores the console's `sync_epoch` and
   `sync_version` verbatim, and `GET /api/v1/instance` reports both as
   strings (empty on a fresh database) and lists `sync_state` in
@@ -1997,8 +2005,8 @@ same rule the admin UI's own delete applies.
 
 Content writes on `/api/v1/` now overwrite by natural key and answer
 `2xx` or `5xx` only (except `400 malformed_request` for a non-JSON
-body); unknown fields are ignored and absent or unusable fields keep the
-stored value. `PUT /api/v1/sync_state` and the `sync_epoch` /
+body or a non-filename-safe domain name); unknown fields are ignored and
+absent or unusable fields keep the stored value. `PUT /api/v1/sync_state` and the `sync_epoch` /
 `sync_version` fields of `GET /api/v1/instance` carry the console's
 version state.
 
@@ -2344,7 +2352,7 @@ looks like, what causes it and what to do about it.
 
 | code | symptom | cause | what to do |
 | --- | --- | --- | --- |
-| `malformed_request` | the request is refused before it is authenticated | a header is missing or malformed — the timestamp is not a number, the nonce is not 32 hex characters, the `Authorization` header is not a bearer token — or the body is not valid JSON | check the three headers against the table in "The connect request"; the body has to be JSON the KynoDash can parse |
+| `malformed_request` | the request is refused before it is authenticated | a header is missing or malformed — the timestamp is not a number, the nonce is not 32 hex characters, the `Authorization` header is not a bearer token — the body is not valid JSON, or a domain is not filename-safe | check the three headers against the table in "The connect request"; the body has to be JSON the KynoDash can parse, and a domain must be a single filename-safe name (no separator, control character, whitespace or `..`) |
 | `unauthorized` | the request is refused and no other code explains why | the catch-all for an authentication failure | check the node key; one of the codes below says more |
 | `timestamp_out_of_window` | every request is refused, a fresh one too | the node's clock is more than 300 s away from the KynoDash's | sync the node's clock (NTP); the window is ±300 s |
 | `invalid_token` | the request is refused although the timestamp is fine | the node key is not known to the KynoDash, and no access token came with the request | the node was never enrolled, or its record was deleted: hand the operator the organisation's access token and paste it into the "KynoDash" panel, or paste a node key the KynoDash knows |
@@ -2372,7 +2380,7 @@ node for the first time.
    cannot be parsed or applied safely, keeps the stored value and logs a
    warning naming the field; unknown fields are ignored. A content
    write answers `2xx` or `5xx` only, except `400 malformed_request` for
-   a non-JSON body. See
+   a non-JSON body or a non-filename-safe domain name. See
    [The write semantics](#the-write-semantics).
 
 3. **The result is capped at 1 MiB.** The result the node sends back

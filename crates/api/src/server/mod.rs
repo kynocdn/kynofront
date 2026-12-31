@@ -184,6 +184,23 @@ impl Ctx<'_> {
     }
 }
 
+/// Refuse a `{domain}` path or body value that is not filename-safe.
+///
+/// The router splits the path on `/` before percent-decoding, so a
+/// traversal string arrives as one segment; a stored domain also names
+/// a certificate blob under `acme.cert_dir`. The refusal is
+/// `400 malformed_request` and runs before any database or filesystem
+/// access.
+pub fn require_filename_safe_domain(domain: &str) -> Result<(), ApiError> {
+    if kyno_core::is_filename_safe_domain(domain) {
+        Ok(())
+    } else {
+        Err(ApiError::malformed(format!(
+            "'{domain}' is not a filename-safe domain"
+        )))
+    }
+}
+
 /// Percent-decode a path segment or query value.
 ///
 /// A `+` stays a `+` — only percent-escapes are decoded, so a path

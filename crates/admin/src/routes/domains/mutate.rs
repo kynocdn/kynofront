@@ -40,10 +40,10 @@ pub struct DomainForm {
 /// too, with the same message.
 ///
 /// * `domain` — the domain itself: from the form on create, from the
-///   path on update.
+///   path on update. It must be filename-safe on both paths because a
+///   stored domain becomes a certificate blob file name.
 /// * `existing` — the stored row on update, `None` on create. It
-///   decides the defaults of the fields the submission omits and
-///   whether the domain name itself has to be checked.
+///   decides the defaults of the fields the submission omits.
 /// * `dns_provider_exists` — whether a named DNS provider exists; a
 ///   domain that names one that does not exist is rejected.
 pub fn parse_domain_form(
@@ -68,7 +68,7 @@ pub fn parse_domain_form(
     if site_name.is_empty() {
         return Err(lang.t("domains.error.select_site").into_owned());
     }
-    if existing.is_none() && !kyno_core::is_valid_domain(domain) {
+    if !kyno_core::is_filename_safe_domain(domain) {
         return Err(lang.t("domains.error.invalid_format").into_owned());
     }
     let dns_provider = params
@@ -655,3 +655,6 @@ pub async fn api_handle_delete(
         .body(Full::new(Bytes::new()))
         .unwrap())
 }
+
+#[cfg(test)]
+mod tests;

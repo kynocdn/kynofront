@@ -98,8 +98,9 @@ pub use jsonl::JsonlWriter;
 pub use log_broadcast::{LogBroadcast, LogSubscription};
 pub use node_id::node_id;
 pub use parse::{
-    BackendScheme, ParseError, TUN_NAME_MAX, detect_scheme, file_url_to_path, is_valid_domain,
-    is_valid_tun_name, matches_tun_name_charset, parse_backend,
+    BackendScheme, ParseError, TUN_NAME_MAX, detect_scheme, file_url_to_path,
+    is_filename_safe_domain, is_valid_domain, is_valid_tun_name, matches_tun_name_charset,
+    parse_backend,
 };
 pub use provider::{
     ClientIpShape, GlobalProviderConfig, JsonRangePath, ProviderHeaders, ProviderKey, ProviderSpec,

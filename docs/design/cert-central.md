@@ -239,10 +239,13 @@ changed on the settings page while the process runs.
 
 The material is validated **before** anything is written:
 
-1. the blob parses — a private key and at least one certificate;
-2. the private key belongs to the leaf certificate;
-3. the leaf's SANs cover the name the certificate is filed under;
-4. the certificate has not expired.
+1. the domain is filename-safe — it becomes the blob's file name, so a
+   separator, control character, whitespace or `..` is refused before
+   any file is touched;
+2. the blob parses — a private key and at least one certificate;
+3. the private key belongs to the leaf certificate;
+4. the leaf's SANs cover the name the certificate is filed under;
+5. the certificate has not expired.
 
 A material that fails the check changes nothing: no blob, no row, no
 cache invalidation. A material that passes is written **atomically**

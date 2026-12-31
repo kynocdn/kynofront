@@ -17,7 +17,10 @@ and `certs` without changing the database schema.
 For the broader TLS listener / SNI callback design, see
 [`reverse-proxy.md`](reverse-proxy.md). For the autocert blob layout
 on disk, see [`tunnel.md`](tunnel.md) § cert storage and
-`acme.rs::blob_filename`.
+`acme.rs::blob_filename`. A domain that names a blob is filename-safe
+(`kyno_core::is_filename_safe_domain`): a single normal path component
+with no separator, control character, whitespace or `..`; domain
+create/update and the certificate provider refuse anything else.
 
 ---
 

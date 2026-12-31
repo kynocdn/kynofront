@@ -1065,3 +1065,74 @@ async fn an_absent_challenge_kind_keeps_the_stored_value_on_a_wildcard() {
         stored.challenge_kind
     );
 }
+
+/// A domain write refuses a name that is not filename-safe before it
+/// reaches the database.
+#[tokio::test]
+async fn a_domain_write_refuses_a_traversal_domain() {
+    let server = start_api().await;
+
+    let (status, json) = server
+        .call(
+            "POST",
+            "/api/v1/domains",
+            br#"{"domain":"../../etc/passwd","site_name":"example"}"#,
+        )
+        .await;
+    assert_eq!(status, 400, "{json}");
+    assert_eq!(error_code(&json), "malformed_request", "{json}");
+
+    let (status, json) = server
+        .call(
+            "PUT",
+            "/api/v1/domains/..%2F..%2Fetc%2Fpasswd",
+            br#"{"site_name":"example"}"#,
+        )
+        .await;
+    assert_eq!(status, 400, "{json}");
+    assert_eq!(error_code(&json), "malformed_request", "{json}");
+
+    let stored = server
+        .app
+        .with_db_or(|db| kyno_core::db::get_domain(db, "../../etc/passwd").unwrap_or(None))
+        .await;
+    assert!(stored.is_none(), "no row may be written");
+}
+
+/// The certificate endpoints refuse a traversal domain with
+/// `400 malformed_request` before any database or filesystem access.
+#[tokio::test]
+async fn certificate_endpoints_refuse_a_path_traversal_domain() {
+    let server = start_api().await;
+    set_console_managed(&server, true).await;
+
+    let probe = std::path::Path::new("/tmp/kynofront-probe");
+    let _ = tokio::fs::remove_file(probe).await;
+    tokio::fs::write(probe, b"probe")
+        .await
+        .expect("the probe file is written");
+
+    let traversal = "..%2F..%2F..%2Ftmp%2Fkynofront-probe";
+    let requests = [
+        ("DELETE", format!("/api/v1/certs/{traversal}"), Vec::new()),
+        (
+            "PUT",
+            format!("/api/v1/certs/{traversal}"),
+            br#"{"blob":"x"}"#.to_vec(),
+        ),
+        ("GET", format!("/api/v1/certs/{traversal}"), Vec::new()),
+        ("GET", format!("/api/v1/certs/{traversal}/blob"), Vec::new()),
+    ];
+    for (method, path, body) in requests {
+        let (status, json) = server.call(method, &path, &body).await;
+        assert_eq!(status, 400, "{method} {path}: {json}");
+        assert_eq!(
+            error_code(&json),
+            "malformed_request",
+            "{method} {path}: {json}"
+        );
+        assert!(probe.exists(), "{method} {path} removed the probe file");
+    }
+
+    let _ = tokio::fs::remove_file(probe).await;
+}
