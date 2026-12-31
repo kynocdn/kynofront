@@ -381,6 +381,19 @@ fn first_level_headers_lists_the_consulted_names() {
 }
 
 #[test]
+fn retired_gateway_header_names_are_the_previous_p_star_set() {
+    assert_eq!(
+        RETIRED_GATEWAY_HEADER_NAMES,
+        [
+            "P-Known-Bot",
+            "P-Client-Ip",
+            "P-Client-Country",
+            "P-Client-Region"
+        ]
+    );
+}
+
+#[test]
 fn client_ip_normalizer_is_shared() {
     assert_eq!(
         crate::client_ip::normalize_ip("::ffff:203.0.113.7").map(|ip| ip.to_string()),

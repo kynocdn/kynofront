@@ -2618,7 +2618,7 @@ fn snapshot_first_level_headers<'a>(
     headers
 }
 
-/// Strip the four gateway header names from the request and write
+/// Strip the gateway header names from the request and write
 /// kynofront's own values.
 ///
 /// The strip is **unconditional**: a client-supplied `Kyno-Client-Ip`
@@ -2628,19 +2628,36 @@ fn snapshot_first_level_headers<'a>(
 /// stripped when the headers are disabled, so a client can never
 /// impersonate them.
 ///
+/// The retired `P-*` names are stripped as well. They are no longer
+/// written, but a backend that still reads them would otherwise take
+/// a client-supplied copy as authoritative (see
+/// `RETIRED_GATEWAY_HEADER_NAMES`).
+///
 /// The values are **owned** header values: they are built before the
 /// header map is mutated, because the country and the region are
 /// borrowed from that very map (issue #338).
 fn apply_gateway_headers(session: &mut Session, values: Option<&[(&'static str, HeaderValue); 4]>) {
-    let req = session.req_header_mut();
-    for name in kyno_core::gateway_headers::GATEWAY_HEADER_NAMES {
-        req.remove_header(name);
-    }
+    strip_untrusted_gateway_headers(session.req_header_mut());
     let Some(values) = values else {
         return;
     };
+    let req = session.req_header_mut();
     for (name, value) in values {
         req.insert_header(*name, value.clone()).ok();
+    }
+}
+
+/// Remove every current and retired gateway header from `req`.
+///
+/// Split out of [`apply_gateway_headers`] so a unit test can pin the
+/// strip without a pingora `Session` (see
+/// `retired_p_star_gateway_headers_are_stripped`).
+fn strip_untrusted_gateway_headers(req: &mut pingora_http::RequestHeader) {
+    for name in kyno_core::gateway_headers::GATEWAY_HEADER_NAMES {
+        req.remove_header(name);
+    }
+    for name in kyno_core::gateway_headers::RETIRED_GATEWAY_HEADER_NAMES {
+        req.remove_header(name);
     }
 }
 

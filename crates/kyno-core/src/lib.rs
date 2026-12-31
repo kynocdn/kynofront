@@ -89,7 +89,7 @@ pub use error::{DbError, KynoError, Result};
 pub use events::{AccessLogBuffer, AccessLogEntry, Event, EventBuffer, EventType, MAX_EVENTS};
 pub use gateway_headers::{
     GATEWAY_HEADER_NAMES, GatewayHeaders, HEADER_CLIENT_COUNTRY, HEADER_CLIENT_IP,
-    HEADER_CLIENT_REGION, HEADER_KNOWN_BOT, resolve_headers,
+    HEADER_CLIENT_REGION, HEADER_KNOWN_BOT, RETIRED_GATEWAY_HEADER_NAMES, resolve_headers,
 };
 pub use index::{
     Indexes, SiteBackend, TunnelClassification, host_matches_domains, lookup_site, site_of_host,

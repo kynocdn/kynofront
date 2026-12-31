@@ -62,6 +62,19 @@ pub const GATEWAY_HEADER_NAMES: [&str; 4] = [
     HEADER_CLIENT_REGION,
 ];
 
+/// The four `P-*` names the previous release wrote.
+///
+/// They are no longer written, but they are still stripped: a backend
+/// that has not yet switched to the `Kyno-*` names would otherwise
+/// take a client-supplied `P-Client-Ip` as authoritative. See
+/// `apply_gateway_headers` in `crates/front/src/proxy.rs`.
+pub const RETIRED_GATEWAY_HEADER_NAMES: [&str; 4] = [
+    "P-Known-Bot",
+    "P-Client-Ip",
+    "P-Client-Country",
+    "P-Client-Region",
+];
+
 /// The computed values of the four gateway headers.
 ///
 /// The country and the region are **borrowed** from the request

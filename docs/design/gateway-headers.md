@@ -4,6 +4,14 @@
 > **Code:** `crates/kyno-core/src/gateway_headers.rs`, `crates/kyno-core/src/client_ip.rs`,
 > `crates/front/src/proxy.rs`, and the `pangolin-tun` crate (the tunnel client)
 
+> **⚠ Breaking change (the KynoFront rebrand):** the four gateway
+> headers were `P-Known-Bot`, `P-Client-Ip`, `P-Client-Country` and
+> `P-Client-Region`. They are now `Kyno-Known-Bot`, `Kyno-Client-Ip`,
+> `Kyno-Client-Country` and `Kyno-Client-Region`. A backend that still
+> reads the `P-*` names must be updated in the same upgrade. The
+> gateway still **strips** a client-supplied `P-*` copy so it cannot
+> be forged, but it no longer **writes** those names.
+>
 > **⚠ Breaking change (issue #131):** `Kyno-Known-Bot` no longer carries
 > `1` / `0`. It carries the verified bot's **registry id**
 > (`googlebot`, `gptbot`, …) and is empty when the request did not
@@ -247,6 +255,7 @@ peer to the tun.)
 | bot log disabled | client IP | empty | — |
 | `kyno_headers_enabled=false` | header absent (name still stripped) | absent | absent |
 | client sends `Kyno-Client-Ip: 9.9.9.9` | the resolved value | the verified value | the resolved value |
+| client sends `P-Client-Ip: 9.9.9.9` | the resolved value (`P-*` is stripped, not written) | the verified value | the resolved value |
 | `file://` backend | — (kynofront serves the file) | — | — |
 | ACME HTTP-01 challenge | — (served by kynofront) | — | — |
 

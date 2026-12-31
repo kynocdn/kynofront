@@ -422,6 +422,43 @@ fn the_gateway_headers_are_passed_through() {
     assert_eq!(header.headers.get("kyno-client-region").unwrap(), "BE");
 }
 
+/// A client-supplied retired `P-*` gateway header must not reach
+/// the backend: a backend that still reads the previous names
+/// would otherwise take the forged value as authoritative.
+#[test]
+fn retired_p_star_gateway_headers_are_stripped() {
+    let mut header = RequestHeader::build("GET", b"/", None).unwrap();
+    header.insert_header("Host", "public.example.com").unwrap();
+    header.insert_header("P-Known-Bot", "googlebot").unwrap();
+    header.insert_header("P-Client-Ip", "9.9.9.9").unwrap();
+    header.insert_header("P-Client-Country", "DE").unwrap();
+    header.insert_header("P-Client-Region", "BE").unwrap();
+    header.insert_header("Kyno-Client-Ip", "8.8.8.8").unwrap();
+
+    strip_untrusted_gateway_headers(&mut header);
+
+    assert!(
+        header.headers.get("p-known-bot").is_none(),
+        "retired P-Known-Bot must be stripped"
+    );
+    assert!(
+        header.headers.get("p-client-ip").is_none(),
+        "retired P-Client-Ip must be stripped"
+    );
+    assert!(
+        header.headers.get("p-client-country").is_none(),
+        "retired P-Client-Country must be stripped"
+    );
+    assert!(
+        header.headers.get("p-client-region").is_none(),
+        "retired P-Client-Region must be stripped"
+    );
+    assert!(
+        header.headers.get("kyno-client-ip").is_none(),
+        "current Kyno-Client-Ip must still be stripped"
+    );
+}
+
 /// A header value that is not visible ASCII survives the
 /// rewrite.
 ///
