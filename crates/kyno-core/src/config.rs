@@ -1008,6 +1008,7 @@ impl Config {
     /// too, which is where the operator looks for the answer.
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Result<Self> {
+        reject_retired_env_prefix()?;
         let config: Self = Figment::new()
             .merge(Yaml::string(s))
             .merge(Env::prefixed("FRONT_").split("__"))
@@ -1100,6 +1101,31 @@ pub fn load_config_and_init_logger(path: impl AsRef<Path>) -> Result<Config> {
     init_logger(&config.log);
     warn_retired_keys(&raw);
     Ok(config)
+}
+
+/// Refuse a process that still carries the previous release's `NGX_*`
+/// overrides.
+///
+/// The loader now reads only `FRONT_*`. Silently ignoring `NGX_*`
+/// would fall back to YAML or the compiled defaults — including the
+/// public `admin`/`admin` credentials — so startup fails and names
+/// the new prefix. See `retired_ngx_env_vars_fail_startup`.
+fn reject_retired_env_prefix() -> Result<()> {
+    let mut retired: Vec<String> = std::env::vars()
+        .map(|(key, _)| key)
+        .filter(|key| key.len() >= 4 && key.as_bytes()[..4].eq_ignore_ascii_case(b"NGX_"))
+        .collect();
+    if retired.is_empty() {
+        return Ok(());
+    }
+    retired.sort();
+    Err(KynoError::Config(format!(
+        "environment variable{} {} still use{} the retired NGX_ prefix; \
+         rename them to FRONT_* (for example NGX_ADMIN__PASSWORD → FRONT_ADMIN__PASSWORD)",
+        if retired.len() == 1 { "" } else { "s" },
+        retired.join(", "),
+        if retired.len() == 1 { "s" } else { "" },
+    )))
 }
 
 /// Warn about configuration keys that have been retired.

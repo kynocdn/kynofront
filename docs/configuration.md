@@ -51,7 +51,9 @@ ports and log levels per deployment.
 Env-var name → config key mapping:
 
 - **Prefix**: `FRONT_` for `front.yml`, `TUN_` for `tun.yml`. The prefix
-  is stripped before the rest of the name is interpreted.
+  is stripped before the rest of the name is interpreted. The previous
+  release used `NGX_` for the gateway; a process that still exports an
+  `NGX_*` variable refuses to start and names the new prefix.
 - **Nested keys**: a double underscore `__` is the nested-key
   separator. `FRONT_ADDR__HTTP` maps to `addr.http`,
   `TUN_LOG__LEVEL` maps to `log.level`.

@@ -948,3 +948,25 @@ fn a_worker_count_within_the_bounds_parses() {
         Ok(())
     });
 }
+
+/// An upgraded host that still exports `NGX_*` must not start with
+/// the YAML/defaults: those overrides used to set bind addresses
+/// and the admin password.
+#[test]
+fn retired_ngx_env_vars_fail_startup() {
+    figment::Jail::expect_with(|jail| {
+        jail.clear_env();
+        jail.set_env("NGX_ADMIN__PASSWORD", "secret");
+        let err = Config::from_str("").expect_err("NGX_* must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("NGX_ADMIN__PASSWORD"),
+            "the error must name the retired variable: {msg}"
+        );
+        assert!(
+            msg.contains("FRONT_"),
+            "the error must name the new prefix: {msg}"
+        );
+        Ok(())
+    });
+}
