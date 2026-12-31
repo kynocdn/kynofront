@@ -294,9 +294,10 @@ fn the_migration_keeps_the_values_of_the_rows_it_carries_over() {
     .unwrap();
 
     // The read reads the whole row, so the database has to be on
-    // the latest schema — the later migrations only add columns
-    // (issue #406, issue #424).
-    kyno_core::embedded_migrations::run_migrations_up_to(&mut conn, 25).unwrap();
+    // the latest schema. Later migrations are not only additive:
+    // V27 renamed `pgl_headers_enabled` to `kyno_headers_enabled`,
+    // and `get_system_config` selects the new column.
+    db::migrate(&mut conn).unwrap();
 
     let cfg = db::get_system_config(&conn).unwrap();
     assert_eq!(cfg.provider, ProviderKey::Cloudflare);
