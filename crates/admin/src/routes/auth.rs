@@ -29,6 +29,10 @@ pub async fn render_login(next: Option<&str>, lang: Lang) -> http::Result<Respon
 }
 
 /// Handle POST /admin/login form submission.
+///
+/// An empty configured password refuses every login: the form's empty
+/// password would otherwise compare equal to it and open a session
+/// with no credential configured.
 pub async fn handle_login(
     app: &App,
     sessions: &SessionStore,
@@ -55,7 +59,12 @@ pub async fn handle_login(
         }
     }
 
-    if form_username == app.config.admin.username && form_password == app.config.admin.password {
+    let configured = app.config.admin.password.as_str();
+    let credentials_ok = !configured.is_empty()
+        && form_username == app.config.admin.username
+        && form_password == configured;
+
+    if credentials_ok {
         let (token, csrf) = sessions.create_session(&form_username).await;
         let redirect_to = if form_next.is_empty() {
             "/".to_string()
