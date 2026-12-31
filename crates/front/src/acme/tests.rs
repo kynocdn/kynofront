@@ -22,6 +22,18 @@ fn blob_filename_wildcard() {
 }
 
 #[test]
+fn the_filename_safe_guard_refuses_a_traversal_domain() {
+    assert!(
+        require_filename_safe_domains(&["example.com".to_string(), "*.example.com".to_string()])
+            .is_ok()
+    );
+    let err = require_filename_safe_domains(&["../outside-probe".to_string()])
+        .expect_err("the traversal domain is refused");
+    assert!(err.to_string().contains("filename-safe"), "{err}");
+    assert!(require_filename_safe_domain("a/b").is_err());
+}
+
+#[test]
 fn key_type_from_str() {
     assert_eq!(KeyType::from_str("ecdsa"), KeyType::Ecdsa);
     assert_eq!(KeyType::from_str("ECDSA"), KeyType::Ecdsa);
@@ -994,6 +1006,68 @@ async fn a_client_built_after_the_publisher_publishes_the_challenge() {
     assert_eq!(seen[0].0, "example.com");
     assert_eq!(seen[0].1, "the-token");
     assert_eq!(seen[0].2, "the-key-authorization");
+}
+
+/// A legacy domain row that is not filename-safe never reaches the
+/// issuance path: `ensure_one` refuses it before any database or
+/// filesystem write.
+#[tokio::test]
+async fn ensure_one_refuses_a_non_filename_safe_domain_before_any_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cert_dir = dir.path().join("certs");
+    std::fs::create_dir_all(&cert_dir).expect("the cert dir");
+    let mut config = kyno_core::Config::default();
+    config.acme.cert_dir = cert_dir.to_string_lossy().into_owned();
+    let cert_manager = kyno_core::CertManager::new(
+        cert_dir.clone(),
+        None,
+        "https://acme-v02.api.letsencrypt.org/directory".to_string(),
+        14,
+        6,
+        "ecdsa".to_string(),
+    );
+    let app = kyno_core::App::new(
+        dir.path().join("kynofront.db").to_str().expect("utf8"),
+        config,
+        cert_manager,
+    )
+    .expect("App::new");
+
+    let domain = kyno_core::types::Domain {
+        domain: "../outside-probe".to_string(),
+        site_name: "example".to_string(),
+        enabled: true,
+        auto_issue: true,
+        dns_provider: None,
+        challenge_kind: None,
+        created_at: chrono::Utc::now(),
+    };
+    let seeded = domain.clone();
+    app.with_db_res(move |db| kyno_core::db::upsert_domain(db, &seeded))
+        .await
+        .expect("the legacy row is seeded");
+
+    let state = AcmeState::empty(std::sync::Arc::new(
+        crate::cert_cache::ParsedCertCache::new(),
+    ));
+    let dns_index = app.dns_index.read().await.clone();
+    let err = state
+        .ensure_one(&app, &domain, &dns_index)
+        .await
+        .expect_err("the traversal domain is refused");
+    assert!(err.to_string().contains("filename-safe"), "{err}");
+    assert!(
+        !dir.path().join("outside-probe").exists(),
+        "no blob may be written outside the certificate directory"
+    );
+    assert!(
+        !dir.path().join("outside-probe+rsa").exists(),
+        "no RSA blob may be written outside the certificate directory"
+    );
+    let row = app
+        .with_db_or(|db| kyno_core::db::get_cert(db, "../outside-probe").unwrap_or(None))
+        .await;
+    assert!(row.is_none(), "no certificate placeholder may be written");
 }
 
 /// The renewal loop's due check: the row's own schedule says when

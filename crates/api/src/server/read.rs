@@ -164,6 +164,9 @@ pub async fn list_certs(ctx: &Ctx<'_>) -> ApiResponse {
 
 /// `GET /api/v1/certs/{domain}` — one certificate.
 pub async fn get_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
+    if let Err(e) = super::require_filename_safe_domain(domain) {
+        return ApiResponse::error(&e);
+    }
     let key = domain.to_string();
     let found = ctx
         .state
@@ -184,6 +187,9 @@ pub async fn get_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
 /// The blob is the private key PEM followed by the certificate chain —
 /// byte for byte what the node serves from.
 pub async fn get_cert_blob(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
+    if let Err(e) = super::require_filename_safe_domain(domain) {
+        return ApiResponse::error(&e);
+    }
     let key = domain.to_string();
     let found = ctx
         .state

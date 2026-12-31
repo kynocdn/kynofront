@@ -444,6 +444,25 @@ async fn sni_without_a_cert_link_resolves_to_nothing() {
     assert_eq!(parsed_certs.len(), 0, "a failure is not cached");
 }
 
+/// A cert primary that is not filename-safe is not joined onto the
+/// certificate directory, even when a matching file exists outside it.
+#[test]
+fn blob_path_refuses_a_non_filename_safe_domain() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cert_dir = dir.path().join("certs");
+    std::fs::create_dir_all(&cert_dir).expect("cert dir");
+    std::fs::write(dir.path().join("outside-probe"), "probe").expect("probe");
+
+    assert!(
+        blob_path(&cert_dir, "../outside-probe").is_none(),
+        "a traversal domain must not resolve a file outside cert_dir"
+    );
+    assert!(
+        blob_path(&cert_dir, "example.com").is_none(),
+        "a safe domain with no blob still resolves to nothing"
+    );
+}
+
 /// The SNI is normalized the same way in both callbacks.
 #[test]
 fn normalize_sni_lowercases_only_when_it_has_to() {

@@ -206,6 +206,9 @@ impl SniCertCallback {
 /// the same file, or one of them would present a different
 /// certificate than the other (issue #377, R10).
 pub(crate) fn blob_path(cert_dir: &Path, cert_domain: &str) -> Option<(PathBuf, FileStamp)> {
+    if !kyno_core::is_filename_safe_domain(cert_domain) {
+        return None;
+    }
     let ecdsa = cert_dir.join(cert_domain);
     if let Some(stamp) = FileStamp::of(&ecdsa) {
         return Some((ecdsa, stamp));

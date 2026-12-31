@@ -332,3 +332,98 @@ fn the_outcome_is_read_off_the_certificate_row() {
         EnsureOutcome::Skipped(_)
     ));
 }
+
+/// A blob filename is a single path component, and the provider refuses
+/// a domain that is not filename-safe.
+#[test]
+fn a_blob_filename_is_a_single_path_component() {
+    for key_type in [Id::EC, Id::RSA] {
+        let name = blob_filename("*.example.com", key_type);
+        assert!(!name.contains('/'), "{name}");
+        assert!(!name.contains('\\'), "{name}");
+        assert!(!name.contains(".."), "{name}");
+        assert!(require_filename_safe_domain(&name).is_ok(), "{name}");
+    }
+    assert!(require_filename_safe_domain("../../etc/passwd").is_err());
+    assert!(require_filename_safe_domain("a/b").is_err());
+    assert!(require_filename_safe_domain("*.example.com").is_ok());
+}
+
+/// Removing with a traversal domain is refused before any file or row is
+/// touched.
+#[tokio::test]
+async fn remove_blob_refuses_a_traversal_domain() {
+    let (app, dir) = gateway().await;
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+
+    let probe = dir.path().join("outside-probe");
+    tokio::fs::write(&probe, "keep")
+        .await
+        .expect("the probe file is written");
+
+    let err = remove_blob(&app, &parsed_certs, "../outside-probe")
+        .await
+        .expect_err("the traversal domain is refused");
+    assert!(err.to_string().contains("filename-safe"), "{err}");
+    assert!(
+        probe.exists(),
+        "the file outside the certificate directory must stay"
+    );
+
+    remove_blob(&app, &parsed_certs, "../../etc/passwd")
+        .await
+        .expect_err("the traversal domain is refused");
+}
+
+/// Installing with a traversal domain is refused before a blob is
+/// written, even when the leaf's SAN list names the domain.
+#[tokio::test]
+async fn install_blob_refuses_a_traversal_domain() {
+    let (app, dir) = gateway().await;
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+    let domain = "../installed-outside";
+    let material = blob(&[domain], false);
+
+    let err = install_blob(&app, &parsed_certs, domain, &material)
+        .await
+        .expect_err("the traversal domain is refused");
+    assert!(matches!(err, CertError::Invalid(_)), "{err:?}");
+
+    assert!(
+        !dir.path().join("installed-outside").exists(),
+        "no file outside the certificate directory may be written"
+    );
+    assert!(
+        !app.cert_manager.cert_dir.join("installed-outside").exists(),
+        "no blob may be written"
+    );
+    let row = app
+        .with_db_or(move |db| kyno_core::db::get_cert(db, domain).unwrap_or(None))
+        .await;
+    assert!(row.is_none(), "no row may be written");
+}
+
+/// Issuance refuses a traversal domain before any row or file is touched.
+#[tokio::test]
+async fn ensure_cert_refuses_a_traversal_domain() {
+    use kyno_core::cert_provider::CertProvider as _;
+
+    let (app, dir) = gateway().await;
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+    let acme = Arc::new(AcmeState::empty(parsed_certs));
+    let provider = LocalCertProvider::new(app.clone(), acme);
+
+    let err = provider
+        .ensure_cert("../outside-probe")
+        .await
+        .expect_err("the traversal domain is refused");
+    assert!(err.to_string().contains("filename-safe"), "{err}");
+    assert!(
+        !dir.path().join("outside-probe").exists(),
+        "no blob may be written outside the certificate directory"
+    );
+    let row = app
+        .with_db_or(|db| kyno_core::db::get_cert(db, "../outside-probe").unwrap_or(None))
+        .await;
+    assert!(row.is_none(), "no certificate row may be written");
+}

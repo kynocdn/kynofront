@@ -31,12 +31,33 @@ use openssl::x509::X509;
 use crate::acme::AcmeState;
 use crate::console_cert::{ConsoleCert, HeldMaterial, NOT_ISSUER_DELAY_SECS};
 
+/// Refuse a domain that is not filename-safe.
+///
+/// The provider joins the domain onto `acme.cert_dir`; the router also
+/// decodes a path segment after splitting it, so a traversal string can
+/// arrive here intact. Refusing it before any file is touched keeps the
+/// sink safe even when a caller forgets to validate.
+fn require_filename_safe_domain(domain: &str) -> Result<(), CertError> {
+    if kyno_core::is_filename_safe_domain(domain) {
+        Ok(())
+    } else {
+        Err(CertError::Invalid(format!(
+            "'{domain}' is not a filename-safe domain"
+        )))
+    }
+}
+
 /// The blob file name of a certificate, by its key type.
 ///
 /// The ECDSA blob is the plain name and the RSA blob carries the
 /// `+rsa` suffix — the convention the TLS layer already follows when
-/// it looks a certificate up on disk.
+/// it looks a certificate up on disk. Callers refuse a non-filename-safe
+/// domain first, so the result is one normal path component.
 fn blob_filename(domain: &str, key_type: Id) -> String {
+    debug_assert!(
+        kyno_core::is_filename_safe_domain(domain),
+        "blob_filename called with a non-filename-safe domain: {domain:?}"
+    );
     match key_type {
         Id::RSA => format!("{domain}+rsa"),
         _ => domain.to_string(),
@@ -130,6 +151,7 @@ pub async fn install_blob(
     domain: &str,
     blob: &str,
 ) -> Result<CertView, CertError> {
+    require_filename_safe_domain(domain)?;
     let (key, leaf, sans) = validate_blob(blob, domain)?;
 
     let cert_dir = app.cert_manager.cert_dir.clone();
@@ -241,6 +263,7 @@ pub async fn remove_blob(
     parsed_certs: &Arc<crate::cert_cache::ParsedCertCache>,
     domain: &str,
 ) -> anyhow::Result<()> {
+    require_filename_safe_domain(domain)?;
     let cert_dir = app.cert_manager.cert_dir.clone();
     {
         let cert_links = app.cert_links.clone();
@@ -316,6 +339,7 @@ impl LocalCertProvider {
 #[async_trait::async_trait]
 impl CertProvider for LocalCertProvider {
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome> {
+        require_filename_safe_domain(domain)?;
         let before = stored_cert(&self.app, domain).await;
         self.acme.ensure_domain(&self.app, domain).await?;
         let after = stored_cert(&self.app, domain).await;
@@ -572,6 +596,7 @@ impl ConsoleCertProvider {
 #[async_trait::async_trait]
 impl CertProvider for ConsoleCertProvider {
     async fn ensure_cert(&self, domain: &str) -> anyhow::Result<EnsureOutcome> {
+        require_filename_safe_domain(domain)?;
         // 0 — the identifier, and whether the node can sign it at all.
         //     The check comes **before** the permit: a permit the node
         //     will never use blocks the identifier for the console's

@@ -56,6 +56,26 @@ pub fn is_valid_domain(domain: &str) -> bool {
     }
 }
 
+/// Whether `domain` may be used to build a filesystem path: a single
+/// normal path component that also satisfies `is_valid_domain`.
+///
+/// The API router splits the path on `/` and percent-decodes each
+/// segment afterwards, so one decoded segment can contain separators
+/// (`..%2F..`). A stored domain also names a certificate blob under
+/// `acme.cert_dir`. Rejecting separators, control characters, whitespace
+/// and `..` keeps either value inside the directory it names.
+pub fn is_filename_safe_domain(domain: &str) -> bool {
+    if !is_valid_domain(domain) || domain == "." {
+        return false;
+    }
+    if domain.contains("..") {
+        return false;
+    }
+    !domain
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c.is_control() || c.is_whitespace())
+}
+
 /// Supported URL schemes for backend URLs. `parse_backend` rejects others
 /// at startup (fail-fast).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

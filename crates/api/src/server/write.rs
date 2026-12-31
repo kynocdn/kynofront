@@ -4,10 +4,10 @@
 //! contract (issue #453): every write overwrites by its natural key,
 //! unknown fields are ignored, an absent or unusable field keeps the
 //! stored value (with a warning naming the field), and a content write
-//! answers 2xx or 5xx only. The sole 4xx is a body that is not valid
-//! JSON (400 malformed_request). Certificates and peer blocks keep
-//! their own validation and status codes: neither is part of a sync
-//! batch.
+//! answers 2xx or 5xx only. The sole 4xx is 400 malformed_request — a
+//! body that is not valid JSON or a non-filename-safe domain name.
+//! Certificates and peer blocks keep their own validation and status
+//! codes: neither is part of a sync batch.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -795,6 +795,10 @@ async fn write_domain(ctx: &Ctx<'_>, path_domain: Option<&str>) -> ApiResponse {
         },
     };
 
+    if let Err(e) = super::require_filename_safe_domain(&target_domain) {
+        return ApiResponse::error(&e);
+    }
+
     let domain_name = target_domain.clone();
     let outcome = ctx
         .state
@@ -802,12 +806,6 @@ async fn write_domain(ctx: &Ctx<'_>, path_domain: Option<&str>) -> ApiResponse {
         .with_db_res(move |db| {
             let existing = kyno_core::db::get_domain(db, &domain_name)?;
             let created = existing.is_none();
-
-            if created && !kyno_core::is_valid_domain(&domain_name) {
-                return Ok(Err(ApiError::internal(format!(
-                    "'{domain_name}' is not a valid domain name"
-                ))));
-            }
 
             let stored_site = existing.as_ref().map(|d| d.site_name.clone());
             let site_name = match body.string("site_name") {
@@ -1917,6 +1915,9 @@ async fn console_enabled(ctx: &Ctx<'_>) -> bool {
 /// expired. A material that fails the check changes nothing on the
 /// node.
 pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
+    if let Err(e) = super::require_filename_safe_domain(domain) {
+        return ApiResponse::error(&e);
+    }
     // A node the console does not manage issues its own certificates:
     // it has no fleet to share them with, and a pushed certificate
     // would silently replace a local one.
@@ -1963,6 +1964,9 @@ pub async fn put_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
 /// an error — the KynoDash must not have to know whether the node got
 /// the first message.
 pub async fn delete_cert(ctx: &Ctx<'_>, domain: &str) -> ApiResponse {
+    if let Err(e) = super::require_filename_safe_domain(domain) {
+        return ApiResponse::error(&e);
+    }
     let Some(provider) = ctx.state.app.cert_provider().await else {
         return ApiResponse::error(&ApiError::internal(
             "this node has no certificate provider installed",

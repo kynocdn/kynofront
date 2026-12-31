@@ -48,6 +48,49 @@ fn domain_empty_rejected() {
     assert!(!is_valid_domain(""));
 }
 
+/// A filename-safe domain is a single normal path component.
+#[test]
+fn filename_safe_domain_accepts_plain_and_wildcard_names() {
+    for domain in [
+        "example.com",
+        "app.example.com",
+        "*.example.com",
+        "a-b.c_d.example.com",
+        "A.example.com",
+        "xn--bcher-kva.example",
+    ] {
+        assert!(
+            is_filename_safe_domain(domain),
+            "{domain:?} must be accepted"
+        );
+    }
+}
+
+/// Path separators, traversal, control characters, whitespace and a
+/// malformed wildcard are refused before they can reach a file path.
+#[test]
+fn filename_safe_domain_rejects_traversal_and_control_characters() {
+    for domain in [
+        "",
+        "../../etc/passwd",
+        "..",
+        ".",
+        "a/b",
+        "a\\b",
+        "a\0b",
+        "a b",
+        "a\nb",
+        "*.example.com/../x",
+        "*.*.example.com",
+        "app.*.com",
+    ] {
+        assert!(
+            !is_filename_safe_domain(domain),
+            "{domain:?} must be rejected"
+        );
+    }
+}
+
 #[test]
 fn detect_scheme_basic() {
     assert_eq!(detect_scheme("http://x"), Some(BackendScheme::Http));
