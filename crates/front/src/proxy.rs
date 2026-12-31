@@ -2652,7 +2652,7 @@ fn apply_gateway_headers(session: &mut Session, values: Option<&[(&'static str, 
 /// Split out of [`apply_gateway_headers`] so a unit test can pin the
 /// strip without a pingora `Session` (see
 /// `retired_p_star_gateway_headers_are_stripped`).
-fn strip_untrusted_gateway_headers(req: &mut pingora_http::RequestHeader) {
+fn strip_untrusted_gateway_headers(req: &mut RequestHeader) {
     for name in kyno_core::gateway_headers::GATEWAY_HEADER_NAMES {
         req.remove_header(name);
     }
