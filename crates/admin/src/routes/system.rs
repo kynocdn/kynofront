@@ -266,6 +266,13 @@ pub fn parse_system_config_form(
     body: &[u8],
     retention: LogRetentionFallbacks,
 ) -> Result<SystemConfig, String> {
+    // The previous release named the switch `pgl_headers_enabled`.
+    // An absent `kyno_headers_enabled` falls back to `true`, so a
+    // caller still sending the old key would silently turn the
+    // gateway headers back on. Refuse the retired name instead.
+    if form_has_param(body, "pgl_headers_enabled") {
+        return Err("pgl_headers_enabled has been renamed to kyno_headers_enabled".to_string());
+    }
     let provider_str = require_param(body, "provider").unwrap_or_default();
     let provider: ProviderKey = provider_str.parse().map_err(|e: String| {
         format!(

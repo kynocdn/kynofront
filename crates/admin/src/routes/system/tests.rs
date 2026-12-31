@@ -18,6 +18,20 @@ fn the_replace_parser_clears_the_omitted_fields() {
     );
 }
 
+/// The previous release named the gateway-header switch
+/// `pgl_headers_enabled`. An omitted `kyno_headers_enabled` falls
+/// back to `true`, so accepting the old key would silently turn the
+/// headers back on.
+#[test]
+fn the_retired_pgl_headers_enabled_key_is_refused() {
+    let err = parse_system_config_form_replaced(b"provider=direct&pgl_headers_enabled=false")
+        .expect_err("the retired key must be refused");
+    assert!(
+        err.contains("kyno_headers_enabled"),
+        "the error must name the new key: {err}"
+    );
+}
+
 /// The provider has no "unset" member, so a body without one is
 /// refused (issue #273, R4).
 #[test]

@@ -1614,6 +1614,13 @@ pub async fn put_system_config(ctx: &Ctx<'_>) -> ApiResponse {
         "log_process_retention_days",
         "log_cleanup_interval_secs",
     ]);
+    if body.raw("pgl_headers_enabled").is_some() {
+        warn_ignored(
+            "system_config",
+            "pgl_headers_enabled",
+            "the field has been renamed to kyno_headers_enabled",
+        );
+    }
     let fallback = ctx.state.app.system_config.load_full();
     let outcome = ctx
         .state
