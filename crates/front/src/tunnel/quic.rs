@@ -287,29 +287,54 @@ fn park_endpoint(endpoint: quinn::Endpoint) {
     *ENDPOINT.lock().expect("the endpoint slot") = Some(endpoint);
 }
 
-/// The tun name in an AUTH line, without validating the credential
-/// fields. Used to attribute a refusal when `decode_auth` rejects the
-/// line.
-fn auth_line_name(line: &str) -> Option<&str> {
-    let mut parts = line.split_whitespace();
-    if parts.next() != Some("AUTH") {
-        return None;
-    }
-    parts.next()?; // credential (proof, or the old token)
-    parts.next()
-}
-
-/// The tun name and protocol version of an AUTH line, without
+/// The tun name and raw protocol version of an AUTH line, without
 /// validating the credential fields.
-fn auth_line_identity(line: &str) -> Option<(&str, u32)> {
+///
+/// The AUTH grammar is positional and whitespace-delimited
+/// (`AUTH <credential> <name> <version> ...`), and this helper reads
+/// it before `decode_auth` runs so a refusal can still be attributed
+/// to a row. Correctness assumes the credential field carries no
+/// whitespace: the proof is lower-case hex, and the old v3 token was
+/// the configured token; a malformed line that violates that only
+/// affects which row the best-effort refusal is recorded on.
+fn auth_line_identity(line: &str) -> Option<(&str, &str)> {
     let mut parts = line.split_whitespace();
     if parts.next() != Some("AUTH") {
         return None;
     }
     parts.next()?; // credential (proof, or the old token)
     let name = parts.next()?;
-    let version = parts.next()?.parse::<u32>().ok()?;
+    let version = parts.next()?;
     Some((name, version))
+}
+
+/// Answer an `ERR <reason>` on the control stream, flush it, and close
+/// the connection with the same reason. The reply is best-effort: the
+/// client may already be gone.
+async fn close_quic_refused(
+    control: &mut QuicBiStream,
+    connection: &quinn::Connection,
+    reason: &str,
+) {
+    let _ = control.write_all(&encode_auth_reply(Err(reason))).await;
+    let _ = control.flush().await;
+    connection.close(0u32.into(), reason.as_bytes());
+}
+
+/// Log and answer a credential refusal on the control stream.
+async fn refuse_quic(
+    control: &mut QuicBiStream,
+    connection: &quinn::Connection,
+    tun_name: &str,
+    status: u16,
+) {
+    let reason = match status {
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        _ => "Internal Server Error",
+    };
+    warn!("tunnel auth failed for {}: status {}", tun_name, status);
+    close_quic_refused(control, connection, reason).await;
 }
 
 /// Authenticate one QUIC connection and register it as the tun's
@@ -347,7 +372,8 @@ async fn handle_quic_client(
     // three fields still carry the name and version, so the tun gets
     // the message naming both versions and the row records
     // protocol_version.
-    if let Some((name, version)) = auth_line_identity(&line)
+    if let Some((name, raw_version)) = auth_line_identity(&line)
+        && let Ok(version) = raw_version.parse::<u32>()
         && version != TUNNEL_PROTOCOL_VERSION
     {
         let msg = protocol_version_mismatch(TUNNEL_PROTOCOL_VERSION, version);
@@ -363,9 +389,7 @@ async fn handle_quic_client(
         // The pre-auth phase ends here: release the slot before
         // replying and closing (issue #471, R4).
         drop(handshake_slot);
-        let _ = control.write_all(&encode_auth_reply(Err(&msg))).await;
-        let _ = control.flush().await;
-        connection.close(0u32.into(), msg.as_bytes());
+        close_quic_refused(&mut control, &connection, &msg).await;
         return Ok(());
     }
 
@@ -373,27 +397,28 @@ async fn handle_quic_client(
         Ok(auth) => auth,
         Err(e) => {
             // A missing/malformed proof, ts or nonce is a credential
-            // refusal. Record token_mismatch when the name is readable
-            // and answer ERR, like a proof that does not verify. The
-            // recorded text is generic: neither the proof, the nonce
-            // nor the token ever reaches the row.
-            if let Some(name) = auth_line_name(&line) {
-                crate::tunnel::record_tun_error(
-                    &app,
-                    name,
-                    TunErrorKind::TokenMismatch,
-                    "the tunnel node's AUTH line is missing or malformed proof credential fields",
-                    TransportKind::Quic,
-                )
-                .await;
-            }
+            // refusal. When the name is readable, `authenticate` with
+            // no proof records `token_mismatch` and returns the same
+            // generic failure text the WebSocket path uses; a line
+            // without a readable name cannot be attributed to a row.
             warn!("tunnel: bad AUTH line: {e}");
+            let refusal = match auth_line_identity(&line) {
+                Some((name, _)) => authenticate(&app, None, name, TransportKind::Quic)
+                    .await
+                    .err()
+                    .map(|failure| (name, failure.status)),
+                None => None,
+            };
+            // The pre-auth phase ends when `authenticate` returns:
+            // release the slot before the refusal reply (issue #471,
+            // R4).
             drop(handshake_slot);
-            let _ = control
-                .write_all(&encode_auth_reply(Err("Unauthorized")))
-                .await;
-            let _ = control.flush().await;
-            connection.close(0u32.into(), b"Unauthorized");
+            match refusal {
+                Some((name, status)) => {
+                    refuse_quic(&mut control, &connection, name, status).await;
+                }
+                None => close_quic_refused(&mut control, &connection, "Unauthorized").await,
+            }
             return Ok(());
         }
     };
@@ -414,23 +439,9 @@ async fn handle_quic_client(
     // slot before the refusal reply or session registration (issue
     // #471, R4).
     drop(handshake_slot);
-    match auth_result {
-        Ok(()) => {}
-        Err(failure) => {
-            let reason = match failure.status {
-                401 => "Unauthorized",
-                403 => "Forbidden",
-                _ => "Internal Server Error",
-            };
-            warn!(
-                "tunnel auth failed for {}: status {}",
-                tun_name, failure.status
-            );
-            let _ = control.write_all(&encode_auth_reply(Err(reason))).await;
-            let _ = control.flush().await;
-            connection.close(0u32.into(), reason.as_bytes());
-            return Ok(());
-        }
+    if let Err(failure) = auth_result {
+        refuse_quic(&mut control, &connection, &tun_name, failure.status).await;
+        return Ok(());
     }
 
     // The closer the drain uses to shut this session down. A QUIC

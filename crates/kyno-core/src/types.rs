@@ -375,8 +375,9 @@ pub struct Tun {
     /// #486). `None` until the row has been provisioned.
     pub token: Option<String>,
     /// sha256(token) hex (lowercase, 64 chars). Populated by
-    /// `db::upsert_tun` whenever a token is set and kept for the schema
-    /// contract and `has_token`; the handshake no longer compares it.
+    /// `db::upsert_tun` whenever a token is set and kept for the V3
+    /// schema contract (a pre-#486 binary reads it); the handshake no
+    /// longer compares it.
     #[serde(default)]
     pub token_hash: Option<String>,
     pub enabled: bool,

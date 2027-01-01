@@ -430,6 +430,21 @@ async fn a_protocol_mismatch_is_recorded_on_the_row() {
 // Proof of possession at the handshake (issue #486).
 // ──────────────────────────────────────────────────────────────────
 
+/// The `Debug` dump redacts the replayable credential fields (issue
+/// #486): a log line must not carry the proof or the nonce.
+#[test]
+fn proof_debug_redacts_the_credential() {
+    let proof = Proof {
+        proof: "the-proof-hex".into(),
+        ts: "1700000000".into(),
+        nonce: "the-nonce-hex".into(),
+    };
+    let dumped = format!("{proof:?}");
+    assert!(dumped.contains("1700000000"), "{dumped}");
+    assert!(!dumped.contains("the-proof-hex"), "{dumped}");
+    assert!(!dumped.contains("the-nonce-hex"), "{dumped}");
+}
+
 /// A captured proof replayed inside the freshness window is refused,
 /// recorded as `token_mismatch`, and the reason carries no secret
 /// (issue #486, R3, R4).

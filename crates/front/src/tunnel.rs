@@ -203,11 +203,29 @@ impl AuthFailure {
 /// over `ts` immediately followed by `nonce`, so the verifier never
 /// re-serialises them. A missing header arrives as `None` and is
 /// refused as `token_mismatch`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct Proof {
     pub(crate) proof: String,
     pub(crate) ts: String,
     pub(crate) nonce: String,
+}
+
+impl std::fmt::Debug for Proof {
+    /// Redacts the proof and the nonce.
+    ///
+    /// The proof and the nonce are the credential now — together with
+    /// `ts` they authenticate a session inside the gateway's freshness
+    /// window — so the derived `Debug` would put a replayable
+    /// credential into every log line that dumps the struct. `ts` is
+    /// not secret: it travels in cleartext and it is what makes a
+    /// wrong clock diagnosable. Matches `pangolin_tun::AuthLine`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Proof")
+            .field("proof", &"<redacted>")
+            .field("ts", &self.ts)
+            .field("nonce", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Validate a tun's proof of possession against the `tun` table.
@@ -224,37 +242,37 @@ pub(crate) async fn validate_proof(
     proof: Option<Proof>,
     tun_name: &str,
 ) -> Result<(), AuthFailure> {
-    let Some(Proof { proof, ts, nonce }) = proof else {
+    let Some(proof) = proof else {
         return Err(AuthFailure::recorded(
             401,
             TunErrorKind::TokenMismatch,
-            "the tunnel node's handshake is missing one of the proof credential fields",
+            "the tunnel node's handshake is missing or malformed proof credential fields",
         ));
     };
 
     // The lookup runs on the blocking pool: it is a synchronous
     // SQLite call, and a worker thread that runs one is a worker
-    // thread that is not proxying requests (issue #254).
+    // thread that is not proxying requests (issue #254). The owned
+    // proof travels into the closure and comes back out, so the
+    // lookup borrows it without cloning the credential.
     let name_for_db = tun_name.to_string();
-    let ts_for_db = ts.clone();
-    let nonce_for_db = nonce.clone();
-    let proof_for_db = proof.clone();
-    let state = match app
+    let (state, Proof { ts, nonce, .. }) = match app
         .with_db(move |conn| {
-            kyno_core::db::tun_auth_state(
+            let state = kyno_core::db::tun_auth_state(
                 conn,
                 &name_for_db,
-                &ts_for_db,
-                &nonce_for_db,
-                &proof_for_db,
-            )
+                &proof.ts,
+                &proof.nonce,
+                &proof.proof,
+            );
+            (state, proof)
         })
         .await
     {
-        Ok(Ok(state)) => state,
+        Ok((Ok(state), proof)) => (state, proof),
         // A refused read and a panicked read are the same answer for
         // the client: the gateway could not check the proof.
-        Ok(Err(_)) | Err(_) => return Err(AuthFailure::unrecorded(500)),
+        Ok((Err(_), _)) | Err(_) => return Err(AuthFailure::unrecorded(500)),
     };
     match state {
         TunAuthState::Authenticated => {}
@@ -295,22 +313,14 @@ pub(crate) async fn validate_proof(
     })?;
     let window = PROOF_FRESHNESS_WINDOW.as_secs() as i64;
     let offset = peer_ts.saturating_sub(now);
-    if offset > window {
+    let magnitude = offset.unsigned_abs();
+    if magnitude > window as u64 {
+        let direction = if offset > 0 { "ahead of" } else { "behind" };
         return Err(AuthFailure::recorded(
             401,
             TunErrorKind::TokenMismatch,
             &format!(
-                "the tunnel node's proof timestamp is {offset} seconds ahead of the gateway clock (allowed window: +/-{window} seconds)"
-            ),
-        ));
-    }
-    if offset < -window {
-        return Err(AuthFailure::recorded(
-            401,
-            TunErrorKind::TokenMismatch,
-            &format!(
-                "the tunnel node's proof timestamp is {} seconds behind the gateway clock (allowed window: +/-{window} seconds)",
-                offset.unsigned_abs()
+                "the tunnel node's proof timestamp is {magnitude} seconds {direction} the gateway clock (allowed window: +/-{window} seconds)"
             ),
         ));
     }
@@ -379,9 +389,11 @@ const REPLAY_CACHE_CAPACITY: usize = 4096;
 /// The nonces that have already authenticated and when each entry stops
 /// mattering (issue #486, R3).
 ///
-/// Process-level, like `LAST_ERROR_WRITE`, so a graceful reload does
-/// not forget a nonce the outgoing generation already accepted; a
-/// restart does clear it, which is what the freshness window bounds.
+/// Process-level, like `LAST_ERROR_WRITE`, so it lives for one gateway
+/// process. A restart or a graceful reload — which starts a new
+/// generation process — clears it, which the freshness window bounds:
+/// a captured proof replayed across the handover is only usable until
+/// its `ts` leaves the window.
 static ACCEPTED_NONCES: LazyLock<Mutex<HashMap<String, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 

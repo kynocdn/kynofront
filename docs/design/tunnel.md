@@ -352,12 +352,13 @@ Two checks follow a verified proof:
   key). A stale proof is refused and the recorded reason names the
   offset, so a clock problem is visible on the row.
 - **Replay cache.** A nonce that already authenticated is refused. The
-  cache is process-local (`ACCEPTED_NONCES`, so a graceful reload keeps
-  it and a restart clears it) and bounded (`REPLAY_CACHE_CAPACITY`,
-  4096 entries, with expired entries pruned and the oldest evicted). A
-  nonce is inserted **only after** the proof verifies and `ts` is
-  fresh, so unauthenticated traffic cannot fill it; entries expire with
-  the freshness window.
+  cache is process-local (`ACCEPTED_NONCES`, so a restart or a graceful
+  reload — which starts a new generation process — clears it, and the
+  ±60 s freshness window bounds a replay across that gap) and bounded
+  (`REPLAY_CACHE_CAPACITY`, 4096 entries, with expired entries pruned
+  and the oldest evicted). A nonce is inserted **only after** the proof
+  verifies and `ts` is fresh, so unauthenticated traffic cannot fill
+  it; entries expire with the freshness window.
 
 Every new refusal mode — a bad proof, a stale timestamp, a replayed
 nonce, a missing proof header or malformed QUIC credential field —
@@ -1191,9 +1192,10 @@ the proof, timestamp and nonce: the gateway verifies the proof against
 `tun.token` (`kyno_core::db::tun_auth_state`) and binds nothing to the
 source address, so a reader who replays the captured proof inside the
 ±60 s freshness window and before the nonce is remembered — or after a
-gateway restart, because the replay cache is process-local — can
-connect as the tun. The leg itself is never encrypted — a change to
-what the handshake carries does not encrypt it. A site whose backend is
+gateway restart or graceful reload, because the replay cache is
+process-local — can connect as the tun. The leg itself is never
+encrypted — a change to what the handshake carries does not encrypt
+it. A site whose backend is
 `http://` has its request and response bytes cross the leg in cleartext;
 a site whose backend is `https://` has the gateway originate TLS to the
 backend over the tunnel stream, so the leg carries the metadata (the
@@ -1273,8 +1275,9 @@ The proof-of-possession handshake shipped in protocol version 4
 (issue #486) and removed the token from the wire; the fallback leg is
 still plaintext, so the proof, timestamp, nonce and diagnostics cross
 it in cleartext, and a captured proof is replayable inside the ±60 s
-window or after a gateway restart (the replay cache is process-local).
-That change did not encrypt the fallback leg. This repository keeps no
+window or after a gateway restart or graceful reload (the replay cache
+is process-local). That change did not encrypt the fallback leg. This
+repository keeps no
 fork of the crate and no `[patch]` entry for it (rule 7), and the
 gateway must not work around the unrestricted dial target by filtering
 it: the tun is the side that dials. The other three properties are

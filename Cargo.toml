@@ -136,9 +136,8 @@ figment = { version = "0.10", features = ["yaml", "env", "toml"] }
 #
 # The lock file still carries a `digest 0.10` alongside `digest 0.11`,
 # but every edge into it is a third-party crate we do not control:
-# `pangolin-tun 0.5` (published — it names `sha1 0.10` and `sha2
-# 0.10`), `fastwebsockets 0.10` (sha1 0.10, reached through
-# `pangolin-tun`), `rust-embed-utils 8.11` (sha2 0.10) and
+# `pangolin-tun 0.5` (published — it names `hmac 0.12` for the
+# proof-of-possession MAC, `sha1 0.10` and `sha2 0.10`) and
 # `pingora-cache`'s `blake2 0.10` (digest 0.10).  `tungstenite 0.30`
 # — the test suite's WebSocket client — sits on sha1 0.11, the copy
 # this workspace takes, so it is not one of those edges.  The two

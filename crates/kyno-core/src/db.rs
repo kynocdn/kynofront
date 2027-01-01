@@ -52,10 +52,11 @@ use crate::types::{
 
 /// SHA-256 hex of an auth token. Lowercase, 64 chars.
 ///
-/// Written into `tun.token_hash` by `upsert_tun` (V3 migration) and
-/// still used for that column and `has_token`. The tunnel handshake
-/// does not compare it: it verifies the proof of possession against
-/// the cleartext `tun.token` (issue #486).
+/// Written into `tun.token_hash` by `upsert_tun` (V3 migration). The
+/// tunnel handshake does not compare it: it verifies the proof of
+/// possession against the cleartext `tun.token` (issue #486). The
+/// column is kept as the V3 schema contract so a pre-#486 binary can
+/// still read the digest it expects.
 pub fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
@@ -311,8 +312,9 @@ pub fn get_tun(conn: &Connection, name: &str) -> rusqlite::Result<Option<Tun>> {
 pub fn upsert_tun(conn: &Connection, tun: &Tun) -> rusqlite::Result<()> {
     // `token` stays cleartext because the handshake verifies the proof
     // of possession against it (issue #481, #486). `token_hash` is
-    // still derived and written for the schema contract and `has_token`,
-    // but the handshake no longer compares it.
+    // still derived and written for the V3 schema contract (the
+    // downgrade path a pre-#486 binary reads), but the handshake no
+    // longer compares it.
     let token_hash = tun.token_hash.clone().or_else(|| {
         tun.token
             .as_deref()

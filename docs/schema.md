@@ -102,7 +102,7 @@ gateway cannot reach — and the credential that client presents.
 | `registered_at` | TEXT | When the node first connected. |
 | `last_seen_at` | TEXT | The last time the gateway heard from the node. |
 | `token` | TEXT NOT NULL DEFAULT `''` | The cleartext token the handshake verifies the proof of possession against (issue #486). A row with an empty token refuses every proof. |
-| `token_hash` | TEXT | The SHA-256 hex digest of the token, still written by `upsert_tun` and read by `has_token`. The handshake no longer compares it. |
+| `token_hash` | TEXT | The SHA-256 hex digest of the token, still written by `upsert_tun` as the V3 schema contract (a pre-#486 binary reads it). The handshake no longer reads it: the proof of possession is verified against `token`. |
 | `expires_at` | TEXT | When the credential stops being accepted. `NULL` means it never expires. |
 
 There is **no auto-registration**: a tunnel whose name has no row, or whose
