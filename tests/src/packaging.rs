@@ -803,6 +803,49 @@ fn the_packaged_units_stay_in_sync_with_the_ansible_units() {
     }
 }
 
+/// All four shipped units carry the same hardening set.
+///
+/// The four units are the two packages and the two Ansible roles; a
+/// directive that lands in only one of them leaves the other deployment
+/// path with the wider privilege surface (issue #474).
+#[test]
+fn every_shipped_unit_carries_the_same_hardening() {
+    const UNITS: [&str; 4] = [
+        "packaging/systemd/kyno-front.service",
+        "packaging/systemd/kyno-tun.service",
+        "deploy/playbooks/roles/front/files/front.service",
+        "deploy/playbooks/roles/tun/files/tun.service",
+    ];
+    const HARDENING: [(&str, &str); 15] = [
+        ("NoNewPrivileges", "yes"),
+        ("PrivateTmp", "yes"),
+        ("PrivateDevices", "yes"),
+        ("ProtectHome", "yes"),
+        ("ProtectHostname", "yes"),
+        ("ProtectKernelTunables", "yes"),
+        ("ProtectKernelModules", "yes"),
+        ("ProtectKernelLogs", "yes"),
+        ("ProtectControlGroups", "yes"),
+        ("RestrictSUIDSGID", "yes"),
+        ("RestrictNamespaces", "yes"),
+        ("RestrictRealtime", "yes"),
+        ("RestrictAddressFamilies", "AF_INET AF_INET6 AF_UNIX"),
+        ("LockPersonality", "yes"),
+        ("SystemCallArchitectures", "native"),
+    ];
+
+    for unit in UNITS {
+        let service = service_section(&parse_unit(&read_repo_file(unit)));
+        for (key, value) in HARDENING {
+            assert_eq!(
+                service.get(key).map(String::as_str),
+                Some(value),
+                "{unit} must set `{key}={value}`"
+            );
+        }
+    }
+}
+
 /// Package search results should tell operators which component to install
 /// without requiring them to recognize the `front` and `tun` suffixes.
 #[test]

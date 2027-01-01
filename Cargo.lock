@@ -2228,6 +2228,7 @@ dependencies = [
  "httpdate",
  "ipnet",
  "knownbots",
+ "libc",
  "log",
  "mime_guess",
  "pangolin-tun",

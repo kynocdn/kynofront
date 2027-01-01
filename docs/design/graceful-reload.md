@@ -266,6 +266,14 @@ handover, and the outgoing generation must not delete the incoming
 one's file on its way out — the operator's "which process is that?"
 would then answer with nothing.
 
+On unix the supervisor opens the path with `O_NOFOLLOW`, so a symbolic
+link at the final path component is refused with `ELOOP` — the service
+user never truncates whatever the link points at. The link and its
+target are left as they were, and the supervisor treats the refusal
+like any other write failure: it logs the error and serves without a
+PID file. The check covers the final path component only; a symlinked
+parent directory is the operator's configuration.
+
 A PID file that cannot be written is **not** a reason to refuse to
 start: the gateway logs the error and serves anyway. The PID file is
 an anchor for the operator's convenience, not a precondition for the

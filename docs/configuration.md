@@ -537,9 +537,12 @@ not go through systemd.
 The gateway writes the file **after** it has read its configuration
 and **before** it binds any listener — the file says "this process
 intends to serve", not "the ports are up". A graceful exit removes
-it; a `SIGKILL` leaves it behind and the next start truncates it. A
-PID file that cannot be written is not a reason to refuse to start:
-the gateway logs the error and serves anyway.
+it; a `SIGKILL` leaves it behind and the next start truncates it. On
+unix the file is opened with `O_NOFOLLOW`: a symbolic link at the
+final path component fails with `ELOOP`, the link and its target are
+left untouched, and the gateway logs the error and serves without a
+PID file. A PID file that cannot be written is not a reason to refuse
+to start: the gateway logs the error and serves anyway.
 
 The file holds the **supervisor's** process number — the resident
 parent that systemd's `MAINPID` points at, not the generation that

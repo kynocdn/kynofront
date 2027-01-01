@@ -121,7 +121,7 @@ help:
 	@echo "=== Deploy ==="
 	@echo "  make play          # Deploy front + tun"
 	@echo "  make play-front      # Deploy front to [front] hosts"
-	@echo "  make play-front-qa   # Deploy front to the QA host only (sh-ali)"
+	@echo "  make play-front-qa   # Deploy front to the QA hosts ($(QA_HOSTS))"
 	@echo "  make play-tun      # Deploy tun to [tun] hosts (PLAY_TUN_CONFIG=skip keeps the remote tun.yml)"
 	@echo ""
 	@echo "=== Development ==="
@@ -553,6 +553,10 @@ ci-full: fmt-check clippy test test-e2e build build-dist
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
 
+# The hosts `make play-front-qa` limits to; override on the command
+# line or in the environment for a different QA set.
+QA_HOSTS ?= la-us,ny-us,sh-ali
+
 play: play-front play-tun
 
 # The `vars:` block of each playbook bridges `.env` into the
@@ -561,7 +565,7 @@ play: play-front play-tun
 # environment into the template namespace on its own (see the
 # `vars:` comment in `deploy/playbooks/front.yml`). The bridge is the
 # only place that knows about the casing mismatch, so
-# `deploy/playbooks/hosts` stays as it is.
+# the operator's `deploy/playbooks/hosts` inventory stays as it is.
 #
 # Each recipe sources `.env` from the project root (`$(CURDIR)`) and
 # only then `cd`s into `deploy/playbooks` — a bare `cd … && . ./.env`
@@ -576,21 +580,23 @@ play: play-front play-tun
 play-front: warn-env-fallback
 	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts
 
-# Single-host variant of `play-front` for the QA / staging slot.
-# Same playbook, just limited to one host via ansible's
-# `--limit` — reuses the role's templates and task graph so the
-# single-host path can't drift from the all-hosts path.
+# Three-host variant of `play-front` for the QA / staging slot.
+# Same playbook, limited to the `QA_HOSTS` list (default
+# `la-us,ny-us,sh-ali`) via ansible's `--limit` — reuses the role's
+# templates and task graph so the QA path can't drift from the
+# all-hosts path.
 #
-# The limit string is the inventory hostname (the leftmost
-# token on the `[front]` line), not `ansible_host` — `--limit`
-# matches inventory names, not connection targets. The Makefile
-# target name is the *role* ("qa") while the limit is the
-# underlying *host* ("sh-ali") — the two are intentionally
-# decoupled so swapping the host behind the qa role (e.g.
-# standing up a fresh ECS for QA) is a one-line Makefile edit
-# with no inventory churn.
+# The limit string is the inventory hostnames (the leftmost tokens
+# on the `[front]` lines), not `ansible_host` — `--limit` matches
+# inventory names, not connection targets. The operator's inventory
+# has to define all three names; Ansible warns about a missing one and
+# deploys to the others. The Makefile target name is the *role* ("qa")
+# while the limit is the underlying *hosts* — the two are intentionally
+# decoupled so swapping the hosts behind the qa role (e.g. standing up
+# fresh ECS instances for QA) is a `QA_HOSTS=...` override with no
+# tracked-file or inventory churn.
 play-front-qa: warn-env-fallback
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts --limit sh-ali
+	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts --limit $(QA_HOSTS)
 
 # `PLAY_TUN_CONFIG` decides what `make play-tun` does with the remote
 # `/usr/local/kynofront/tun.yml`:

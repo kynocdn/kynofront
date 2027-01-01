@@ -37,8 +37,19 @@ use std::path::{Path, PathBuf};
 /// The parent directory is **not** created — a PID file whose
 /// directory does not exist is a configuration mistake, and the
 /// caller reports it rather than silently inventing a directory.
+///
+/// On unix the path is opened with `O_NOFOLLOW`: a symbolic link at
+/// the final component is refused with `ELOOP`, so the service user
+/// never truncates whatever the link points at (issue #474).
 pub fn write(path: &Path) -> anyhow::Result<()> {
-    let mut file = std::fs::File::create(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
     file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
     // The number has to have left this process's buffer before the
     // process claims the ports: an operator that reads the file has

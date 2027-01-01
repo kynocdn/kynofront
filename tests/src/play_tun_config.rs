@@ -460,6 +460,25 @@ fn tun_role_fails_fast_when_skipping_upload_without_remote_config() {
     );
 }
 
+// ── the operator inventory ──────────────────────────────────────────────────
+
+/// The deployment inventory is operator-supplied and git-ignored.
+///
+/// The file is not tracked: an operator supplies `deploy/playbooks/hosts`
+/// locally, and the anchored ignore entry keeps `git add -A` from
+/// committing that host list again.  A working-tree inventory is the
+/// intended state, so this only pins the ignore rule.
+#[test]
+fn the_operator_inventory_is_gitignored() {
+    let gitignore = read_repo_file(".gitignore");
+    assert!(
+        gitignore
+            .lines()
+            .any(|line| line == "/deploy/playbooks/hosts"),
+        ".gitignore must carry the anchored line `/deploy/playbooks/hosts`"
+    );
+}
+
 // ── the phony deploy targets ────────────────────────────────────────────────
 
 /// The deploy targets produce no file, so a file or directory of the

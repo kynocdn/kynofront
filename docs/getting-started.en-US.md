@@ -99,8 +99,38 @@ connection to the gateway, whose `tunnel.addr` listens on `0.0.0.0:9001` by
 default. The gateway opens request streams back over that connection. Set
 the client's `server` to a gateway address the container can reach.
 
-Both images run as **root** inside the container. The packaged gateway
-configuration uses the privileged ports 80 and 443.
+Both images run as the unprivileged `kynofront` user (uid/gid `1000`).
+The packaged gateway configuration uses the privileged ports 80 and 443,
+so `/usr/bin/kyno-front` carries the `cap_net_bind_service` file
+capability; the tunnel node carries no capability. The configuration
+files are `root:kynofront` with mode `0640`, and the state directories
+belong to `kynofront`.
+
+Container caveats:
+
+- **`--security-opt no-new-privileges:true` or `--cap-drop=ALL`.** Both
+  stop the kernel from granting the gateway's file capability, so
+  binding 80 and 443 fails and the gateway exits at startup. Mount a
+  configuration that binds unprivileged ports instead, or add
+  `--sysctl net.ipv4.ip_unprivileged_port_start=0` to the `docker run`
+  command. The file capability needs `CAP_NET_BIND_SERVICE` to stay in
+  the container's bounding set.
+- **A configuration mounted `root:root` mode `0600`.** The host file
+  keeps its owner and mode inside the container, so the unprivileged
+  user cannot read it and the gateway exits with a configuration error.
+  Give the file group `kynofront` (gid `1000`) and mode `0640`, or as a
+  last resort run the container with `--user 0:0`.
+- **Named volumes created by an earlier image.** Those volumes are owned
+  by root, so the gateway cannot write its database or certificates.
+  Hand them to uid 1000 once; repeat for the log and cache volumes and
+  for `kyno-tun-data` on the tunnel node:
+
+  ```bash
+  docker run --rm --user root \
+    -v kynofront-data:/var/lib/kynofront \
+    --entrypoint chown ghcr.io/kynocdn/kyno-front:v0.3.0 \
+    -R 1000:1000 /var/lib/kynofront
+  ```
 
 ⚠ **Before you go to production** (the full checklist is in [Before you
 go to production](#before-you-go-to-production)):
@@ -198,6 +228,13 @@ Arguments and environment variables:
 | `KYNO_FRONT_SYSTEMD_DIR` | `/etc/systemd/system` | Where the systemd unit is installed |
 
 macOS has no systemd: the script only writes the files (rewriting the gateway configuration when installing `front`) and then prints the start command for the selected component. Ports `80` / `443` are privileged — run the gateway as root, or change `addr.http` / `addr.https` back to `8000` / `8443`.
+
+On Linux the shipped systemd unit sets `ProtectHome=yes`, so
+`KYNO_FRONT_INSTALL_DIR` must not point under `/home`, `/root` or
+`/run/user`. Install outside those directories; to keep an existing
+installation there, add a systemd drop-in with an empty `ProtectHome=`
+(for example `sudo systemctl edit kyno-front`, then a `ProtectHome=`
+line).
 
 ### Install by hand
 

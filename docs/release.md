@@ -547,11 +547,27 @@ have to exist in the image: Docker copies a volume's content out of
 the image when it creates the volume, and a subdirectory that is not
 in the image would not come back with the volume.
 
-Both images run as **root**: the packaged configuration binds the
-privileged ports 80 and 443, and a non-root process cannot bind them
-without `CAP_NET_BIND_SERVICE`. The container is the isolation
-boundary, and making the operator remember `--cap-add` on every
-`docker run` is a worse trade.
+The images run as the fixed unprivileged `kynofront` user (uid/gid
+`1000`), created in the `base` stage. The gateway binary carries the
+`cap_net_bind_service` file capability
+(`setcap cap_net_bind_service=+ep /usr/bin/kyno-front`, applied after
+the last `chmod` because a write clears the extended attribute), so the
+packaged configuration still binds 80 and 443 without `--cap-add`. The
+tunnel node dials out, never binds a privileged port and carries no
+capability. The packaged configuration is `root:kynofront` mode `0640`,
+and the state directories belong to `kynofront`.
+
+`--security-opt no-new-privileges:true` and `--cap-drop=ALL` both stop
+the kernel from granting the file capability, so the gateway fails to
+bind 80/443 and exits at startup: mount a configuration that binds
+unprivileged ports or add
+`--sysctl net.ipv4.ip_unprivileged_port_start=0`. A bind-mounted
+configuration owned `root:root` mode `0600` cannot be read by the
+runtime user — give it group `kynofront` (gid `1000`) and mode `0640`,
+or run with `--user 0:0` as a last resort. Named volumes created by an
+earlier image are owned by root; hand them to `1000:1000` once with a
+`--entrypoint chown` run, as shown in the
+[container quick start](getting-started.en-US.md#install-with-a-container-image).
 
 ### The two jobs
 
@@ -627,6 +643,17 @@ these requirements:
   would not be the one serving. The installer restarts the unit when it
   was already active, and waits for a freshly started one to come up
   before it claims success.
+- **The shipped units are sandboxed.** All four units — the two packaged
+  ones and the two Ansible roles — carry the same hardening set:
+  `NoNewPrivileges`, `PrivateTmp`, `PrivateDevices`, `ProtectHome`,
+  the kernel and control-group protections, the namespace/SGID/realtime
+  restrictions, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`,
+  `LockPersonality` and `SystemCallArchitectures=native`. The set needs
+  systemd 244 or newer; an older systemd ignores unknown keys with a
+  warning and still starts the service. `ProtectHome=yes` means
+  `KYNO_FRONT_INSTALL_DIR` cannot live under `/home`, `/root` or
+  `/run/user`; an operator who needs to keep it there adds a drop-in
+  with an empty `ProtectHome=`.
 
 The installer accepts environment variables (`KYNO_FRONT_VERSION`,
 `KYNO_FRONT_INSTALL_DIR`, `KYNO_FRONT_BASE_URL`, `KYNO_FRONT_LATEST_URL`,
