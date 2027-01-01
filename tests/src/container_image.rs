@@ -200,17 +200,12 @@ fn json_array(value: &str) -> Vec<String> {
 /// The directories a stage creates with `mkdir -p`.
 fn created_directories(stage: &Stage) -> BTreeSet<String> {
     let mut dirs = BTreeSet::new();
-    for line in instructions(stage) {
-        let Some(rest) = line.strip_prefix("RUN ") else {
+    for (_, command) in run_commands(stage) {
+        let Some(paths) = command.strip_prefix("mkdir -p ") else {
             continue;
         };
-        for part in rest.split("&&") {
-            let Some(paths) = part.trim().strip_prefix("mkdir -p ") else {
-                continue;
-            };
-            for path in paths.split_whitespace() {
-                dirs.insert(path.to_string());
-            }
+        for path in paths.split_whitespace() {
+            dirs.insert(path.to_string());
         }
     }
     dirs
@@ -234,6 +229,20 @@ fn run_commands(stage: &Stage) -> Vec<(usize, String)> {
         }
     }
     out
+}
+
+/// Whether a tokenised command runs `program` with every argument in
+/// `required` (in any order), matching whole tokens rather than
+/// substrings.
+fn runs_program_with(command: &str, program: &str, required: &[&str]) -> bool {
+    let mut tokens = command.split_whitespace();
+    if tokens.next() != Some(program) {
+        return false;
+    }
+    let rest: Vec<&str> = tokens.collect();
+    required
+        .iter()
+        .all(|argument| rest.iter().any(|token| token == argument))
 }
 
 /// The value that follows a flag in a tokenised command.
@@ -1062,16 +1071,11 @@ fn the_images_run_as_an_unprivileged_user() {
 
         let user_index = user_index.unwrap_or_else(|| panic!("the {name} image must declare USER"));
 
-        for (index, line) in lines.iter().enumerate() {
-            let Some(rest) = line.strip_prefix("RUN ") else {
-                continue;
-            };
-            let changes_ownership_or_modes = rest.split("&&").any(|part| {
-                let command = part.trim();
-                command.starts_with("chmod ")
-                    || command.starts_with("chown ")
-                    || command.starts_with("setcap ")
-            });
+        for (index, command) in run_commands(&spec) {
+            let changes_ownership_or_modes = matches!(
+                command.split_whitespace().next(),
+                Some("chmod" | "chown" | "setcap")
+            );
             if changes_ownership_or_modes {
                 assert!(
                     index < user_index,
@@ -1091,20 +1095,27 @@ fn the_images_run_as_an_unprivileged_user() {
 #[test]
 fn the_gateway_image_grants_the_bind_capability_to_the_gateway_binary() {
     let front = stage("front");
-    let lines = instructions(&front);
+    let commands = run_commands(&front);
 
-    let setcap_index = lines
+    let setcap_index = commands
         .iter()
-        .position(|line| {
-            line.starts_with("RUN ")
-                && line.contains("setcap cap_net_bind_service=+ep /usr/bin/kyno-front")
+        .filter(|(_, command)| {
+            runs_program_with(
+                command,
+                "setcap",
+                &["cap_net_bind_service=+ep", "/usr/bin/kyno-front"],
+            )
         })
+        .map(|(index, _)| *index)
+        .max()
         .expect("the gateway image must grant cap_net_bind_service to /usr/bin/kyno-front");
-    let chmod_index = lines
+    let chmod_index = commands
         .iter()
-        .position(|line| {
-            line.starts_with("RUN ") && line.contains("chmod 0755 /usr/bin/kyno-front")
+        .filter(|(_, command)| {
+            runs_program_with(command, "chmod", &["0755", "/usr/bin/kyno-front"])
         })
+        .map(|(index, _)| *index)
+        .max()
         .expect("the gateway image must set the mode of /usr/bin/kyno-front");
 
     assert!(
@@ -1112,9 +1123,9 @@ fn the_gateway_image_grants_the_bind_capability_to_the_gateway_binary() {
         "setcap must come after the last chmod of /usr/bin/kyno-front"
     );
     assert!(
-        !instructions(&stage("tun"))
+        !run_commands(&stage("tun"))
             .iter()
-            .any(|line| line.starts_with("RUN ") && line.contains("setcap")),
+            .any(|(_, command)| command.split_whitespace().next() == Some("setcap")),
         "the tunnel node image must not grant a capability"
     );
 }
