@@ -33,6 +33,7 @@ pub mod db;
 pub mod embedded_migrations;
 pub mod error;
 pub mod events;
+pub mod fs_mode;
 pub mod gateway_headers;
 pub mod index;
 pub mod jsonl;
@@ -87,6 +88,7 @@ pub use console::{ChannelState, ConsoleStatus};
 pub use credential::{ConsoleApiError, generate_node_key, is_valid_token, validate_console_api};
 pub use error::{DbError, KynoError, Result};
 pub use events::{AccessLogBuffer, AccessLogEntry, Event, EventBuffer, EventType, MAX_EVENTS};
+pub use fs_mode::{create_dir_0750, create_dir_0750_async};
 pub use gateway_headers::{
     GATEWAY_HEADER_NAMES, GatewayHeaders, HEADER_CLIENT_COUNTRY, HEADER_CLIENT_IP,
     HEADER_CLIENT_REGION, HEADER_KNOWN_BOT, RETIRED_GATEWAY_HEADER_NAMES, resolve_headers,

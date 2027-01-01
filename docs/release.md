@@ -632,6 +632,13 @@ these requirements:
   `front.yml` / `tun.yml` is kept byte for byte; an existing binary or
   systemd unit is renamed to `<name>.bak` first — the same
   rolling-backup convention the Ansible role uses.
+- **Created directories are born `0750`; existing ones are left alone.**
+  The installer sets the mode only on the directories this run creates —
+  the install directory and `certs/`, `logs/bots/`, `logs/referers/`,
+  `logs/access/` — and an Ansible re-run does not re-mode a directory that
+  is already there. The gateway's own state files and directories follow
+  the same creation-only rule; see
+  [packaging](packaging.en-US.md#state-file-and-directory-modes).
 - **The `kynofront` user needs a group of its own.** The unit says
   `Group=kynofront` and the install directory is handed over to
   `kynofront:kynofront`, but `useradd` only creates a same-named group

@@ -55,6 +55,8 @@ use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 
+use crate::create_dir_0750_async;
+
 /// JSONL writer — one background task per side channel.
 ///
 /// `T` is the row type: [`BotLogEntry`](crate::bot_log::BotLogEntry),
@@ -399,13 +401,15 @@ impl<T: Serialize + Send + Sync + 'static> JsonlWriter<T> {
         let path = self.path_for(today);
         // Append mode: if the file already exists (e.g. after a
         // crash + restart on the same day), we keep appending to
-        // it rather than truncating.
-        let f = match tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .await
+        // it rather than truncating. A new file is born 0600; an
+        // existing one keeps its mode (issue #482).
+        let mut options = tokio::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
         {
+            options.mode(0o600);
+        }
+        let f = match options.open(&path).await {
             Ok(f) => f,
             Err(e) => {
                 return Err(std::io::Error::new(
@@ -452,7 +456,7 @@ async fn ensure_dir(dir: &Path) -> std::io::Result<()> {
             std::io::ErrorKind::AlreadyExists,
             format!("{} exists but is not a directory", dir.display()),
         )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => tokio::fs::create_dir_all(dir).await,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create_dir_0750_async(dir).await,
         Err(e) => Err(e),
     }
 }

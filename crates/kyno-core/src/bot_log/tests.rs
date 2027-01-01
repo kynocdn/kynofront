@@ -1500,3 +1500,36 @@ fn dev_fixture_fills_history_and_stats() {
     .unwrap();
     assert!(shop.urls.iter().any(|u| u.path == "/products/widget"));
 }
+
+/// The permission bits of `path` on unix.
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("stat the directory")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// The dev fixture creates a missing bot-log directory with mode 0750 and
+/// new log files 0600 (issue #482, R1/R4).
+#[cfg(unix)]
+#[test]
+fn write_dev_fixture_creates_the_log_directory_0750() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("logs/bots");
+    assert!(!missing.exists());
+    let today = NaiveDate::from_ymd_opt(2026, 9, 19).expect("a valid date");
+    write_dev_fixture(&missing, today, true).unwrap();
+    assert_eq!(
+        mode_of(&missing),
+        0o750,
+        "a new bot-log directory is born 0750"
+    );
+    assert_eq!(
+        mode_of(&file_path_for(&missing, today)),
+        0o600,
+        "a new bot-log file is born 0600"
+    );
+}

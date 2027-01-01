@@ -54,6 +54,14 @@
     system: yes
   when: "'kynofront' not in (ansible_facts.getent_passwd | default({}))"
 
+# The workdir is shared with the front role; its `0750` mode must not be
+# re-applied to an existing directory (issue #482). Ownership is still
+# repaired by the task without a `mode`, which leaves the mode alone.
+- name: Check if workdir exists
+  ansible.builtin.stat:
+    path: /usr/local/kynofront
+  register: tun_workdir_stat
+
 - name: Create workdir
   become: true
   file:
@@ -61,7 +69,16 @@
     state: directory
     owner: kynofront
     group: kynofront
-    mode: 0755
+    mode: 0750
+  when: not tun_workdir_stat.stat.exists
+
+- name: Ensure workdir owner and group
+  become: true
+  file:
+    path: /usr/local/kynofront
+    state: directory
+    owner: kynofront
+    group: kynofront
 
 - name: Backup existing tun binary to .bak
   ansible.builtin.include_tasks: ../../common/tasks/backup-rolling-binary.yml

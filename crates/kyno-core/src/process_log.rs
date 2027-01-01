@@ -148,11 +148,19 @@ impl Write for ProcessLogWriter {
 }
 
 /// Open a file in append mode, creating it when it is not there.
+///
+/// A file created here is born `0600`; one that already exists keeps its
+/// mode (issue #482). The roll renames the old file, so the rolled file
+/// keeps its mode and the new active file is born `0600`.
 fn open_append(path: &Path) -> io::Result<std::fs::File> {
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 /// The name the rolled file carries: the active file's name plus the

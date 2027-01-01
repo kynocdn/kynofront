@@ -175,6 +175,24 @@ captures in the journal. It does not write separate log files.
 The packages do not ship runtime state. The running service creates the
 database, certificates, and logs in the directories the package provides.
 
+### State file and directory modes
+
+Every state file the gateway creates is born `0600`: the SQLite database (and
+the `-wal` / `-shm` companions SQLite creates beside it), the three JSONL logs
+(bot, referral, access), the process log, the certificate blobs and the ACME
+account key. Every directory the gateway creates for them is born `0750`;
+ownership stays `kynofront:kynofront`.
+
+The rule is creation-only: files and directories that already exist are never
+modified, and upgrading does not tighten an existing installation's modes. To
+tighten an older installation, the operator has to `chmod` / `chown` it by hand.
+
+Because the JSONL logs are per-UTC-day files, the process log rolls at UTC
+midnight and a new certificate blob is written on the next issuance or
+installation, a log shipper or backup tool running as another unprivileged
+user loses access when the next new file appears — such tools must run as
+`kynofront` (or root).
+
 Install only `kyno-tun` on a private backend host that needs a tunnel.
 The client uses an outbound connection and does not bind ports 80 or 443.
 On the gateway, HTTP uses TCP 80, HTTPS uses TCP 443, and HTTP/3 for directly

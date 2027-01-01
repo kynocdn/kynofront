@@ -185,6 +185,12 @@ mod bench_script;
 #[cfg(test)]
 mod play_tun_config;
 
+// The front role's state-directory modes (issue #482): the three directory
+// tasks create 0750 only when the directory is absent, and the front config
+// keeps 0600. Like the tests above, this parses the role's YAML.
+#[cfg(test)]
+mod front_role_permissions;
+
 // The CI job graph and the test tiers it owns (issue #410).  Like the
 // build-system tests above, these need neither the `integration`
 // feature nor a real binary: they parse the pull-request workflow and

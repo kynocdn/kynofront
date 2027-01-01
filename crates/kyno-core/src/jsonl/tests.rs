@@ -300,3 +300,90 @@ fn the_queue_holds_the_same_allocation_the_caller_enqueued() {
     assert_eq!(queued.len(), 1);
     assert!(Arc::ptr_eq(&entry, &queued[0]));
 }
+
+/// The permission bits of `path` on unix.
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("stat the file")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// A newly created JSONL file is born 0600 and the log directory the writer
+/// creates with it is born 0750 (issue #482, R1/R4).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_newly_created_jsonl_file_and_directory_are_0600_and_0750() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("logs/access");
+    let writer = writer(missing.clone());
+    let date = NaiveDate::from_ymd_opt(2026, 9, 19).expect("a valid date");
+    writer.ensure_open(date).await.unwrap();
+    assert_eq!(
+        mode_of(&file_path_for(&missing, "access", date)),
+        0o600,
+        "a new JSONL file is born 0600"
+    );
+    assert_eq!(mode_of(&missing), 0o750, "a new log directory is born 0750");
+}
+
+/// An existing JSONL file and an existing log directory keep their modes
+/// when the writer appends to them (issue #482, R3).
+#[cfg(unix)]
+#[tokio::test]
+async fn an_existing_jsonl_file_and_log_directory_keep_their_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs/access");
+    std::fs::create_dir_all(&logs).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // Both days the writer could pick are seeded, so a midnight rollover
+    // during the test cannot decide the outcome.
+    let today = Utc::now().date_naive();
+    let mut days = vec![today];
+    if let Some(yesterday) = today.pred_opt() {
+        days.push(yesterday);
+    }
+    for day in &days {
+        let path = file_path_for(&logs, "access", *day);
+        std::fs::write(&path, "{\"path\":\"/from-the-previous-run\"}\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+
+    let writer = writer(logs.clone());
+    writer.enqueue(row("/after-the-restart"));
+    writer.drain_and_write().await;
+
+    assert_eq!(
+        mode_of(&logs),
+        0o755,
+        "an existing log directory keeps its mode"
+    );
+    let mut appended = false;
+    for day in &days {
+        let path = file_path_for(&logs, "access", *day);
+        assert_eq!(
+            mode_of(&path),
+            0o644,
+            "an existing JSONL file keeps its mode"
+        );
+        if std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("/after-the-restart")
+        {
+            appended = true;
+        }
+    }
+    assert!(
+        appended,
+        "the writer must have appended to one of the day files"
+    );
+}

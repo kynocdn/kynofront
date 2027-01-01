@@ -1330,10 +1330,71 @@ fn install_script_creates_the_runtime_directories() {
         stderr_of(&output)
     );
 
+    assert_eq!(
+        mode_of(&sandbox.install_dir),
+        0o750,
+        "the install directory must be created 0750"
+    );
+    assert_eq!(
+        mode_of(&sandbox.install_dir.join("logs")),
+        0o750,
+        "the logs parent directory must be created 0750"
+    );
     for directory in ["certs", "logs/bots", "logs/referers", "logs/access"] {
-        assert!(
-            sandbox.install_dir.join(directory).is_dir(),
-            "the installer must create {directory}"
+        let path = sandbox.install_dir.join(directory);
+        assert!(path.is_dir(), "the installer must create {directory}");
+        assert_eq!(
+            mode_of(&path),
+            0o750,
+            "the installer must create {directory} 0750"
+        );
+    }
+}
+
+/// A re-run never tightens the mode of a directory that already exists: the
+/// installer applies 0750 only to the directories this run creates
+/// (issue #482, R3/R6).
+#[test]
+fn install_script_leaves_existing_directory_modes_alone() {
+    if !prerequisites_available() {
+        eprintln!("sh or curl is missing — skipping");
+        return;
+    }
+
+    let release = FakeRelease::new();
+    let sandbox = Sandbox::new();
+    let directories = [
+        sandbox.install_dir.clone(),
+        sandbox.install_dir.join("certs"),
+        sandbox.install_dir.join("logs/bots"),
+        sandbox.install_dir.join("logs/referers"),
+        sandbox.install_dir.join("logs/access"),
+    ];
+    for directory in &directories {
+        fs::create_dir_all(directory).expect("pre-create the directory");
+    }
+    for directory in &directories {
+        let mut permissions = fs::metadata(directory)
+            .expect("stat the pre-created directory")
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(directory, permissions).expect("chmod the pre-created directory");
+    }
+
+    let output = sandbox.run(&release.base_url, &[("KYNO_FRONT_VERSION", "v1.2.3")]);
+    assert!(
+        output.status.success(),
+        "the install failed:\n{}{}",
+        stdout_of(&output),
+        stderr_of(&output)
+    );
+
+    for directory in &directories {
+        assert_eq!(
+            mode_of(directory),
+            0o755,
+            "the installer must not re-mode an existing directory: {}",
+            directory.display()
         );
     }
 }

@@ -31,6 +31,8 @@ use instant_acme::{
     Account, AccountCredentials, AuthorizationHandle, AuthorizationState, AuthorizationStatus,
     Challenge, ChallengeStatus, ChallengeType, Identifier, NewOrder, OrderStatus,
 };
+use kyno_core::create_dir_0750_async;
+use tokio::io::AsyncWriteExt;
 use tokio::time::sleep;
 
 use crate::cert_cache::ParsedCertCache;
@@ -502,14 +504,22 @@ fn build_blob(key_pem: &str, cert_chain_pem: &str) -> String {
 }
 
 /// Write a file with 0600 permissions (root:root to match proxy mux).
+///
+/// The mode rides on the creating `OpenOptions`, so a newly created file is
+/// born `0600` and an existing one keeps its mode (issue #482).
 async fn write_file_0600(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
-    tokio::fs::write(path, content).await?;
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(path, perms)?;
+        options.mode(0o600);
     }
+    let mut file = options.open(path).await?;
+    file.write_all(content.as_ref()).await?;
+    // `write_all` only queues the blocking write on the file handle's worker;
+    // the flush waits for it to finish before the handle drops and closes the
+    // file (tokio's `File` does not wait on drop).
+    file.flush().await?;
     Ok(())
 }
 
@@ -682,7 +692,7 @@ impl AcmeClient {
                 let (account, cred) = Account::builder()?
                     .create(&new_account, acme_directory.to_string(), None)
                     .await?;
-                tokio::fs::create_dir_all(&cert_dir).await?;
+                create_dir_0750_async(&cert_dir).await?;
                 let cred_json = serde_json::to_string_pretty(&cred)?;
                 write_file_0600(&cert_dir.join(ACCOUNT_KEY_FILE), cred_json.as_bytes()).await?;
                 log::info!("ACME: account registered, credentials saved");
@@ -741,7 +751,7 @@ impl AcmeClient {
                 let (account, cred) = Account::builder_with_http(http)
                     .create(&new_account, acme_directory.to_string(), None)
                     .await?;
-                tokio::fs::create_dir_all(&cert_dir).await?;
+                create_dir_0750_async(&cert_dir).await?;
                 let cred_json = serde_json::to_string_pretty(&cred)?;
                 write_file_0600(&cert_dir.join(ACCOUNT_KEY_FILE), cred_json.as_bytes()).await?;
                 log::info!("ACME: account registered, credentials saved");
@@ -1090,7 +1100,7 @@ impl AcmeClient {
     }
     async fn write_challenge(&self, identifier: &str, token: &str, key_auth: &str) -> Result<()> {
         let challenge_dir = self.cert_dir.join(".well-known/acme-challenge");
-        tokio::fs::create_dir_all(&challenge_dir).await?;
+        create_dir_0750_async(&challenge_dir).await?;
         let path = challenge_dir.join(token);
         tokio::fs::write(&path, key_auth).await?;
         log::debug!("ACME challenge written to {}", path.display());
@@ -1193,7 +1203,7 @@ impl AcmeClient {
     async fn write_persist_record(&self, identifier: &str, account_uri: &str, value: &str) {
         let path = self.persist_record_path(identifier);
         if let Some(parent) = path.parent() {
-            let _ = tokio::fs::create_dir_all(parent).await;
+            let _ = create_dir_0750_async(parent).await;
         }
         let record = serde_json::json!({
             "identifier": identifier,
