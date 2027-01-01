@@ -975,6 +975,7 @@
   "tunnels.form.name_hint": "Use 1–64 lowercase letters, digits, hyphens, or underscores.",
   "tunnels.form.offline_option": "(offline)",
   "tunnels.form.online_option": "(online)",
+  "tunnels.form.toggle_token": "Show or hide token",
   "tunnels.form.token_hint": "The tunnel client sends this token to authenticate when it connects.",
   "tunnels.form.token_optional": "(leave blank to generate a token)",
   "tunnels.form.token_placeholder": "Leave blank to generate a token",
@@ -1013,5 +1014,7 @@
   "tunnels.table.expires_label": "Expires:",
   "tunnels.table.last_seen_label": "Last seen:",
   "tunnels.table.sessions_label": "Sessions:",
+  "tunnels.table.toggle_token_aria": "Show or hide the token of {name}",
+  "tunnels.table.token_aria": "Token for {name}",
   "tunnels.table.token_label": "Token:"
 }

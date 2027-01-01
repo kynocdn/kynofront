@@ -1075,6 +1075,16 @@ template never writes it again. A page that shows a credential any
 other way (a text button with its own script) is a second
 implementation to keep in sync, and it is not written.
 
+A **list cell** that shows a credential uses the same eye over a
+readonly masked input with no `name` and no marker — the cell is not
+a form. The list page renders its desktop table and its mobile card
+into the same document, so the two inputs carry distinct ids and eye
+`data-testid`s (a per-layout suffix keeps them unique) and the value
+therefore appears twice in the page source. A row with no credential
+keeps its placeholder and renders neither input nor eye. The input
+and the eye carry labels that name the row, so assistive technology
+can tell several rows apart.
+
 ### Tailwind idioms
 
 1. **Space, don't repeat.** `space-y-*` on the parent beats an `mb-*`

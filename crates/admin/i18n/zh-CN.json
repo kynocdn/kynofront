@@ -975,6 +975,7 @@
   "tunnels.form.name_hint": "小写字母、数字、连字符和下划线（1-64 个字符）",
   "tunnels.form.offline_option": "（离线）",
   "tunnels.form.online_option": "（在线）",
+  "tunnels.form.toggle_token": "显示或隐藏令牌",
   "tunnels.form.token_hint": "隧道客户端连接时使用此令牌进行身份验证。",
   "tunnels.form.token_optional": "（留空则自动生成）",
   "tunnels.form.token_placeholder": "留空则自动生成",
@@ -1013,5 +1014,7 @@
   "tunnels.table.expires_label": "到期时间：",
   "tunnels.table.last_seen_label": "最后出现：",
   "tunnels.table.sessions_label": "会话数：",
+  "tunnels.table.toggle_token_aria": "显示或隐藏节点 {name} 的令牌",
+  "tunnels.table.token_aria": "节点 {name} 的令牌",
   "tunnels.table.token_label": "令牌："
 }

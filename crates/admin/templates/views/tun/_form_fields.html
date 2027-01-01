@@ -1,4 +1,6 @@
 {# views/tun/_form_fields.html — tunnel form internal fields. #}
+{# The eye that reveals the token is the shared component.           #}
+{% import "components/_secret_field.html" as secret %}
 {# Stateless fragment: included by pages/tun/new.html and pages/tun/edit.html. #}
 {# Requires parent context fields: tun, action, error, lang #}
 {#
@@ -58,10 +60,17 @@
           {{ lang.t("common.token") }}
           <span class="text-xs font-normal text-slate-400 ml-1">{{ lang.t("tunnels.form.token_optional") }}</span>
         </label>
-        <input type="text" name="token" id="tun-token"
-          value="{% if let Some(t) = tun %}{% if let Some(v) = t.token %}{{ v }}{% endif %}{% endif %}"
-          class="w-full border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
-          placeholder="{{ lang.t("tunnels.form.token_placeholder") }}">
+        <div class="relative">
+          <input type="password" name="token" id="tun-token"
+            value="{% if let Some(t) = tun %}{% if let Some(v) = t.token %}{{ v }}{% endif %}{% endif %}"
+            autocomplete="new-password" spellcheck="false" data-secret-field
+            class="w-full border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 rounded-lg pl-3 pr-10 py-2 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
+            placeholder="{{ lang.t("tunnels.form.token_placeholder") }}">
+          {% if action == "update" %}
+          <input type="hidden" name="token_rendered" value="{% if let Some(t) = tun %}{% if let Some(v) = t.token %}{{ v }}{% endif %}{% endif %}">
+          {% endif %}
+          {% call secret::toggle(id="tun-token", label=lang.t("tunnels.form.toggle_token"), testid="tun-token-reveal", disabled=false, console_off=false) %}{% endcall %}
+        </div>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ lang.t("tunnels.form.token_hint") }}</p>
       </div>
 

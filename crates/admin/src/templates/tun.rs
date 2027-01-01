@@ -137,6 +137,21 @@ impl TunnelsListTemplate<'_> {
             .map(|node| node.sessions.len())
             .unwrap_or(0)
     }
+
+    /// The id of a tunnel token field in one of the list's two layouts.
+    ///
+    /// Both layouts are rendered into the same page, and the eye points
+    /// at its field by id, so the desktop table and the mobile card get
+    /// distinct ids (issue #481, R1).
+    pub fn token_field_id(&self, name: &str, layout: &str) -> String {
+        format!("tun-token-{name}-{layout}")
+    }
+
+    /// The eye's `data-testid` for a token field: it names the node and
+    /// the layout, so it is unique on the page (issue #481, R1).
+    pub fn token_toggle_testid(&self, name: &str, layout: &str) -> String {
+        format!("tun-token-reveal-{name}-{layout}")
+    }
 }
 
 impl TunErrorView for TunnelsListTemplate<'_> {

@@ -1,5 +1,6 @@
 {# tunnels.html — extends base layout #}
 {% extends "layouts/base.html" %}
+{% import "components/_secret_field.html" as secret %}
 
 {% block title %}{{ lang.t("tunnels.page_title") }} — KynoFront{% endblock %}
 
@@ -69,7 +70,15 @@
           </td>
           <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{{ self.session_count(tun.name) }}</td>
           <td class="px-4 py-3 text-sm font-mono text-slate-500 dark:text-slate-400">
-            {% if let Some(t) = tun.token %}<code>{{ t }}</code>{% else %}<span class="text-slate-400 dark:text-slate-500">—</span>{% endif %}
+            {% if let Some(t) = tun.token %}
+            <div class="relative max-w-xs">
+              <input type="password" id="{{ self.token_field_id(tun.name, "table") }}" value="{{ t }}"
+                aria-label="{{ lang.tf("tunnels.table.token_aria", [("name", tun.name.as_str())]) }}"
+                autocomplete="new-password" spellcheck="false" data-secret-field readonly
+                class="w-full rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 pl-3 pr-10 py-1.5 text-sm font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+              {% call secret::toggle(id=self.token_field_id(tun.name, "table"), label=lang.tf("tunnels.table.toggle_token_aria", [("name", tun.name.as_str())]), testid=self.token_toggle_testid(tun.name, "table"), disabled=false, console_off=false) %}{% endcall %}
+            </div>
+            {% else %}<span class="text-slate-400 dark:text-slate-500">—</span>{% endif %}
           </td>
           <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{% if let Some(e) = tun.expires_at %}{{ e.format("%Y-%m-%d %H:%M") }}{% else %}<span class="text-slate-400 dark:text-slate-500">{{ lang.t("common.never") }}</span>{% endif %}</td>
           <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{% if let Some(t) = tun.last_seen_at %}{{ t.format("%Y-%m-%d %H:%M") }}{% else %}—{% endif %}</td>
@@ -131,7 +140,18 @@
         {% endif %}
         <div class="mt-2 text-xs text-slate-500 dark:text-slate-400 space-y-0.5">
           <div>{{ lang.t("tunnels.table.sessions_label") }} {{ self.session_count(tun.name) }}</div>
-          <div>{{ lang.t("tunnels.table.token_label") }} {% if let Some(t) = tun.token %}<code class="font-mono">{{ t }}</code>{% else %}—{% endif %}</div>
+          <div>
+            {% if let Some(t) = tun.token %}
+            <div>{{ lang.t("tunnels.table.token_label") }}</div>
+            <div class="relative mt-1 max-w-xs">
+              <input type="password" id="{{ self.token_field_id(tun.name, "card") }}" value="{{ t }}"
+                aria-label="{{ lang.tf("tunnels.table.token_aria", [("name", tun.name.as_str())]) }}"
+                autocomplete="new-password" spellcheck="false" data-secret-field readonly
+                class="w-full rounded-lg border border-slate-300 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 pl-3 pr-10 py-1.5 text-xs font-mono focus:outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500">
+              {% call secret::toggle(id=self.token_field_id(tun.name, "card"), label=lang.tf("tunnels.table.toggle_token_aria", [("name", tun.name.as_str())]), testid=self.token_toggle_testid(tun.name, "card"), disabled=false, console_off=false) %}{% endcall %}
+            </div>
+            {% else %}{{ lang.t("tunnels.table.token_label") }} —{% endif %}
+          </div>
           <div>{{ lang.t("tunnels.table.expires_label") }} {% if let Some(e) = tun.expires_at %}{{ e.format("%Y-%m-%d %H:%M") }}{% else %}<span class="text-slate-400 dark:text-slate-500">{{ lang.t("common.never") }}</span>{% endif %}</div>
           <div>{{ lang.t("tunnels.table.last_seen_label") }} {% if let Some(t) = tun.last_seen_at %}{{ t.format("%Y-%m-%d %H:%M") }}{% else %}—{% endif %}</div>
         </div>
