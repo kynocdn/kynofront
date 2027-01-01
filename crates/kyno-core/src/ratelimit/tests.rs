@@ -6,6 +6,10 @@ fn ip(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(a, b, c, d))
 }
 
+fn ip6(addr: &str) -> IpAddr {
+    addr.parse().expect("a valid IPv6 address")
+}
+
 #[test]
 fn the_default_403_page_is_a_self_contained_document() {
     // R12: the built-in 403 page must be a complete HTML
@@ -3054,4 +3058,481 @@ fn the_report_record_carries_the_sites_own_counters() {
     assert_eq!(record.status, 429, "the verdict of the last rejection");
     assert_eq!(record.throttled, 2, "the site's own counter");
     assert_eq!(record.rule_blocks, 0);
+}
+
+// ── Bucketing and probing (issue #466) ─────────────────────────────
+
+#[test]
+fn bucket_of_files_ipv6_by_slash_64_and_ipv4_by_address() {
+    assert_eq!(bucket_of(ip6("2001:db8:1:2::1")), ip6("2001:db8:1:2::"));
+    assert_eq!(
+        bucket_of(ip6("2001:db8:1:2:ffff:ffff:ffff:ffff")),
+        ip6("2001:db8:1:2::")
+    );
+    assert_eq!(bucket_of(ip6("2001:db8:1:3::1")), ip6("2001:db8:1:3::"));
+    assert_eq!(bucket_of(ip(203, 0, 113, 7)), ip(203, 0, 113, 7));
+    // An IPv4-mapped IPv6 address is unwrapped first and filed as IPv4.
+    assert_eq!(bucket_of(ip6("::ffff:203.0.113.7")), ip(203, 0, 113, 7));
+    // Local addresses share the unspecified /64, harmless.
+    assert_eq!(bucket_of(ip6("::1")), ip6("::"));
+}
+
+#[test]
+fn ipv6_clients_in_one_slash_64_share_the_request_bucket() {
+    let (limiter, cfg) = limiter_with(policy(10, 0));
+    let first = ip6("2001:db8:1:2::1");
+    for _ in 0..10 {
+        assert_eq!(
+            limiter.check(
+                "site",
+                &cfg,
+                Some(first),
+                None,
+                Some("/"),
+                ClientGeo::default()
+            ),
+            LimitDecision::Allow
+        );
+    }
+    assert!(
+        matches!(
+            limiter.check(
+                "site",
+                &cfg,
+                Some(ip6("2001:db8:1:2:ffff:ffff:ffff:ffff")),
+                None,
+                Some("/"),
+                ClientGeo::default()
+            ),
+            LimitDecision::Throttled { .. }
+        ),
+        "a second address of the same /64 must inherit the count"
+    );
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(ip6("2001:db8:1:3::1")),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow,
+        "a different /64 is an independent bucket"
+    );
+}
+
+#[test]
+fn ipv6_clients_in_one_slash_64_share_the_page_bucket() {
+    let (limiter, cfg) = limiter_with(policy(0, 1));
+    let first = ip6("2001:db8:1:2::1");
+    let second = ip6("2001:db8:1:2:ffff:ffff:ffff:ffff");
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(first),
+            None,
+            Some("/a"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow
+    );
+    assert!(
+        matches!(
+            limiter.check(
+                "site",
+                &cfg,
+                Some(second),
+                None,
+                Some("/b"),
+                ClientGeo::default()
+            ),
+            LimitDecision::Throttled { .. }
+        ),
+        "two addresses of one /64 requesting distinct pages share one sketch"
+    );
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(ip6("2001:db8:1:3::1")),
+            None,
+            Some("/c"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow
+    );
+}
+
+#[test]
+fn a_throttled_slash_64_stays_in_the_penalty_box_from_another_address() {
+    let (limiter, cfg) = limiter_with(policy(1, 0));
+    let first = ip6("2001:db8:1:2::1");
+    let second = ip6("2001:db8:1:2::2");
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(first),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow
+    );
+    assert!(matches!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(first),
+            None,
+            Some("/next"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Throttled { .. }
+    ));
+    assert!(
+        matches!(
+            limiter.check(
+                "site",
+                &cfg,
+                Some(second),
+                None,
+                Some("/other"),
+                ClientGeo::default()
+            ),
+            LimitDecision::Throttled { .. }
+        ),
+        "the penalty box is keyed by the /64 bucket, not the exact address"
+    );
+
+    // The rejected-client evidence keeps the exact address, not the bucket.
+    let snap = limiter.snapshot_now();
+    let bucket = "2001:db8:1:2::";
+    assert!(snap.top_over.iter().any(|c| c.ip == second.to_string()));
+    assert!(snap.blocked.iter().any(|c| c.ip == second.to_string()));
+    assert!(snap.top_over.iter().all(|c| c.ip != bucket));
+    assert!(snap.blocked.iter().all(|c| c.ip != bucket));
+}
+
+#[test]
+fn ipv4_clients_keep_independent_buckets() {
+    let (limiter, cfg) = limiter_with(policy(1, 0));
+    let a = ip(203, 0, 113, 7);
+    let b = ip(203, 0, 113, 8);
+    assert_eq!(
+        limiter.check("site", &cfg, Some(a), None, Some("/"), ClientGeo::default()),
+        LimitDecision::Allow
+    );
+    assert_eq!(
+        limiter.check("site", &cfg, Some(b), None, Some("/"), ClientGeo::default()),
+        LimitDecision::Allow,
+        "another IPv4 address is not grouped into a /24"
+    );
+    assert!(matches!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(b),
+            None,
+            Some("/next"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Throttled { .. }
+    ));
+}
+
+#[test]
+fn an_ipv4_mapped_ipv6_address_shares_the_ipv4_bucket() {
+    let (limiter, cfg) = limiter_with(policy(1, 0));
+    let mapped = ip6("::ffff:203.0.113.7");
+    let plain = ip(203, 0, 113, 7);
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(mapped),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow
+    );
+    assert!(matches!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(plain),
+            None,
+            Some("/next"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Throttled { .. }
+    ));
+}
+
+#[test]
+fn a_client_is_counted_and_limited_when_its_slot_is_occupied() {
+    let mut p = policy(3, 0);
+    p.ip_capacity = 1;
+    let (limiter, cfg) = limiter_with(p);
+    let a = ip(198, 51, 100, 1);
+    let b = ip(198, 51, 100, 2);
+
+    assert_eq!(
+        limiter.check("site", &cfg, Some(a), None, Some("/"), ClientGeo::default()),
+        LimitDecision::Allow
+    );
+    for n in 1..=3 {
+        assert_eq!(
+            limiter.check("site", &cfg, Some(b), None, Some("/"), ClientGeo::default()),
+            LimitDecision::Allow,
+            "request {n} of B must be counted"
+        );
+    }
+    assert!(
+        matches!(
+            limiter.check("site", &cfg, Some(b), None, Some("/"), ClientGeo::default()),
+            LimitDecision::Throttled { .. }
+        ),
+        "B must be throttled on its fourth request instead of failing open"
+    );
+    let snap = limiter.snapshot_now();
+    assert_eq!(snap.sites[0].evicted, 1);
+    assert_eq!(snap.totals.evicted, 1);
+    assert_eq!(snap.sites[0].tracked_clients, 1);
+}
+
+#[test]
+fn a_full_table_takes_over_the_least_recently_used_probe() {
+    let mut p = policy(3, 0);
+    p.ip_capacity = 4;
+    let (limiter, cfg) = limiter_with(p);
+    let runtime = cfg.runtime().expect("the limiter reconciled the site");
+    let buckets = [
+        ip(198, 51, 100, 1),
+        ip(198, 51, 100, 2),
+        ip(198, 51, 100, 3),
+        ip(198, 51, 100, 4),
+    ];
+    for bucket in buckets {
+        assert_eq!(
+            limiter.check(
+                "site",
+                &cfg,
+                Some(bucket),
+                None,
+                Some("/"),
+                ClientGeo::default()
+            ),
+            LimitDecision::Allow
+        );
+    }
+    let before = limiter.snapshot_now();
+    assert_eq!(before.sites[0].tracked_clients, 4);
+    assert_eq!(before.sites[0].evicted, 0);
+
+    // Mark one entry as the oldest last_seen, so the victim is known.
+    let oldest = buckets[0];
+    {
+        let mut state = runtime.limiter.lock();
+        let base = Instant::now();
+        for slot in state.req_ring.iter_mut() {
+            match slot.ip {
+                Some(addr) if addr == oldest => slot.last_seen = Some(base),
+                Some(_) => slot.last_seen = Some(base + Duration::from_secs(10)),
+                None => {}
+            }
+        }
+    }
+
+    let fifth = ip(198, 51, 100, 5);
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(fifth),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow
+    );
+    let snap = limiter.snapshot_now();
+    assert_eq!(snap.sites[0].counted, 5, "the fifth request is counted");
+    assert_eq!(snap.sites[0].evicted, 1);
+    assert_eq!(snap.sites[0].tracked_clients, 4);
+
+    let state = runtime.limiter.lock();
+    let stored: Vec<IpAddr> = state.req_ring.iter().filter_map(|s| s.ip).collect();
+    assert_eq!(stored.len(), 4);
+    assert!(stored.contains(&fifth));
+    assert!(
+        !stored.contains(&oldest),
+        "the entry with the oldest last_seen must be replaced: {stored:?}"
+    );
+}
+
+#[test]
+fn count_request_reports_a_forced_takeover_in_its_outcome() {
+    let mut p = policy(3, 0);
+    p.ip_capacity = 4;
+    let mut state = LimiterState::new(&p);
+    for n in 1..=4u8 {
+        let outcome = state.count_request(ip(198, 51, 100, n), 3);
+        assert!(outcome.counted);
+        assert!(!outcome.evicted);
+    }
+    let outcome = state.count_request(ip(198, 51, 100, 5), 3);
+    assert!(outcome.counted, "a forced takeover still counts");
+    assert!(outcome.evicted, "the forced takeover is reported");
+    assert!(!outcome.took_over);
+}
+
+#[test]
+fn an_ip_rule_and_a_peer_block_keep_the_exact_ipv6_address() {
+    let (limiter, mut cfg) = limiter_with(policy(10, 0));
+    cfg.blacklist.insert("2001:db8:1:2::1").unwrap();
+    let blocked = ip6("2001:db8:1:2::1");
+    let neighbour = ip6("2001:db8:1:2::2");
+
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(blocked),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Blocked
+    );
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(neighbour),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow,
+        "a rule for one address must not match its /64 neighbours"
+    );
+
+    let peer = ip6("2001:db8:1:2::3");
+    let peer_neighbour = ip6("2001:db8:1:2::4");
+    limiter
+        .peer_blocks()
+        .push(peer, "site".into(), lease(600), 429, None);
+    assert!(matches!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(peer),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::PeerBlocked { .. }
+    ));
+    assert_eq!(
+        limiter.check(
+            "site",
+            &cfg,
+            Some(peer_neighbour),
+            None,
+            Some("/"),
+            ClientGeo::default()
+        ),
+        LimitDecision::Allow,
+        "a peer block keeps matching the exact address"
+    );
+
+    // The rejected-client lists carry the exact addresses, never a bucket.
+    let snap = limiter.snapshot_now();
+    let bucket = "2001:db8:1:2::";
+    for exact in [blocked, peer] {
+        assert!(snap.top_over.iter().any(|c| c.ip == exact.to_string()));
+        assert!(snap.blocked.iter().any(|c| c.ip == exact.to_string()));
+    }
+    assert!(snap.top_over.iter().all(|c| c.ip != bucket));
+    assert!(snap.blocked.iter().all(|c| c.ip != bucket));
+}
+
+#[test]
+fn a_saturated_penalty_box_replaces_the_earliest_expiry() {
+    let mut p = policy(1, 0);
+    p.throttle_capacity = 4;
+    let mut state = LimiterState::new(&p);
+    let base = Instant::now();
+    let buckets = [
+        ip(198, 51, 100, 1),
+        ip(198, 51, 100, 2),
+        ip(198, 51, 100, 3),
+        ip(198, 51, 100, 4),
+    ];
+    for (bucket, secs) in buckets.into_iter().zip([600u64, 120, 900, 1200]) {
+        state.insert_penalty(bucket, base, secs);
+    }
+
+    let fifth = ip(198, 51, 100, 5);
+    state.insert_penalty(fifth, base, 300);
+    assert!(
+        state.penalty_remaining(buckets[1], base).is_none(),
+        "the earliest expiry is the replaced entry"
+    );
+    assert!(
+        state.penalty_remaining(fifth, base).is_some(),
+        "the newcomer takes its slot"
+    );
+    for bucket in [buckets[0], buckets[2], buckets[3]] {
+        assert!(
+            state.penalty_remaining(bucket, base).is_some(),
+            "the later-expiring entries are kept"
+        );
+    }
+}
+
+#[test]
+fn allocate_sizes_the_tables_from_the_configured_capacities() {
+    let mut p = policy(1, 0);
+    p.ip_capacity = 3;
+    p.throttle_capacity = 5;
+    let state = LimiterState::new(&p);
+    assert_eq!(state.req_ring.len(), 4);
+    assert_eq!(state.page_ring.len(), 4);
+    assert_eq!(state.penalty.len(), 8);
+    assert!(state.req_ring.len().is_power_of_two());
+    assert!(state.page_ring.len().is_power_of_two());
+    assert!(state.penalty.len().is_power_of_two());
+}
+
+#[test]
+fn probe_slot_wraps_inside_tables_of_length_one_two_and_four() {
+    let bucket = bucket_of(ip6("2001:db8:1:2::1"));
+    for len in [1usize, 2, 4] {
+        let mut seen = Vec::new();
+        for step in 0..PROBE_SLOTS {
+            let idx = probe_slot(len, &bucket, step).expect("a non-empty table has a slot");
+            assert!(
+                idx < len,
+                "len {len}, step {step}: slot {idx} is outside the table"
+            );
+            seen.push(idx);
+        }
+        assert_eq!(
+            probe_slot(len, &bucket, 0),
+            probe_slot(len, &bucket, len),
+            "the probe sequence wraps at the table length {len}"
+        );
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(
+            seen.len(),
+            len,
+            "the probes visit every slot of a table of length {len}"
+        );
+    }
 }

@@ -1,8 +1,9 @@
 //! Per-site rate limiting and IP rules (issue #117).
 //!
 //! Every site may carry its own policy: a request-count limit per
-//! client IP per counting window, a distinct-page limit per client IP
-//! per counting window, and a set of IP rules (allow / block) that
+//! client bucket (`/64` for IPv6, exact address for IPv4) per counting
+//! window, a distinct-page limit per client bucket per counting window,
+//! and a set of IP rules (allow / block) that
 //! apply globally or to that site alone.
 //!
 //! Both dimensions count **content** requests: a static asset is
@@ -24,19 +25,23 @@
 //!
 //! ## Runtime state
 //!
-//! Three fixed-size, direct-mapped tables per site:
+//! Three fixed-size, probed tables per site:
 //!
 //! | Table        | Entries                | Holds                                  |
 //! | ------------ | ---------------------- | -------------------------------------- |
-//! | request ring | `ip_capacity`          | per-IP request counter for the window   |
-//! | page ring    | `ip_capacity`          | per-IP distinct-page sketch            |
-//! | penalty box  | `throttle_capacity`    | throttled client IPs and their expiry  |
+//! | request ring | `ip_capacity`          | per-bucket request counter for the window |
+//! | page ring    | `ip_capacity`          | per-bucket distinct-page sketch        |
+//! | penalty box  | `throttle_capacity`    | throttled client buckets and their expiry |
 //!
-//! A slot is owned by at most one client IP at a time. A slot written
-//! in an older counting window ("epoch") is free for reuse. A slot
-//! held by a *different* client in the current epoch is never
-//! evicted — the newcomer is left untracked and therefore unlimited
-//! (fail open).
+//! A client is filed under its **bucket**: the exact address for IPv4,
+//! the /64 prefix for IPv6 (an IPv4-mapped IPv6 address is unwrapped
+//! first). Each bucket probes up to `PROBE_SLOTS` consecutive slots
+//! starting at its hash slot. A slot written in an older counting
+//! window ("epoch") is free for reuse. When every probed slot is held
+//! by another live bucket, the request and page rings take over the
+//! least recently used probe (counted as `evicted`) and the penalty box
+//! replaces its earliest-expiry entry — no request is left unlimited
+//! because of a collision.
 //!
 //! Beside those three tables every site keeps the **clients it
 //! rejected** — at most 1024 addresses, with their counters and the
@@ -59,7 +64,7 @@
 //! See `docs/design/rate-limit.md`.
 
 use std::collections::{BTreeSet, HashMap};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -100,6 +105,14 @@ const MAX_BLOCKED_CLIENTS: usize = 200;
 /// audit log — once the cap is reached the *new* addresses are not
 /// remembered (the ones already listed keep their counters).
 const MAX_BLOCKED_IPS: usize = 1024;
+
+/// How many consecutive slots a bucket may occupy.
+///
+/// Four probes make a collision between two specific buckets require a
+/// nearly full table while keeping the per-request cost at four
+/// comparisons; on exhaustion the least recently used probe is taken
+/// over instead of leaving the newcomer unlimited.
+const PROBE_SLOTS: usize = 4;
 
 /// How long a rejected client is remembered per site.
 ///
@@ -170,12 +183,12 @@ pub struct ClientGeo<'a> {
 pub struct RateLimitPolicy {
     /// Master switch for the limits of this site.
     pub enabled: bool,
-    /// Requests per client IP per counting window. `0` disables the
+    /// Requests per client bucket per counting window. `0` disables the
     /// request dimension.
     pub req_limit: u32,
     /// Length of the request counting window, in seconds.
     pub req_window_secs: u64,
-    /// Distinct pages (path + query) per client IP per counting
+    /// Distinct pages (path + query) per client bucket per counting
     /// window. `0` disables the page dimension.
     pub page_limit: u32,
     /// Length of the page counting window, in seconds.
@@ -775,6 +788,10 @@ struct ReqSlot {
     /// Number of rejections seen in this window (drives the log
     /// rate-limit and the "top over-limit" table).
     over_events: u32,
+    /// When this slot last counted a request — the least recently
+    /// used probe is the one a forced takeover replaces. `None` sorts
+    /// oldest.
+    last_seen: Option<Instant>,
 }
 
 /// One slot of the page ring.
@@ -788,6 +805,10 @@ struct PageSlot {
     /// The page limit that was in force when `over` was set. A later
     /// (higher) limit clears the flag; a lower one keeps it.
     over_limit: u32,
+    /// When this slot last counted a request — the least recently
+    /// used probe is the one a forced takeover replaces. `None` sorts
+    /// oldest.
+    last_seen: Option<Instant>,
 }
 
 /// One slot of the penalty box.
@@ -863,8 +884,11 @@ struct SiteCounters {
     /// asset is counted by neither dimension, so it is not part of
     /// this figure.
     counted: AtomicU64,
-    /// Requests that could not be tracked (the ring was full).
-    untracked: AtomicU64,
+    /// Forced-takeover events in the request and page rings: a counted
+    /// dimension that found every probe held by another live bucket
+    /// replaced the least recently used one. A request that forces a
+    /// takeover in both dimensions counts twice.
+    evicted: AtomicU64,
     /// 429 responses sent.
     throttled: AtomicU64,
     /// 403 responses sent (blacklist).
@@ -1115,51 +1139,79 @@ impl LimiterState {
         window_remaining(window_secs, self.page_epoch_start, now)
     }
 
-    /// The slot index a client IP maps to.
-    fn slot_index(len: usize, ip: &IpAddr) -> Option<usize> {
+    /// Whether the bucket is currently in the penalty box, and for
+    /// how much longer.
+    ///
+    /// Probes the bucket's probe slots for a live entry: the entry may
+    /// sit in any of them, not only at the first probe.
+    fn penalty_remaining(&self, ip: IpAddr, now: Instant) -> Option<Duration> {
+        let bucket = bucket_of(ip);
+        let len = self.penalty.len();
         if len == 0 {
             return None;
         }
-        Some(hash_ip(ip) as usize & (len - 1))
+        for idx in (0..PROBE_SLOTS).filter_map(|step| probe_slot(len, &bucket, step)) {
+            let slot = &self.penalty[idx];
+            if slot.ip != Some(bucket) {
+                continue;
+            }
+            let Some(expiry) = slot.expiry else {
+                continue;
+            };
+            if expiry > now {
+                return Some(expiry - now);
+            }
+        }
+        None
     }
 
-    /// Whether the client is currently in the penalty box, and for
-    /// how much longer.
-    fn penalty_remaining(&self, ip: IpAddr, now: Instant) -> Option<Duration> {
-        let idx = Self::slot_index(self.penalty.len(), &ip)?;
-        let slot = &self.penalty[idx];
-        if slot.ip != Some(ip) {
-            return None;
-        }
-        let expiry = slot.expiry?;
-        if expiry > now {
-            Some(expiry - now)
-        } else {
-            None
-        }
-    }
-
-    /// Put a client into the penalty box.
+    /// Put a bucket into the penalty box.
     ///
-    /// Best effort: when the slot is held by another client whose
-    /// penalty is still live, the entry is dropped (the client is
-    /// still rejected, it is just not remembered).
+    /// Refreshes the bucket's own live entry when it has one; else
+    /// takes the first free probe (`ip.is_none()` or an elapsed
+    /// expiry); when every probe is live, replaces the entry with the
+    /// earliest expiry. Penalty-box replacement is not counted in
+    /// `evicted`: that statistic covers the two request-counting rings.
     fn insert_penalty(&mut self, ip: IpAddr, now: Instant, ttl_secs: u64) {
         if ttl_secs == 0 {
             return;
         }
-        let Some(idx) = Self::slot_index(self.penalty.len(), &ip) else {
-            return;
-        };
-        let slot = &mut self.penalty[idx];
-        let occupied = slot.ip.is_some()
-            && slot.ip != Some(ip)
-            && slot.expiry.map(|e| e > now).unwrap_or(false);
-        if occupied {
+        let bucket = bucket_of(ip);
+        let len = self.penalty.len();
+        if len == 0 {
             return;
         }
-        slot.ip = Some(ip);
-        slot.expiry = Some(now + Duration::from_secs(ttl_secs));
+        let expiry = now + Duration::from_secs(ttl_secs);
+
+        // 1. The bucket's own live entry is refreshed in place.
+        for idx in (0..PROBE_SLOTS).filter_map(|step| probe_slot(len, &bucket, step)) {
+            let slot = &mut self.penalty[idx];
+            if slot.ip == Some(bucket) && slot.expiry.is_some_and(|e| e > now) {
+                slot.expiry = Some(expiry);
+                return;
+            }
+        }
+
+        // 2. Otherwise the first free probe.
+        for idx in (0..PROBE_SLOTS).filter_map(|step| probe_slot(len, &bucket, step)) {
+            let slot = &mut self.penalty[idx];
+            if slot.ip.is_none() || slot.expiry.is_some_and(|e| e <= now) {
+                slot.ip = Some(bucket);
+                slot.expiry = Some(expiry);
+                return;
+            }
+        }
+
+        // 3. Every probe is live: replace the entry with the earliest
+        //    expiry, the one closest to release. An unset expiry sorts
+        //    first, and a non-empty table always yields a probe.
+        let idx = (0..PROBE_SLOTS)
+            .filter_map(|step| probe_slot(len, &bucket, step))
+            .min_by_key(|&idx| self.penalty[idx].expiry)
+            .unwrap_or(0);
+        let slot = &mut self.penalty[idx];
+        slot.ip = Some(bucket);
+        slot.expiry = Some(expiry);
     }
 }
 
@@ -1354,8 +1406,8 @@ impl SiteRuntime {
             if outcome.took_over {
                 self.counters.tracked.fetch_add(1, Ordering::Relaxed);
             }
-            if outcome.untracked {
-                self.counters.untracked.fetch_add(1, Ordering::Relaxed);
+            if outcome.evicted {
+                self.counters.evicted.fetch_add(1, Ordering::Relaxed);
             }
             if outcome.over {
                 req_over = true;
@@ -1370,8 +1422,8 @@ impl SiteRuntime {
             state.advance_page_epoch(now, policy.page_window_secs);
             let outcome = state.count_page(ip, target, policy.page_limit);
             counted |= outcome.counted;
-            if outcome.untracked {
-                self.counters.untracked.fetch_add(1, Ordering::Relaxed);
+            if outcome.evicted {
+                self.counters.evicted.fetch_add(1, Ordering::Relaxed);
             }
             if outcome.over {
                 page_over = true;
@@ -1755,10 +1807,40 @@ fn mix64(mut x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Hash a client IP onto a ring slot.
+/// The key a client is filed under.
 ///
-/// The address is mixed with a strong finaliser before the low bits
-/// are taken: structured IPv4 addresses (the low bytes vary fastest)
+/// An IPv6 client is one client per /64: the prefix a residential or
+/// server line is normally allocated, and the range an attacker can
+/// rotate addresses inside for free. IPv4 keeps the exact address.
+/// An IPv4-mapped IPv6 address is unwrapped first, so a dual-stack
+/// listener files it exactly as the IPv4 path does.
+fn bucket_of(ip: IpAddr) -> IpAddr {
+    match crate::client_ip::normalize_addr(ip) {
+        IpAddr::V6(v6) => {
+            let mut octets = v6.octets();
+            octets[8..].fill(0);
+            IpAddr::V6(Ipv6Addr::from(octets))
+        }
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
+
+/// The slot index of one probe step, wrapping inside the table.
+///
+/// `len` is a power of two (see [`ring_len`]), so the mask wraps a step
+/// past the end back to the start; a table of length 1, 2 or 4 wraps
+/// through the whole table within `PROBE_SLOTS` probes.
+fn probe_slot(len: usize, bucket: &IpAddr, step: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some((hash_ip(bucket) as usize).wrapping_add(step) & (len - 1))
+}
+
+/// Hash a client bucket onto a ring slot.
+///
+/// The bucket is mixed with a strong finaliser before the low bits are
+/// taken: structured IPv4 addresses (the low bytes vary fastest)
 /// would otherwise cluster in the slots the mask selects.
 fn hash_ip(ip: &IpAddr) -> u64 {
     let (hi, lo) = match ip {
@@ -1885,8 +1967,11 @@ pub struct SiteLimitStat {
     /// asset is counted by neither dimension, so it is not part of
     /// this figure.
     pub counted: u64,
-    /// Requests that could not be tracked (the ring was full).
-    pub untracked: u64,
+    /// Forced-takeover events in the request and page rings: a counted
+    /// dimension that found every probe held by another live bucket
+    /// replaced the least recently used one. A request that forces a
+    /// takeover in both dimensions counts twice.
+    pub evicted: u64,
     /// Times the request dimension tripped.
     pub req_over_events: u64,
     /// Times the page dimension tripped.
@@ -2031,7 +2116,8 @@ pub struct RateLimitTotals {
     /// Sites whose limits are enabled.
     pub enabled_sites: usize,
     pub counted: u64,
-    pub untracked: u64,
+    /// Forced-takeover events summed across sites and both counting rings.
+    pub evicted: u64,
     pub over_events: u64,
     pub throttled: u64,
     pub rule_blocks: u64,
@@ -2224,7 +2310,9 @@ impl RateLimiter {
 
     /// Evaluate the limits for one request.
     ///
-    /// `ip` is the client IP the counters and the rules are keyed on.
+    /// `ip` is the exact client IP the rules, peer blocks and rejection
+    /// records are keyed on; the three counting tables file it under its
+    /// bucket (`/64` for IPv6, the exact address for IPv4).
     /// `bot_name` is the registry id of the request's bot — `Some`
     /// only for a **verified** known bot, because the caller reuses
     /// the verdict the gateway already computed for the `Kyno-Known-Bot`
@@ -2489,7 +2577,7 @@ fn build_snapshot(
             throttle_secs: policy.throttle_secs,
             tracked_clients: counters.tracked.load(Ordering::Relaxed),
             counted: counters.counted.load(Ordering::Relaxed),
-            untracked: counters.untracked.load(Ordering::Relaxed),
+            evicted: counters.evicted.load(Ordering::Relaxed),
             req_over_events: counters.req_over_events.load(Ordering::Relaxed),
             page_over_events: counters.page_over_events.load(Ordering::Relaxed),
             throttled: counters.throttled.load(Ordering::Relaxed),
@@ -2501,7 +2589,7 @@ fn build_snapshot(
             totals.enabled_sites += 1;
         }
         totals.counted += stat.counted;
-        totals.untracked += stat.untracked;
+        totals.evicted += stat.evicted;
         totals.over_events += stat.req_over_events + stat.page_over_events;
         totals.throttled += stat.throttled;
         totals.rule_blocks += stat.rule_blocks;
@@ -2619,56 +2707,88 @@ struct CountOutcome {
     over: bool,
     /// The request was counted against the client's slot.
     counted: bool,
-    /// The client took over a slot that was free — it holds one now.
+    /// The client took over a free or stale slot — it holds one now.
     ///
-    /// Only the request ring counts: the number of clients the ring
-    /// tracks is the number of slots it holds.
+    /// Only the request ring uses this to grow the tracked-clients
+    /// figure: the number of clients the ring tracks is the number of
+    /// slots it holds. The page ring reports it for symmetry, but the
+    /// caller ignores it.
     took_over: bool,
-    /// The client could not be tracked — the slot was held by
-    /// somebody else.
-    untracked: bool,
+    /// Every probed slot was held by another live bucket, so the least
+    /// recently used one was replaced by a forced takeover.
+    evicted: bool,
+}
+
+/// Claim a slot in a probed ring.
+///
+/// `ring` must be non-empty ([`ring_len`] never returns zero). Prefers
+/// the bucket's own live slot, then the first free or stale probe, then
+/// the least recently used probe. The chosen slot is reset before it is
+/// returned; the caller stamps `last_seen` and counts the request. The
+/// bucket is hashed once for all probes.
+fn claim_ring_slot<S>(
+    ring: &mut [S],
+    bucket: &IpAddr,
+    is_own: impl Fn(&S) -> bool,
+    is_free: impl Fn(&S) -> bool,
+    last_seen: impl Fn(&S) -> Option<Instant>,
+    reset: impl FnOnce(&mut S),
+) -> (usize, bool, bool) {
+    let len = ring.len();
+    debug_assert!(len > 0, "a probed ring is never empty");
+    let mask = len - 1;
+    let base = (hash_ip(bucket) as usize) & mask;
+    let probe = |step: usize| base.wrapping_add(step) & mask;
+
+    if let Some(idx) = (0..PROBE_SLOTS).map(probe).find(|&idx| is_own(&ring[idx])) {
+        return (idx, false, false);
+    }
+    if let Some(idx) = (0..PROBE_SLOTS).map(probe).find(|&idx| is_free(&ring[idx])) {
+        reset(&mut ring[idx]);
+        return (idx, true, false);
+    }
+    let idx = (0..PROBE_SLOTS)
+        .map(probe)
+        .min_by_key(|&idx| last_seen(&ring[idx]))
+        .unwrap_or(0);
+    reset(&mut ring[idx]);
+    (idx, false, true)
 }
 
 impl LimiterState {
     /// Count one request in the request ring.
     ///
-    /// A client whose slot is held by somebody else is not counted and
-    /// not limited (fail open).
+    /// The bucket probes up to `PROBE_SLOTS` slots: its own live slot,
+    /// else the first free one (`took_over`), else the probe with the
+    /// oldest `last_seen` (`evicted`). Every request is counted — a
+    /// collision never leaves it unlimited.
     fn count_request(&mut self, ip: IpAddr, limit: u32) -> CountOutcome {
-        let Some(idx) = Self::slot_index(self.req_ring.len(), &ip) else {
-            return CountOutcome {
-                untracked: true,
-                ..Default::default()
-            };
-        };
-        let epoch = self.req_epoch;
-        let (stale, empty, mine) = {
-            let slot = &self.req_ring[idx];
-            (slot.epoch != epoch, slot.ip.is_none(), slot.ip == Some(ip))
-        };
-        let mut took_over = false;
-        if stale || empty {
-            // The slot was written in an older window (or is unused) —
-            // take it over and start a fresh count.
-            let slot = &mut self.req_ring[idx];
-            slot.ip = Some(ip);
-            slot.epoch = epoch;
-            slot.count = 0;
-            slot.over = false;
-            slot.over_events = 0;
-            took_over = true;
-        } else if !mine {
-            // The slot is held by *another* client in the current
-            // window — the incumbent is never evicted, so the newcomer
-            // is left untracked (and therefore unlimited).
-            return CountOutcome {
-                untracked: true,
-                ..Default::default()
-            };
+        let bucket = bucket_of(ip);
+        let now = Instant::now();
+        if self.req_ring.is_empty() {
+            return CountOutcome::default();
         }
+        let epoch = self.req_epoch;
+
+        let (idx, took_over, evicted) = claim_ring_slot(
+            &mut self.req_ring,
+            &bucket,
+            |slot| slot.epoch == epoch && slot.ip == Some(bucket),
+            |slot| slot.epoch != epoch || slot.ip.is_none(),
+            |slot| slot.last_seen,
+            |slot| {
+                slot.ip = Some(bucket);
+                slot.epoch = epoch;
+                slot.count = 0;
+                slot.over = false;
+                slot.over_events = 0;
+            },
+        );
+
         let over;
         {
             let slot = &mut self.req_ring[idx];
+            slot.last_seen = Some(now);
             slot.count = slot.count.saturating_add(1);
             if slot.count > limit {
                 slot.over = true;
@@ -2680,39 +2800,41 @@ impl LimiterState {
             over,
             counted: true,
             took_over,
-            untracked: false,
+            evicted,
         }
     }
 
     /// Count one distinct page in the page ring.
+    ///
+    /// Uses the same own / free / least-recently-used search as the
+    /// request ring on the client's bucket.
     fn count_page(&mut self, ip: IpAddr, key: Option<&str>, limit: u32) -> CountOutcome {
-        let Some(idx) = Self::slot_index(self.page_ring.len(), &ip) else {
-            return CountOutcome {
-                untracked: true,
-                ..Default::default()
-            };
-        };
-        let epoch = self.page_epoch;
-        let (stale, empty, mine) = {
-            let slot = &self.page_ring[idx];
-            (slot.epoch != epoch, slot.ip.is_none(), slot.ip == Some(ip))
-        };
-        if stale || empty {
-            let slot = &mut self.page_ring[idx];
-            slot.ip = Some(ip);
-            slot.epoch = epoch;
-            slot.sketch = PageSketch::default();
-            slot.over = false;
-            slot.over_limit = 0;
-        } else if !mine {
-            return CountOutcome {
-                untracked: true,
-                ..Default::default()
-            };
+        let bucket = bucket_of(ip);
+        let now = Instant::now();
+        if self.page_ring.is_empty() {
+            return CountOutcome::default();
         }
+        let epoch = self.page_epoch;
+
+        let (idx, took_over, evicted) = claim_ring_slot(
+            &mut self.page_ring,
+            &bucket,
+            |slot| slot.epoch == epoch && slot.ip == Some(bucket),
+            |slot| slot.epoch != epoch || slot.ip.is_none(),
+            |slot| slot.last_seen,
+            |slot| {
+                slot.ip = Some(bucket);
+                slot.epoch = epoch;
+                slot.sketch = PageSketch::default();
+                slot.over = false;
+                slot.over_limit = 0;
+            },
+        );
+
         let over;
         {
             let slot = &mut self.page_ring[idx];
+            slot.last_seen = Some(now);
             if let Some(page) = key {
                 slot.sketch.insert(hash_bytes(page.as_bytes()));
             }
@@ -2729,8 +2851,8 @@ impl LimiterState {
         CountOutcome {
             over,
             counted: true,
-            took_over: false,
-            untracked: false,
+            took_over,
+            evicted,
         }
     }
 }

@@ -590,7 +590,7 @@
   "ratelimit.sites.pages": "Pages",
   "ratelimit.sites.requests": "Requests",
   "ratelimit.sites.throttled": "429",
-  "ratelimit.sites.untracked": "Untracked",
+  "ratelimit.sites.evicted": "Evicted",
   "ratelimit.sites_empty": "No sites yet.",
   "ratelimit.subtitle": "Review per-site request and distinct page limits and manage IP rules. Restarting clears counters but keeps your rules and limits.",
   "ratelimit.throttled_empty": "No throttled clients yet.",

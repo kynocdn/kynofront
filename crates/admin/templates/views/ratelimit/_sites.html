@@ -12,7 +12,7 @@
           <th class="px-4 py-2 text-right font-medium text-slate-500">{{ lang.t("ratelimit.sites.counted") }}</th>
           <th class="px-4 py-2 text-right font-medium text-slate-500">{{ lang.t("ratelimit.sites.over") }}</th>
           <th class="px-4 py-2 text-right font-medium text-slate-500">{{ lang.t("ratelimit.sites.throttled") }}</th>
-          <th class="px-4 py-2 text-right font-medium text-slate-500">{{ lang.t("ratelimit.sites.untracked") }}</th>
+          <th class="px-4 py-2 text-right font-medium text-slate-500">{{ lang.t("ratelimit.sites.evicted") }}</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
@@ -50,7 +50,7 @@
             {{ row.req_over_events }} / {{ row.page_over_events }}
           </td>
           <td class="px-4 py-2 tabular-nums text-xs text-right">{{ row.throttled }}</td>
-          <td class="px-4 py-2 tabular-nums text-xs text-right">{{ row.untracked }}</td>
+          <td class="px-4 py-2 tabular-nums text-xs text-right">{{ row.evicted }}</td>
         </tr>
         {% endfor %}
         {% endif %}
