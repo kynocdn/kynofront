@@ -145,20 +145,24 @@ unauthenticated until its token has been checked against the `tun`
 table (issue #471). Two bounds stop an unauthenticated peer from
 holding a task, a socket or memory indefinitely:
 
-- **Handshake deadline (WebSocket/TCP).** A connection's pre-auth
-  phase — reading the upgrade request, checking the protocol version
-  and authenticating the token — is bounded by **10 seconds**
-  (`TCP_HANDSHAKE_TIMEOUT_SECS` in `crates/front/src/tunnel.rs`). A
-  connection that has not finished it is closed and its task ends. The
-  deadline covers the pre-auth phase only: an established session is
-  long-lived by design and is not timed.
+- **Handshake deadlines.** On the WebSocket/TCP listener, a
+  connection's pre-auth phase — reading the upgrade request, checking
+  the protocol version and authenticating the token — is bounded by
+  **10 seconds** (`TCP_HANDSHAKE_TIMEOUT_SECS` in
+  `crates/front/src/tunnel.rs`). A connection that has not finished it
+  is closed and its task ends. The deadline covers the pre-auth phase
+  only: an established session is long-lived by design and is not
+  timed.
 
-  The QUIC listener keeps its per-step timeouts instead of one outer
-  deadline: **10 seconds** around accepting the control stream and
-  **10 seconds** around reading the `AUTH` line (`AUTH_TIMEOUT_SECS`
-  in `crates/front/src/tunnel/quic.rs`), plus the transport's own
-  30-second idle timeout during the QUIC handshake
-  (`pangolin_tun::transport_config`).
+  The QUIC listener bounds each pre-auth step separately: **30
+  seconds** for the QUIC handshake itself
+  (`QUIC_HANDSHAKE_TIMEOUT_SECS`), **10 seconds** around accepting the
+  control stream, and **10 seconds** around reading the `AUTH` line
+  (`AUTH_TIMEOUT_SECS` in `crates/front/src/tunnel/quic.rs`). The
+  handshake deadline is needed because
+  `pangolin_tun::transport_config`'s 30-second idle timeout resets on
+  every received packet: without it, a peer that keeps sending packets
+  without finishing the handshake could hold a slot indefinitely.
 
 - **Handshake slot cap (both listeners).** Each listener admits at
   most **64** connections into the pre-auth phase at once
@@ -170,8 +174,13 @@ holding a task, a socket or memory indefinitely:
   before `register_tun_session`, on success, refusal, timeout and
   panic alike. An established session holds no slot.
 
+All slots can be held by one peer: the cap is backpressure, not a
+per-peer limit, so a peer that stalls every slot delays new handshakes
+until a deadline frees one. Per-source limits and rate limiting on the
+tunnel port are separate concerns and not part of this bound.
+
 The cap is per listener, not process-wide: a stalled QUIC table does
-not delay WebSocket/TCP handshakes, and vice versa. The deadline and
+not delay WebSocket/TCP handshakes, and vice versa. The deadlines and
 the cap are constants rather than configuration keys — they bound
 unauthenticated work, not an operator's policy, and a misconfiguration
 would restore the defect.

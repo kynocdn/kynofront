@@ -1465,6 +1465,7 @@ async fn a_second_quic_tun_waits_for_a_handshake_slot() {
             cert_dir,
             stop,
             1,
+            Duration::from_secs(30),
             false,
         )
         .await;
@@ -1509,5 +1510,77 @@ async fn a_second_quic_tun_waits_for_a_handshake_slot() {
     .expect("the second tun did not authenticate after the slot was released");
 
     second.abort();
+    shutdown.cancel();
+}
+
+/// A QUIC handshake that never finishes is dropped at the handshake
+/// deadline and releases its slot (issue #471, R2).
+#[tokio::test]
+async fn a_stalled_quic_handshake_releases_its_slot_at_the_deadline() {
+    let (dir, app) = test_app().await;
+    seed_tun(&app, "office-quic-stalled", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let server_addr: std::net::SocketAddr = addr.parse().expect("socket addr");
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    let cert_dir = dir.path().join("certs");
+    tokio::spawn(async move {
+        let _ = quic::start_quic_server_with_bounds(
+            server,
+            listen.parse().expect("socket addr"),
+            cert_dir,
+            stop,
+            1,
+            Duration::from_millis(200),
+            false,
+        )
+        .await;
+    });
+    wait_until_udp_bound(&addr).await;
+
+    // A one-way UDP relay: the client's Initial packets reach the
+    // gateway, but the gateway's replies never reach the client, so
+    // the QUIC handshake stays pending.
+    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind the relay socket");
+    let relay_addr = relay.local_addr().expect("relay local addr");
+    let forwarder = tokio::spawn(async move {
+        let mut buf = [0u8; 2048];
+        while let Ok((n, _)) = relay.recv_from(&mut buf).await {
+            let _ = relay.send_to(&buf[..n], server_addr).await;
+        }
+    });
+
+    let pins = PinStore::open(dir.path().join("stalled.pins")).expect("open the pin store");
+    let stalled = tokio::spawn(async move {
+        let _ = QuicClientTransport::connect(relay_addr, "127.0.0.1", &pins).await;
+    });
+    // Give the Initial time to reach the gateway and occupy the only
+    // handshake slot.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // After the handshake deadline the slot returns, so a legitimate
+    // tun can authenticate.
+    let tun = tun_client(
+        dir.path(),
+        &addr,
+        "office-quic-stalled",
+        "the-right-token",
+        false,
+    );
+    let tun = tokio::spawn(async move { tun.connect_once().await });
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_for_session_count(&app, "office-quic-stalled", 1),
+    )
+    .await
+    .expect("the stalled handshake never released its slot");
+
+    tun.abort();
+    stalled.abort();
+    forwarder.abort();
     shutdown.cancel();
 }

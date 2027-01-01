@@ -40,7 +40,7 @@ use pangolin_tun::{
 
 use crate::App;
 use crate::runtime::{Service, ServiceContext};
-use crate::tunnel::authenticate;
+use crate::tunnel::{acquire_handshake_slot, authenticate};
 
 /// How long the gateway waits for the tun's `AUTH` control line.
 ///
@@ -48,6 +48,14 @@ use crate::tunnel::authenticate;
 /// QUIC connection) forever: the transport's keep-alive would keep it
 /// open indefinitely.
 const AUTH_TIMEOUT_SECS: u64 = 10;
+
+/// How long the QUIC handshake may take before the connection is dropped.
+///
+/// The transport's 30-second idle timeout is not a handshake deadline: quinn
+/// resets it on every authenticated packet, so a peer that keeps sending
+/// without finishing the handshake would otherwise hold a task and a
+/// handshake slot forever (issue #471).
+const QUIC_HANDSHAKE_TIMEOUT_SECS: u64 = 30;
 
 /// Bind the QUIC endpoint on a socket that asks for `SO_REUSEPORT`.
 ///
@@ -153,6 +161,7 @@ impl Service for QuicService {
             self.cert_dir.clone(),
             ctx.shutdown,
             crate::tunnel::MAX_CONCURRENT_HANDSHAKES,
+            std::time::Duration::from_secs(QUIC_HANDSHAKE_TIMEOUT_SECS),
             self.fatal_on_bind_failure,
         )
         .await
@@ -169,6 +178,7 @@ pub(crate) async fn start_quic_server_with_bounds(
     cert_dir: PathBuf,
     shutdown: tokio_util::sync::CancellationToken,
     max_concurrent_handshakes: usize,
+    handshake_timeout: std::time::Duration,
     fatal_on_bind_failure: bool,
 ) -> anyhow::Result<()> {
     let cert = match QuicCert::load_or_generate(&cert_dir) {
@@ -225,26 +235,18 @@ pub(crate) async fn start_quic_server_with_bounds(
         // Waiting for a slot is backpressure, not a refusal; the
         // shutdown branch stays polled while every slot is held
         // (issue #471, R5).
-        let handshake_slot = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => {
-                info!("tunnel: shutdown requested, stopping the QUIC accept loop");
-                return park_endpoint(endpoint);
-            }
-            slot = handshake_slots.clone().acquire_owned() => {
-                match slot {
-                    Ok(slot) => slot,
-                    // The semaphore is owned by this loop and never closed.
-                    Err(_) => return Ok(()),
-                }
-            }
+        let Some(handshake_slot) = acquire_handshake_slot(&handshake_slots, &shutdown).await else {
+            info!("tunnel: shutdown requested, stopping the QUIC accept loop");
+            park_endpoint(endpoint);
+            return Ok(());
         };
 
         let incoming = tokio::select! {
             biased;
             _ = shutdown.cancelled() => {
                 info!("tunnel: shutdown requested, stopping the QUIC accept loop");
-                return park_endpoint(endpoint);
+                park_endpoint(endpoint);
+                return Ok(());
             }
             incoming = endpoint.accept() => incoming,
         };
@@ -254,14 +256,20 @@ pub(crate) async fn start_quic_server_with_bounds(
         };
         let app = app.clone();
         tokio::spawn(async move {
-            match incoming.await {
-                Ok(connection) => {
+            match tokio::time::timeout(handshake_timeout, async move { incoming.await }).await {
+                Ok(Ok(connection)) => {
                     if let Err(e) = handle_quic_client(app, connection, handshake_slot).await {
                         warn!("tunnel: QUIC client error: {}", e);
                     }
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     warn!("tunnel: QUIC handshake failed: {}", e);
+                }
+                Err(_) => {
+                    warn!(
+                        "tunnel: QUIC handshake timed out after {}s",
+                        handshake_timeout.as_secs()
+                    );
                 }
             }
         });
@@ -273,9 +281,8 @@ pub(crate) async fn start_quic_server_with_bounds(
 /// The endpoint outlives the accept loop because the established QUIC
 /// sessions live on its UDP socket; the drain closes it in turn — see
 /// [`close_endpoint`].
-fn park_endpoint(endpoint: quinn::Endpoint) -> anyhow::Result<()> {
+fn park_endpoint(endpoint: quinn::Endpoint) {
     *ENDPOINT.lock().expect("the endpoint slot") = Some(endpoint);
-    Ok(())
 }
 
 /// Authenticate one QUIC connection and register it as the tun's

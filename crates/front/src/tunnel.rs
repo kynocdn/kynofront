@@ -441,10 +441,28 @@ const TCP_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
 
 /// How many connections may be in the pre-auth phase at once, per listener.
 ///
-/// A tun fleet reconnects in bursts, so the cap has to be far above the number
-/// of nodes a gateway serves; it exists to bound what an unauthenticated peer
-/// can make the process allocate (issue #471).
+/// A pre-auth handshake is one small read and one indexed token query, so a
+/// slot recycles in milliseconds: a fleet reconnecting after a restart waits
+/// in the accept backlog for a slot instead of being refused. The cap exists
+/// to bound what an unauthenticated peer can make the process allocate
+/// (issue #471).
 pub(crate) const MAX_CONCURRENT_HANDSHAKES: usize = 64;
+
+/// Wait for a handshake slot while polling the shutdown token.
+///
+/// Returns `None` when shutdown is requested (the semaphore is owned by the
+/// accept loop and never closed otherwise). Shared by both listeners so a
+/// full slot table cannot delay a handover (issue #471, R5).
+pub(crate) async fn acquire_handshake_slot(
+    handshake_slots: &Arc<tokio::sync::Semaphore>,
+    shutdown: &tokio_util::sync::CancellationToken,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => None,
+        slot = handshake_slots.clone().acquire_owned() => slot.ok(),
+    }
+}
 
 pub async fn start_tunnel_server(
     app: Arc<App>,
@@ -497,19 +515,9 @@ async fn start_tunnel_server_with_bounds(
         // Waiting for a slot is backpressure, not a refusal; the
         // shutdown branch stays polled while every slot is held
         // (issue #471, R5).
-        let handshake_slot = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => {
-                info!("tunnel: shutdown requested, stopping accept loop");
-                return Ok(());
-            }
-            slot = handshake_slots.clone().acquire_owned() => {
-                match slot {
-                    Ok(slot) => slot,
-                    // The semaphore is owned by this loop and never closed.
-                    Err(_) => return Ok(()),
-                }
-            }
+        let Some(handshake_slot) = acquire_handshake_slot(&handshake_slots, &shutdown).await else {
+            info!("tunnel: shutdown requested, stopping accept loop");
+            return Ok(());
         };
 
         let (tcp_stream, client_addr) = tokio::select! {
