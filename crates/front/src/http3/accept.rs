@@ -45,7 +45,9 @@ use tokio::task::JoinSet;
 
 use crate::cert_cache::ParsedCertCache;
 use crate::http3::quic::{SniResolver, bind_endpoint};
-use crate::http3::session::{H3Session, parse_content_length, request_header};
+use crate::http3::session::{
+    ContentLengthFault, H3Session, declared_content_length, request_header,
+};
 use crate::proxy::AppProxy;
 use crate::runtime::{Service, ServiceContext};
 
@@ -344,7 +346,7 @@ async fn serve_request(
     // cross into an HTTP/1.1 upstream with a framing the gateway and the
     // backend can read differently (issue #472).
     if let Some(reason) = malformed_framing(&request) {
-        refuse_framing(&mut stream, reason).await?;
+        refuse(&mut stream, reason).await?;
         return Ok(());
     }
 
@@ -354,7 +356,7 @@ async fn serve_request(
     // upstream that would answer with an HTTP/1.1 upgrade the client
     // cannot speak (issue #377, R9).
     if is_websocket_upgrade(&request) {
-        refuse_websocket(&mut stream).await?;
+        refuse(&mut stream, WEBSOCKET_REFUSAL).await?;
         return Ok(());
     }
 
@@ -404,29 +406,26 @@ fn is_websocket_upgrade(request: &http::Request<()>) -> bool {
 /// Only what can be decided from the headers alone: two identical
 /// `Content-Length` fields are not ambiguous and stay accepted, while
 /// a differing pair, an unparseable value or any `Transfer-Encoding`
-/// is refused before the request reaches pingora (issue #472). A
-/// declared length that disagrees with the DATA frames is a stream
-/// mismatch, not a header rule; see `docs/design/http3.md`
-/// §"The request body".
+/// is refused before the request reaches pingora (issue #472). The
+/// `Content-Length` scan is shared with the session's body decision
+/// through `declared_content_length`, so the edge and the session
+/// cannot disagree about which header sets are acceptable. A declared
+/// length that disagrees with the DATA frames is a stream mismatch,
+/// not a header rule; see `docs/design/http3.md` §"The request body".
+///
+/// The predicate covers the framing fields measured for issue #472
+/// and nothing else; other connection-specific fields are documented
+/// in the same section.
 fn malformed_framing(request: &http::Request<()>) -> Option<&'static str> {
     let headers = request.headers();
     if headers.contains_key(http::header::TRANSFER_ENCODING) {
         return Some(TRANSFER_ENCODING_REFUSAL);
     }
-    let mut declared: Option<u64> = None;
-    for value in headers.get_all(http::header::CONTENT_LENGTH) {
-        let Some(length) = parse_content_length(value) else {
-            return Some(INVALID_CONTENT_LENGTH_REFUSAL);
-        };
-        match declared {
-            None => declared = Some(length),
-            Some(previous) if previous != length => {
-                return Some(CONFLICTING_CONTENT_LENGTH_REFUSAL);
-            }
-            Some(_) => {}
-        }
+    match declared_content_length(headers) {
+        Ok(_) => None,
+        Err(ContentLengthFault::Invalid) => Some(INVALID_CONTENT_LENGTH_REFUSAL),
+        Err(ContentLengthFault::Conflicting) => Some(CONFLICTING_CONTENT_LENGTH_REFUSAL),
     }
-    None
 }
 
 /// The answer to conflicting `Content-Length` headers on HTTP/3.
@@ -434,8 +433,7 @@ const CONFLICTING_CONTENT_LENGTH_REFUSAL: &str =
     "Conflicting Content-Length headers on an HTTP/3 request.\n";
 
 /// The answer to a `Content-Length` that is not a decimal integer.
-const INVALID_CONTENT_LENGTH_REFUSAL: &str =
-    "Content-Length must be a non-negative decimal integer on an HTTP/3 request.\n";
+const INVALID_CONTENT_LENGTH_REFUSAL: &str = "Content-Length must be a non-negative decimal integer (ASCII digits only, no surrounding whitespace, fitting in 64 bits) on an HTTP/3 request.\n";
 
 /// The answer to a `Transfer-Encoding` header on HTTP/3.
 const TRANSFER_ENCODING_REFUSAL: &str =
@@ -445,33 +443,11 @@ const TRANSFER_ENCODING_REFUSAL: &str =
 const WEBSOCKET_REFUSAL: &str = "WebSocket over HTTP/3 (RFC 9220) is not supported by this gateway.\n\
      Use HTTP/1.1 or HTTP/2 for the WebSocket upgrade.\n";
 
-/// Refuse a WebSocket upgrade with a `400` and a body that says why.
-async fn refuse_websocket(stream: &mut crate::http3::session::H3Stream) -> anyhow::Result<()> {
-    let response = http::Response::builder()
-        .status(http::StatusCode::BAD_REQUEST)
-        .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(())
-        .map_err(|e| anyhow::anyhow!("the websocket refusal could not be built: {e}"))?;
-    stream
-        .send_response(response)
-        .await
-        .map_err(|e| anyhow::anyhow!("the websocket refusal could not be sent: {e}"))?;
-    stream
-        .send_data(Bytes::from_static(WEBSOCKET_REFUSAL.as_bytes()))
-        .await
-        .map_err(|e| anyhow::anyhow!("the websocket refusal could not be sent: {e}"))?;
-    stream
-        .finish()
-        .await
-        .map_err(|e| anyhow::anyhow!("the websocket refusal could not be finished: {e}"))?;
-    Ok(())
-}
-
-/// Refuse a request with malformed framing, in the same shape as the
-/// WebSocket refusal: a `400`, a `text/plain` body that names why,
-/// and the stream finished. The QUIC connection and its other streams
-/// are untouched (issue #472).
-async fn refuse_framing(
+/// Refuse a request the gateway will not forward: a `400`, a
+/// `text/plain; charset=utf-8` body that names why, and the stream
+/// finished. The QUIC connection and its other streams are untouched
+/// (issues #377, #472).
+async fn refuse(
     stream: &mut crate::http3::session::H3Stream,
     reason: &'static str,
 ) -> anyhow::Result<()> {
@@ -479,19 +455,19 @@ async fn refuse_framing(
         .status(http::StatusCode::BAD_REQUEST)
         .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(())
-        .map_err(|e| anyhow::anyhow!("the framing refusal could not be built: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the refusal could not be built: {e}"))?;
     stream
         .send_response(response)
         .await
-        .map_err(|e| anyhow::anyhow!("the framing refusal could not be sent: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the refusal could not be sent: {e}"))?;
     stream
         .send_data(Bytes::from_static(reason.as_bytes()))
         .await
-        .map_err(|e| anyhow::anyhow!("the framing refusal could not be sent: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the refusal could not be sent: {e}"))?;
     stream
         .finish()
         .await
-        .map_err(|e| anyhow::anyhow!("the framing refusal could not be finished: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the refusal could not be finished: {e}"))?;
     Ok(())
 }
 

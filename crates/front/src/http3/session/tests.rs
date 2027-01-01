@@ -171,8 +171,9 @@ fn duplicate_identical_zero_content_length_means_no_body() {
     assert!(!request_has_body(&header));
 }
 
-/// A differing `Content-Length` set decides by the method in either
-/// order: the first occurrence must not decide the body on its own
+/// The edge refuses conflicting lengths before a session exists, but
+/// the body decision itself still stays order-independent if called
+/// directly: the first occurrence must not decide the body on its own
 /// (issue #472, R4).
 #[test]
 fn conflicting_content_length_decisions_do_not_depend_on_order() {

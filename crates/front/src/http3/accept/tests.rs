@@ -39,10 +39,11 @@ fn transfer_encoding_is_refused() {
 }
 
 /// A `Content-Length` that is not a non-negative decimal integer is
-/// refused, whatever its spelling.
+/// refused, whatever its spelling — including surrounding whitespace
+/// and a numeral that overflows `u64`.
 #[test]
 fn invalid_content_length_values_are_refused() {
-    for value in ["abc", "-1", "1.5"] {
+    for value in ["abc", "-1", "1.5", " 5", "5 ", "18446744073709551616"] {
         let request = request_with_headers(&[("content-length", value)]);
         let reason =
             malformed_framing(&request).expect("an invalid Content-Length must be refused");

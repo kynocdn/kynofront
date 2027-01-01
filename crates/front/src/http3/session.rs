@@ -288,34 +288,59 @@ pub fn request_header(request: &http::Request<()>) -> Result<RequestHeader> {
 /// sent with. A `GET` without a `Content-Length` has no body — the
 /// same answer the HTTP/1.1 path gives it, so the upstream request
 /// is framed the same way on both paths.
+///
+/// Every `Content-Length` occurrence is read: a consistent value
+/// decides the body, while a set the edge would refuse falls back to
+/// the method, so the decision never depends on which occurrence came
+/// first (issue #472, R4).
 fn request_has_body(req: &RequestHeader) -> bool {
+    match declared_content_length(&req.headers) {
+        Ok(Some(length)) => length > 0,
+        Ok(None) | Err(_) => method_may_carry_a_body(&req.method),
+    }
+}
+
+/// Why a `Content-Length` header set could not be read as one length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContentLengthFault {
+    /// A value is not a non-negative decimal integer that fits in `u64`.
+    Invalid,
+    /// Two fields declare different lengths.
+    Conflicting,
+}
+
+/// Reconcile every `Content-Length` occurrence into one declared length.
+///
+/// This is the single scan shared by the edge predicate in
+/// `crate::http3::accept` and the body decision here, so the two cannot
+/// disagree about which header sets are acceptable (issue #472). No
+/// `Content-Length` yields `Ok(None)`; one consistent value (repeated
+/// or not) yields `Ok(Some(length))`; an unparseable or differing
+/// value yields the fault.
+pub(crate) fn declared_content_length(
+    headers: &http::HeaderMap,
+) -> Result<Option<u64>, ContentLengthFault> {
     let mut declared: Option<u64> = None;
-    let mut consistent = true;
-    for value in req.headers.get_all(http::header::CONTENT_LENGTH) {
+    for value in headers.get_all(http::header::CONTENT_LENGTH) {
         let Some(length) = parse_content_length(value) else {
-            consistent = false;
-            break;
+            return Err(ContentLengthFault::Invalid);
         };
         match declared {
             None => declared = Some(length),
             Some(previous) if previous != length => {
-                consistent = false;
-                break;
+                return Err(ContentLengthFault::Conflicting);
             }
             Some(_) => {}
         }
     }
-    if consistent && let Some(length) = declared {
-        return length > 0;
-    }
-    method_may_carry_a_body(&req.method)
+    Ok(declared)
 }
 
 /// Parse a `Content-Length` field as a non-negative decimal integer.
 ///
-/// Matches the edge predicate in `crate::http3::accept`: pure ASCII
-/// digits that fit in `u64`, with no sign, fraction or separator.
-pub(crate) fn parse_content_length(value: &http::HeaderValue) -> Option<u64> {
+/// Pure ASCII digits that fit in `u64`, with no sign, fraction,
+/// separator or surrounding whitespace.
+fn parse_content_length(value: &http::HeaderValue) -> Option<u64> {
     let bytes = value.as_bytes();
     if bytes.is_empty() || !bytes.iter().all(|byte| byte.is_ascii_digit()) {
         return None;
