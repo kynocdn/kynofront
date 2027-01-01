@@ -39,7 +39,7 @@
     front_acme_renew_threshold_days: "{{ lookup('env', 'FRONT_ACME__RENEW_THRESHOLD_DAYS') | default('14', true) }}"
     front_acme_renew_check_interval_hours: "{{ lookup('env', 'FRONT_ACME__RENEW_CHECK_INTERVAL_HOURS') | default('6', true) }}"
     front_acme_key_type: "{{ lookup('env', 'FRONT_ACME__KEY_TYPE') | default('ecdsa', true) }}"
-    front_log_level: "{{ lookup('env', 'FRONT_LOG__LEVEL') | default('info', true) }}"
+    front_log_level: "{{ lookup('env', 'FRONT_LOG__LEVEL') | default('warn', true) }}"
     front_log_file: "{{ lookup('env', 'FRONT_LOG__FILE') | default('', true) }}"
     front_log_access_log_recent: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_RECENT') | default('100', true) }}"
     front_log_access_log_capacity: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_CAPACITY') | default('1000', true) }}"
