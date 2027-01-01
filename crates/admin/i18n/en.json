@@ -1014,5 +1014,7 @@
   "tunnels.table.expires_label": "Expires:",
   "tunnels.table.last_seen_label": "Last seen:",
   "tunnels.table.sessions_label": "Sessions:",
+  "tunnels.table.toggle_token_aria": "Show or hide the token of {name}",
+  "tunnels.table.token_aria": "Token for {name}",
   "tunnels.table.token_label": "Token:"
 }

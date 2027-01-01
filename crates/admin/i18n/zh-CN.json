@@ -1014,5 +1014,7 @@
   "tunnels.table.expires_label": "到期时间：",
   "tunnels.table.last_seen_label": "最后出现：",
   "tunnels.table.sessions_label": "会话数：",
+  "tunnels.table.toggle_token_aria": "显示或隐藏节点 {name} 的令牌",
+  "tunnels.table.token_aria": "节点 {name} 的令牌",
   "tunnels.table.token_label": "令牌："
 }

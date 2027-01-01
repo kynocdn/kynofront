@@ -161,6 +161,10 @@ async fn the_list_page_masks_the_tunnel_token_in_both_layouts() {
             "the {layout} input opts out of the password manager: {input}"
         );
         assert!(
+            input.contains(r#"aria-label="Token for office""#),
+            "the {layout} input names its node for assistive technology: {input}"
+        );
+        assert!(
             !input.contains(r#"name="#),
             "the {layout} cell is not a form field: {input}"
         );
@@ -168,6 +172,10 @@ async fn the_list_page_masks_the_tunnel_token_in_both_layouts() {
         assert!(
             eye.contains(&format!(r#"data-toggle-password="{id}""#)),
             "the {layout} eye reveals its own field: {eye}"
+        );
+        assert!(
+            eye.contains(r#"aria-label="Show or hide the token of office""#),
+            "the {layout} eye names its node for assistive technology: {eye}"
         );
     }
 
@@ -308,6 +316,38 @@ async fn an_untouched_stale_edit_does_not_revert_a_rotated_token() {
         auth_state(&app, "office", "T1").await,
         TunAuthState::TokenMismatch,
         "the old token must not be written back"
+    );
+}
+
+/// A submission without the rendered marker has nothing to compare
+/// against, so a non-empty posted token still rotates the node — a
+/// hand-written form post or an older client keeps working
+/// (issue #481, R3).
+#[tokio::test]
+async fn an_edit_without_the_rendered_marker_still_rotates_the_token() {
+    let (_dir, app) = make_test_app();
+    store_tun(&app, "office", Some("T1")).await;
+
+    let resp = handle_update(
+        &app,
+        Some("office".into()),
+        b"enabled=1&token=T2",
+        "csrf",
+        Lang::En,
+    )
+    .await
+    .expect("the update is handled");
+    assert_eq!(resp.status().as_u16(), 302, "the save redirects");
+
+    assert_eq!(
+        auth_state(&app, "office", "T2").await,
+        TunAuthState::Authenticated,
+        "the posted token replaces the stored one"
+    );
+    assert_eq!(
+        auth_state(&app, "office", "T1").await,
+        TunAuthState::TokenMismatch,
+        "the old token no longer authenticates"
     );
 }
 
