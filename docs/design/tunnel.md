@@ -1166,8 +1166,7 @@ plaintext upgrade onto the socket). A token believed to have been read
 is rotated by editing the row and reloading; an unexpected session is
 visible on the `/tun` page, which lists every session with the address
 the gateway saw it come from. The token is the one property that
-changes — see the closing paragraph — while the leg itself is never
-encrypted and that change does not encrypt it.
+changes; see the closing paragraph.
 
 **The fallback is chosen when QUIC cannot be reached, so a network that
 blocks UDP lands on the unencrypted leg.** `quic_failure_falls_back`
