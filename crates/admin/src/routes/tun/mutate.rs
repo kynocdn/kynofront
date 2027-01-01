@@ -188,12 +188,19 @@ pub async fn handle_update(
         Err(e) => return render_edit_page_with_error(&name, &e, csrf, lang),
     };
 
+    let rendered_token = params.get("token_rendered").map(String::as_str);
     if let Some(new_token) = parsed.token {
-        tun.token = Some(new_token);
-        // The stored digest belongs to the *old* token: `upsert_tun`
-        // prefers it over the cleartext one, so it has to be dropped
-        // for the rotation to take effect.
-        tun.token_hash = None;
+        // The field still carries what the page rendered: the operator
+        // did not touch it, so a token rotated elsewhere since the page
+        // was rendered stands.
+        let untouched = rendered_token.is_some_and(|rendered| new_token == rendered);
+        if !untouched {
+            tun.token = Some(new_token);
+            // The stored digest belongs to the *old* token: `upsert_tun`
+            // prefers it over the cleartext one, so it has to be dropped
+            // for the rotation to take effect.
+            tun.token_hash = None;
+        }
     }
     tun.expires_at = parsed.expires_at;
     tun.enabled = parsed.enabled;
