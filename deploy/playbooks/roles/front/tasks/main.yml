@@ -35,8 +35,10 @@
   when: "'kynofront' not in (ansible_facts.getent_passwd | default({}))"
 
 # The `file` module enforces the declared mode on an existing directory,
-# so each directory is only created when it is absent: an operator's
-# existing mode is never tightened (issue #482).
+# so each directory is created with its 0750 mode only when it is absent:
+# an operator's existing mode is never tightened (issue #482). Ownership
+# is still repaired on every run by the tasks without a `mode`, which
+# leave an existing directory's mode alone.
 - name: Check if workdir exists
   ansible.builtin.stat:
     path: /usr/local/kynofront
@@ -51,6 +53,14 @@
     group: kynofront
     mode: 0750
   when: not front_workdir_stat.stat.exists
+
+- name: Ensure workdir owner and group
+  become: true
+  file:
+    path: /usr/local/kynofront
+    state: directory
+    owner: kynofront
+    group: kynofront
 
 - name: Check if data directory exists
   ansible.builtin.stat:
@@ -67,6 +77,14 @@
     mode: 0750
   when: not front_data_dir_stat.stat.exists
 
+- name: Ensure data directory owner and group
+  become: true
+  file:
+    path: /usr/local/kynofront/data
+    state: directory
+    owner: kynofront
+    group: kynofront
+
 - name: Check if certs directory exists
   ansible.builtin.stat:
     path: /usr/local/kynofront/certs
@@ -81,6 +99,14 @@
     group: kynofront
     mode: 0750
   when: not front_certs_dir_stat.stat.exists
+
+- name: Ensure certs directory owner and group
+  become: true
+  file:
+    path: /usr/local/kynofront/certs
+    state: directory
+    owner: kynofront
+    group: kynofront
 
 - name: Backup existing front binary to .bak
   ansible.builtin.include_tasks: ../../common/tasks/backup-rolling-binary.yml

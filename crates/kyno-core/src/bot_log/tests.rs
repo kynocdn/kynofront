@@ -1512,8 +1512,8 @@ fn mode_of(path: &std::path::Path) -> u32 {
         & 0o777
 }
 
-/// The dev fixture creates a missing bot-log directory with mode 0750
-/// (issue #482, R4).
+/// The dev fixture creates a missing bot-log directory with mode 0750 and
+/// new log files 0600 (issue #482, R1/R4).
 #[cfg(unix)]
 #[test]
 fn write_dev_fixture_creates_the_log_directory_0750() {
@@ -1526,5 +1526,10 @@ fn write_dev_fixture_creates_the_log_directory_0750() {
         mode_of(&missing),
         0o750,
         "a new bot-log directory is born 0750"
+    );
+    assert_eq!(
+        mode_of(&file_path_for(&missing, today)),
+        0o600,
+        "a new bot-log file is born 0600"
     );
 }

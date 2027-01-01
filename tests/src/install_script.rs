@@ -1335,6 +1335,11 @@ fn install_script_creates_the_runtime_directories() {
         0o750,
         "the install directory must be created 0750"
     );
+    assert_eq!(
+        mode_of(&sandbox.install_dir.join("logs")),
+        0o750,
+        "the logs parent directory must be created 0750"
+    );
     for directory in ["certs", "logs/bots", "logs/referers", "logs/access"] {
         let path = sandbox.install_dir.join(directory);
         assert!(path.is_dir(), "the installer must create {directory}");

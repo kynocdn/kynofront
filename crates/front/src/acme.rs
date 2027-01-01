@@ -31,6 +31,7 @@ use instant_acme::{
     Account, AccountCredentials, AuthorizationHandle, AuthorizationState, AuthorizationStatus,
     Challenge, ChallengeStatus, ChallengeType, Identifier, NewOrder, OrderStatus,
 };
+use kyno_core::create_dir_0750_async;
 use tokio::io::AsyncWriteExt;
 use tokio::time::sleep;
 
@@ -515,21 +516,11 @@ async fn write_file_0600(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     }
     let mut file = options.open(path).await?;
     file.write_all(content.as_ref()).await?;
+    // `write_all` only queues the blocking write on the file handle's worker;
+    // the flush waits for it to finish before the handle drops and closes the
+    // file (tokio's `File` does not wait on drop).
+    file.flush().await?;
     Ok(())
-}
-
-/// Create a directory tree with mode `0750` (issue #482).
-///
-/// The mode rides on the creating call; an existing directory keeps its
-/// mode (`recursive(true)` is a no-op for it).
-async fn create_dir_0750(path: &Path) -> std::io::Result<()> {
-    let mut builder = tokio::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        builder.mode(0o750);
-    }
-    builder.create(path).await
 }
 
 /// What the authorization/challenge setup step should do.
@@ -701,7 +692,7 @@ impl AcmeClient {
                 let (account, cred) = Account::builder()?
                     .create(&new_account, acme_directory.to_string(), None)
                     .await?;
-                create_dir_0750(&cert_dir).await?;
+                create_dir_0750_async(&cert_dir).await?;
                 let cred_json = serde_json::to_string_pretty(&cred)?;
                 write_file_0600(&cert_dir.join(ACCOUNT_KEY_FILE), cred_json.as_bytes()).await?;
                 log::info!("ACME: account registered, credentials saved");
@@ -760,7 +751,7 @@ impl AcmeClient {
                 let (account, cred) = Account::builder_with_http(http)
                     .create(&new_account, acme_directory.to_string(), None)
                     .await?;
-                create_dir_0750(&cert_dir).await?;
+                create_dir_0750_async(&cert_dir).await?;
                 let cred_json = serde_json::to_string_pretty(&cred)?;
                 write_file_0600(&cert_dir.join(ACCOUNT_KEY_FILE), cred_json.as_bytes()).await?;
                 log::info!("ACME: account registered, credentials saved");
@@ -1109,7 +1100,7 @@ impl AcmeClient {
     }
     async fn write_challenge(&self, identifier: &str, token: &str, key_auth: &str) -> Result<()> {
         let challenge_dir = self.cert_dir.join(".well-known/acme-challenge");
-        create_dir_0750(&challenge_dir).await?;
+        create_dir_0750_async(&challenge_dir).await?;
         let path = challenge_dir.join(token);
         tokio::fs::write(&path, key_auth).await?;
         log::debug!("ACME challenge written to {}", path.display());
@@ -1212,7 +1203,7 @@ impl AcmeClient {
     async fn write_persist_record(&self, identifier: &str, account_uri: &str, value: &str) {
         let path = self.persist_record_path(identifier);
         if let Some(parent) = path.parent() {
-            let _ = create_dir_0750(parent).await;
+            let _ = create_dir_0750_async(parent).await;
         }
         let record = serde_json::json!({
             "identifier": identifier,

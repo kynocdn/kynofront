@@ -576,13 +576,16 @@ install_config() {
 }
 
 # Create a directory with mode 0750 when it does not exist yet; an
-# existing one keeps its mode (issue #482). The umask applies only to
-# the mkdir in the subshell.
+# existing one keeps its mode (issue #482). The umask is set inside a
+# subshell so every directory `mkdir -p` creates — including intermediate
+# parents — is born 0750; `mkdir -m` would only mode the leaf.
 install_state_dir() {
     if [ -d "$1" ]; then
         return 0
     fi
-    ( umask 027 && mkdir -p "$1" )
+    if ! ( umask 027 && mkdir -p "$1" ); then
+        die "could not create state directory $1"
+    fi
 }
 
 log "Installing into $install_dir"

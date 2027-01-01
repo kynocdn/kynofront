@@ -235,17 +235,9 @@ fn main() -> anyhow::Result<()> {
 /// Ensure the certificate directory exists.
 ///
 /// A directory created here is born `0750`; an existing one keeps its mode
-/// (issue #482). The mode rides on `DirBuilder`, so no separate `chmod` can
-/// tighten a directory the operator already has.
+/// (issue #482).
 fn ensure_cert_dir(cert_dir: &std::path::Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o750);
-    }
-    builder.create(cert_dir)
+    kyno_core::create_dir_0750(cert_dir)
 }
 
 /// Run one generation of the gateway.

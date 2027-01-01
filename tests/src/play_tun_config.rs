@@ -24,12 +24,14 @@ use crate::common::{read_repo_file, repo_root};
 /// The two pre-flight tasks come first on purpose: with the upload
 /// skipped, a host without a `tun.yml` has to fail before anything
 /// on it is touched.
-const TUN_ROLE_TASKS: [&str; 10] = [
+const TUN_ROLE_TASKS: [&str; 12] = [
     "Check the remote tun.yml exists (PLAY_TUN_CONFIG=skip)",
     "Fail when skipping the upload on a host without tun.yml",
     "Check if kynofront user exists",
     "Create kynofront user (only if absent)",
+    "Check if workdir exists",
     "Create workdir",
+    "Ensure workdir owner and group",
     "Backup existing tun binary to .bak",
     "Upload tun binary",
     "Upload tun config",

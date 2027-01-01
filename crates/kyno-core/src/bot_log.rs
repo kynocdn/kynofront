@@ -40,6 +40,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::bot::{BotCategory, BotCategoryStyle, BotIdentity};
+use crate::create_dir_0750;
 use crate::jsonl::JsonlWriter;
 
 /// JSONL row for a single bot request.
@@ -1374,14 +1375,7 @@ fn fixture_day(date: NaiveDate, age: usize) -> Vec<BotLogEntry> {
 pub fn write_dev_fixture(dir: &Path, today: NaiveDate, force: bool) -> std::io::Result<usize> {
     // Create the directory tree with mode 0750 (issue #482); an existing
     // directory keeps its mode.
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o750);
-    }
-    builder.create(dir)?;
+    create_dir_0750(dir)?;
     for age in 0..DEV_FIXTURE_DAYS {
         let date = today - chrono::Duration::days(age as i64);
         let path = file_path_for(dir, date);
@@ -1421,7 +1415,17 @@ pub fn write_dev_fixture(dir: &Path, today: NaiveDate, force: bool) -> std::io::
             body.push_str(&line);
             body.push('\n');
         }
-        std::fs::write(path, body)?;
+        // A newly created bot-log file is born 0600; an existing one
+        // keeps its mode (issue #482).
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        std::io::Write::write_all(&mut file, body.as_bytes())?;
     }
     Ok(DEV_FIXTURE_DAYS)
 }

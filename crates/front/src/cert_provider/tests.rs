@@ -500,3 +500,49 @@ async fn install_blob_leaves_an_existing_cert_directory_mode_alone() {
         "an existing certificate directory keeps its mode"
     );
 }
+
+/// A stale temp file from a pre-upgrade crashed install keeps its old wide
+/// mode; the next install creates a fresh temp path, so the new blob is born
+/// 0600 (issue #482, R1/R5).
+#[cfg(unix)]
+#[tokio::test]
+async fn install_blob_does_not_inherit_a_stale_temp_files_mode() {
+    let (app, _dir) = gateway().await;
+    let cert_dir = app.cert_manager.cert_dir.clone();
+    tokio::fs::create_dir_all(&cert_dir)
+        .await
+        .expect("create the cert dir");
+    let stale = cert_dir.join(".example.com.tmp");
+    tokio::fs::write(&stale, "stale temporary blob")
+        .await
+        .expect("seed the stale temp");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod the stale temp");
+    }
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+    install_blob(
+        &app,
+        &parsed_certs,
+        "example.com",
+        &blob(&["example.com"], false),
+    )
+    .await
+    .expect("the certificate is installed");
+    assert_eq!(
+        mode_of(&cert_dir.join("example.com")),
+        0o600,
+        "a new certificate blob is born 0600 even with a stale temp file present"
+    );
+    assert_eq!(
+        mode_of(&stale),
+        0o644,
+        "the pre-existing stale temp keeps its mode"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&stale).expect("read the stale temp"),
+        "stale temporary blob",
+        "the pre-existing stale temp is not overwritten"
+    );
+}

@@ -55,6 +55,8 @@ use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 
+use crate::create_dir_0750_async;
+
 /// JSONL writer — one background task per side channel.
 ///
 /// `T` is the row type: [`BotLogEntry`](crate::bot_log::BotLogEntry),
@@ -454,23 +456,9 @@ async fn ensure_dir(dir: &Path) -> std::io::Result<()> {
             std::io::ErrorKind::AlreadyExists,
             format!("{} exists but is not a directory", dir.display()),
         )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create_dir_0750(dir).await,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create_dir_0750_async(dir).await,
         Err(e) => Err(e),
     }
-}
-
-/// Create a directory tree with mode `0750` (issue #482).
-///
-/// The mode rides on the creating call; a directory that already exists
-/// keeps its mode (`recursive(true)` is a no-op for it).
-async fn create_dir_0750(dir: &Path) -> std::io::Result<()> {
-    let mut builder = tokio::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        builder.mode(0o750);
-    }
-    builder.create(dir).await
 }
 
 #[cfg(test)]
