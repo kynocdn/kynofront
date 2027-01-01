@@ -288,16 +288,64 @@ pub fn request_header(request: &http::Request<()>) -> Result<RequestHeader> {
 /// sent with. A `GET` without a `Content-Length` has no body — the
 /// same answer the HTTP/1.1 path gives it, so the upstream request
 /// is framed the same way on both paths.
+///
+/// Every `Content-Length` occurrence is read: a consistent value
+/// decides the body, while a set the edge would refuse falls back to
+/// the method, so the decision never depends on which occurrence came
+/// first (issue #472, R4).
 fn request_has_body(req: &RequestHeader) -> bool {
-    if let Some(len) = req
-        .headers
-        .get(http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-    {
-        return len > 0;
+    match declared_content_length(&req.headers) {
+        Ok(Some(length)) => length > 0,
+        Ok(None) | Err(_) => method_may_carry_a_body(&req.method),
     }
-    method_may_carry_a_body(&req.method)
+}
+
+/// Why a `Content-Length` header set could not be read as one length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContentLengthFault {
+    /// A value is not a non-negative decimal integer that fits in `u64`.
+    Invalid,
+    /// Two fields declare different lengths.
+    Conflicting,
+}
+
+/// Reconcile every `Content-Length` occurrence into one declared length.
+///
+/// This is the single scan shared by the edge predicate in
+/// `crate::http3::accept` and the body decision here, so the two cannot
+/// disagree about which header sets are acceptable (issue #472). No
+/// `Content-Length` yields `Ok(None)`; one consistent value (repeated
+/// or not) yields `Ok(Some(length))`; an unparseable or differing
+/// value yields the fault.
+pub(crate) fn declared_content_length(
+    headers: &http::HeaderMap,
+) -> Result<Option<u64>, ContentLengthFault> {
+    let mut declared: Option<u64> = None;
+    for value in headers.get_all(http::header::CONTENT_LENGTH) {
+        let Some(length) = parse_content_length(value) else {
+            return Err(ContentLengthFault::Invalid);
+        };
+        match declared {
+            None => declared = Some(length),
+            Some(previous) if previous != length => {
+                return Err(ContentLengthFault::Conflicting);
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(declared)
+}
+
+/// Parse a `Content-Length` field as a non-negative decimal integer.
+///
+/// Pure ASCII digits that fit in `u64`, with no sign, fraction,
+/// separator or surrounding whitespace.
+fn parse_content_length(value: &http::HeaderValue) -> Option<u64> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || !bytes.iter().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()?.parse::<u64>().ok()
 }
 
 /// The methods whose requests may carry a body.

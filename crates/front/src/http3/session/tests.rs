@@ -132,3 +132,70 @@ fn a_request_with_a_content_length_has_a_body() {
 
     assert!(request_has_body(&header));
 }
+
+/// Duplicate identical `Content-Length` headers agree on one length: a
+/// non-zero length means the request carries a body, whichever
+/// occurrence is read (issue #472, R4).
+#[test]
+fn duplicate_identical_content_length_headers_mean_a_body() {
+    let request = http::Request::builder()
+        .method("POST")
+        .uri("https://app.example.com/upload")
+        .header("content-length", "5")
+        .header("content-length", "5")
+        .body(())
+        .expect("the request builds");
+    let header = request_header(&request).expect("the request converts");
+
+    assert_eq!(
+        header.headers.get_all("content-length").iter().count(),
+        2,
+        "both Content-Length occurrences are carried over"
+    );
+    assert!(request_has_body(&header));
+}
+
+/// Duplicate identical zero lengths mean no body — the same decision
+/// from either occurrence.
+#[test]
+fn duplicate_identical_zero_content_length_means_no_body() {
+    let request = http::Request::builder()
+        .method("POST")
+        .uri("https://app.example.com/upload")
+        .header("content-length", "0")
+        .header("content-length", "0")
+        .body(())
+        .expect("the request builds");
+    let header = request_header(&request).expect("the request converts");
+
+    assert!(!request_has_body(&header));
+}
+
+/// The edge refuses conflicting lengths before a session exists, but
+/// the body decision itself still stays order-independent if called
+/// directly: the first occurrence must not decide the body on its own
+/// (issue #472, R4).
+#[test]
+fn conflicting_content_length_decisions_do_not_depend_on_order() {
+    for values in [["0", "5"], ["5", "0"]] {
+        let post = http::Request::builder()
+            .method("POST")
+            .uri("https://app.example.com/upload")
+            .header("content-length", values[0])
+            .header("content-length", values[1])
+            .body(())
+            .expect("the request builds");
+        let post = request_header(&post).expect("the request converts");
+        assert!(request_has_body(&post), "POST order {values:?}");
+
+        let get = http::Request::builder()
+            .method("GET")
+            .uri("https://app.example.com/")
+            .header("content-length", values[0])
+            .header("content-length", values[1])
+            .body(())
+            .expect("the request builds");
+        let get = request_header(&get).expect("the request converts");
+        assert!(!request_has_body(&get), "GET order {values:?}");
+    }
+}
