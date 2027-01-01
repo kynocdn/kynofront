@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use kyno_core::proxy::strip_hop_by_hop_headers;
 use pangolin_tun::{
-    bearer_token, compute_ws_accept, decode_connect, decode_connect_reply, encode_connect,
-    encode_connect_reply, generate_ws_key,
+    compute_ws_accept, decode_connect, decode_connect_reply, encode_connect, encode_connect_reply,
+    generate_ws_key,
 };
 
 use tokio::io::AsyncReadExt;
@@ -88,26 +88,6 @@ fn hop_by_hop_headers_are_stripped() {
     assert!(!keys.contains(&"Trailer"));
     assert!(!keys.contains(&"Transfer-Encoding"));
     assert!(!keys.contains(&"Upgrade"));
-}
-
-/// Bearer token extraction (Authorization: Bearer <token>).
-#[test]
-fn bearer_token_parsing() {
-    assert_eq!(
-        bearer_token(Some("Bearer secret")).as_deref(),
-        Some("secret")
-    );
-    assert_eq!(
-        bearer_token(Some("bearer secret")).as_deref(),
-        Some("secret")
-    );
-    assert_eq!(
-        bearer_token(Some("Bearer  spaced ")).as_deref(),
-        Some("spaced")
-    );
-    assert_eq!(bearer_token(Some("Basic xyz")), None);
-    assert_eq!(bearer_token(None), None);
-    assert_eq!(bearer_token(Some("Bearer ")), None);
 }
 
 /// Sec-WebSocket-Accept computation (RFC 6455 §1.3).

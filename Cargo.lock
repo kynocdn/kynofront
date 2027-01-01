@@ -1333,7 +1333,7 @@ dependencies = [
  "h3",
  "h3-quinn",
  "hickory-resolver",
- "hmac",
+ "hmac 0.13.0",
  "http",
  "http-body",
  "http-body-util",
@@ -1722,6 +1722,15 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -2693,15 +2702,16 @@ dependencies = [
 
 [[package]]
 name = "pangolin-tun"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b76964c0ac24b3d19631737316c67288622a195cbbc6673fef02e422f7474ad7"
+checksum = "b87da74915fd1e51a122d8cc420e199a9dcebb9f5d5bcd3677d8fea5416719f2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "fastwebsockets",
  "futures-util",
  "gethostname",
+ "hmac 0.12.1",
  "log",
  "parking_lot 0.12.5",
  "quinn",

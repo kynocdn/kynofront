@@ -9,9 +9,10 @@
 //! This is intentionally simpler than the originally-proposed
 //! `domainIndex + wildcardList` design (over-engineered, removed).
 //!
-//! v2: the in-memory `token` index is gone. WS auth is now a single
-//! `auth_tun(name, token)` SQL query against the `tun` table, so there
-//! is no need to mirror tokens into memory on startup.
+//! v2: the in-memory `token` index is gone. Tunnel auth is a lookup
+//! against the `tun` table plus proof verification
+//! (`db::tun_auth_state`, issue #486), so there is no need to mirror
+//! tokens into memory on startup.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;

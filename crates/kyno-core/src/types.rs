@@ -363,24 +363,21 @@ impl Domain {
 
 /// Tun node (tun table). name is the primary key.
 ///
-/// v2: `token` is now a column on `tun` itself. Auth model is
-/// "the WS query presents (name, token); a single SELECT confirms
-/// both match an enabled, non-expired row." Auto-register on first
-/// sight is the default for any new (name, token) pair.
+/// Auth model: the node presents a proof of possession over a fresh
+/// `(ts, nonce)` pair, the gateway looks the row up by name and
+/// verifies the proof against `token` (issue #486). There is no
+/// auto-registration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tun {
     pub name: String,
-    /// The auth credential this tun presents in the WS query string.
-    /// `None` until the tun has been seen at least once or an admin
-    /// has provisioned the row via the admin API.
-    ///
-    /// V3: this is now the legacy cleartext column. The on-disk
-    /// source of truth is `token_hash` (sha256 hex); this field
-    /// is kept populated for UI display + downgrade safety.
+    /// The node's long-lived secret, kept in cleartext so the handshake
+    /// can verify the proof of possession against it (issue #481,
+    /// #486). `None` until the row has been provisioned.
     pub token: Option<String>,
     /// sha256(token) hex (lowercase, 64 chars). Populated by
-    /// `db::upsert_tun` whenever a token is set. Compared by
-    /// `db::auth_tun` against the sha256 of the inbound bearer.
+    /// `db::upsert_tun` whenever a token is set and kept for the V3
+    /// schema contract (a pre-#486 binary reads it); the handshake no
+    /// longer compares it.
     #[serde(default)]
     pub token_hash: Option<String>,
     pub enabled: bool,
@@ -390,7 +387,8 @@ pub struct Tun {
     /// Per-tun token expiry. `None` = never expires.
     pub expires_at: Option<DateTime<Utc>>,
     /// The gateway's own wording of the last refused connection
-    /// (V18, issue #285). Never carries the token or its sha256.
+    /// (V18, issue #285). Never carries the token, the proof, the
+    /// nonce or a digest (issue #486).
     #[serde(default)]
     pub last_error: Option<String>,
     /// One of [`TunErrorKind`]'s spellings; `None` when the tun has
@@ -415,12 +413,13 @@ pub struct Tun {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TunErrorKind {
-    /// The name exists, but the presented token's sha256 is not the
-    /// stored `token_hash`.
+    /// The name exists, but the presented proof of possession does not
+    /// verify against the stored `token` (or is stale, replayed or
+    /// missing).
     TokenMismatch,
-    /// The token matched, but `expires_at` is in the past.
+    /// The proof verified, but `expires_at` is in the past.
     Expired,
-    /// The token matched, but the row is `enabled = 0`.
+    /// The proof verified, but the row is `enabled = 0`.
     Disabled,
     /// The tun speaks a protocol version the gateway does not.
     ProtocolVersion,

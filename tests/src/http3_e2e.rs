@@ -494,13 +494,10 @@ async fn real_e2e_http3_request_through_tunnel() {
 /// Insert a tun row.
 fn seed_tun(conn: &Connection, name: &str) {
     let now = Utc::now().to_rfc3339();
-    // The bearer is stored as a hash: the tunnel hashes the inbound
-    // token and matches against the hash.
-    let hash = kyno_core::db::sha256_hex("test-token");
     conn.execute(
-        "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at, expires_at)
-         VALUES (?1, 'test-token', ?2, 1, 0, ?3, ?3, NULL)",
-        rusqlite::params![name, hash, now],
+        "INSERT INTO tun (name, token, enabled, online, registered_at, last_seen_at, expires_at)
+         VALUES (?1, 'test-token', 1, 0, ?2, ?2, NULL)",
+        rusqlite::params![name, now],
     )
     .expect("insert tun");
 }

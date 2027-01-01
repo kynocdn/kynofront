@@ -199,8 +199,8 @@ Bot 日志只包含**已验证的机器人**，涵盖搜索引擎爬虫和其他
 - 网关往隧道里写 `CONNECT <host>:<port>`，tun 回 `OK` 或 `ERR <原因>`，然后两边开始原样转发字节；
 - 两条传输：**QUIC**（主用）和 **WebSocket/TCP**（回退）。`transport: auto`（默认）先试 QUIC，握手超时 5 秒就退回 WebSocket/TCP，并且 10 分钟内不再探测 QUIC；
 - QUIC 用网关自己生成的自签证书，**首次连接信任**（trust on first use）：指纹存在 `tun.yml` 旁边按网关命名的 pin 文件里（`tun.<name>.<address>-<hash>.pins`，一个网关一个），两端都会在日志里打印指纹方便比对；
-- **WebSocket/TCP 回退不加密**，隧道客户端的 bearer token 会以明文传输。如果需要避免回退至未加密的传输，将 `transport` 设为 `quic`；
-- 认证是 `(name, token)`：握手时把 token 哈希成 **SHA-256 摘要**，一条 SQL 比对（`SELECT enabled, expires_at FROM tun WHERE name = ? AND token_hash = ?`）。没有匹配行就是 `401`，被禁用是 `403`；
+- **WebSocket/TCP 回退不加密**，握手的持有证明（proof of possession）、时间戳和随机数会以明文传输（token 本身不上线）；抓到的证明只能在 ±60 秒新鲜窗口内、且未被网关重放缓存拒绝前使用。如果需要避免回退至未加密的传输，将 `transport` 设为 `quic`；
+- 认证是**持有证明**（proof of possession）：握手时 tun 用 token 对 `ts` 和 `nonce` 计算 HMAC-SHA256 证明，网关按名称查到节点后读取明文 `tun.token` 并用常量时间校验（`verify_proof`），再检查 ±60 秒新鲜窗口和进程内 nonce 重放缓存（容量 4096，只在证明校验通过后记录）。证明错误、过期、重放或缺失都是 `401`（记为 `token_mismatch`），被禁用是 `403`；存储的 token 为空时拒绝所有证明；
 - **一个 tun 进程可以同时连多个网关**：`tun.yml` 的 `gateways` 列表一项一个网关，每个网关一条独立会话 —— 一个网关断了只影响它自己那一条会话，其余的照常转发。节点的身份是 `(server, name)` 这一对，所以同一个 `name` 在不同网关上不冲突。
 
 **你在管理界面里能看见什么：** `/certs` 页面看证书状态和失败原因，可以手工上传证书和重试；`/tun` 页面管隧道节点和它们的 `(name, token)` 行。

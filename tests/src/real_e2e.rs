@@ -174,16 +174,12 @@ fn seed_tun_with_token(
     expires_at: Option<&str>,
 ) {
     let now = Utc::now().to_rfc3339();
-    // V3 (issue #39): `tun.token` is no longer the comparison
-    // value — `tun.token_hash = sha256(token)` is. The WS server
-    // hashes the inbound bearer and matches against the hash.
-    // Compute it here so the test exercises the same path as
-    // production — `db::sha256_hex` is that path.
-    let hash = db::sha256_hex(token);
+    // The handshake verifies a proof of possession against the
+    // cleartext `tun.token` (issue #486).
     conn.execute(
-        "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5, ?6)",
-        rusqlite::params![name, token, hash, enabled as i32, now, expires_at],
+        "INSERT INTO tun (name, token, enabled, online, registered_at, last_seen_at, expires_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?4, ?5)",
+        rusqlite::params![name, token, enabled as i32, now, expires_at],
     )
     .expect("insert tun");
 }
@@ -2024,7 +2020,7 @@ async fn real_e2e_the_operator_can_disconnect_the_active_session() {
 /// Auth rejection: `kyno-tun` connecting with an expired token.
 /// The gateway refuses the session: it never logs the "tun office
 /// connected" line (the server-side log line emitted only after
-/// `validate_token` passes) and it says why in its own log.
+/// `validate_proof` passes) and it says why in its own log.
 ///
 /// How the tun *reports* that refusal is the crate's behaviour and is
 /// asserted by `pangolin-tun`'s own suite; what this repository owns
@@ -2058,7 +2054,7 @@ async fn real_e2e_tunnel_token_rejected() {
     .await;
     // Having refused it, the gateway must not have accepted it
     // either: "tun office connected" is logged only after
-    // `validate_token` passes. Checked *after* the refusal so the
+    // `validate_proof` passes. Checked *after* the refusal so the
     // snapshot is not racing the capture task.
     let front_log = front.log_string();
     assert!(

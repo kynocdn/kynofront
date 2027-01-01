@@ -112,9 +112,8 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 
 /// Insert a tun row with a known token. Mirrors `seed_tun` in
 /// `real_e2e.rs` but kept inline so this module doesn't have to
-/// depend on the tunnel test's seeders. The token is `sha256`'d
-/// at insert time — that matches what `tun::auth_tun` expects
-/// (v3 hash-based lookup).
+/// depend on the tunnel test's seeders. The handshake verifies a
+/// proof of possession against the cleartext token (issue #486).
 fn seed_tun(conn: &Connection, name: &str) {
     use kyno_core::db::upsert_tun;
     use kyno_core::types::Tun;

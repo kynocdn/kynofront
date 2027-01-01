@@ -14,8 +14,9 @@
 //!   stream per request. Encrypted by default. The tun authenticates
 //!   on a control stream right after the handshake.
 //! * **WebSocket over TCP** (fallback) — the pre-#153 transport, kept
-//!   for networks where UDP is blocked. The token and the protocol
-//!   version ride in the WebSocket upgrade request.
+//!   for networks where UDP is blocked. The proof of possession, the
+//!   protocol version and the diagnostics ride in the WebSocket
+//!   upgrade request.
 //!
 //! Both transports carry the tunnel protocol version, so a tun and a
 //! gateway that were not upgraded together fail with a clear message
@@ -25,16 +26,17 @@
 //!
 //! 1. tun opens a TCP connection to front's tunnel listener.
 //! 2. tun sends a `GET /tunnel?name=<NAME> HTTP/1.1` upgrade request
-//!    with `Authorization: Bearer <token>` (the token's sha256 is
-//!    what's stored in the DB; we hash the inbound bearer before
-//!    lookup), the protocol version in the
-//!    `X-Pangolin-Tunnel-Version` header and its diagnostics — the
-//!    process id and the host name — in the
+//!    with the proof of possession — `X-Pangolin-Tunnel-Proof`,
+//!    `X-Pangolin-Tunnel-Ts` and `X-Pangolin-Tunnel-Nonce` — the
+//!    protocol version in the `X-Pangolin-Tunnel-Version` header and
+//!    its diagnostics — the process id and the host name — in the
 //!    `X-Pangolin-Tunnel-Pid` and `X-Pangolin-Tunnel-Hostname`
-//!    headers.
-//! 3. front validates the bearer via the `tun` table and the protocol
-//!    version. On success: the session is registered and the gateway
-//!    sends `101 Switching Protocols`. On failure: send a real HTTP
+//!    headers. The token itself never crosses the wire.
+//! 3. front checks the protocol version, looks the row up by name and
+//!    verifies the proof against `tun.token`, then checks freshness
+//!    and the process-local nonce replay cache. On success: the
+//!    session is registered and the gateway sends
+//!    `101 Switching Protocols`. On failure: send a real HTTP
 //!    400/401/403/500 and close — the client never sees a success
 //!    answer for a session the gateway did not accept.
 //! 4. Once the WS is up, a yamux server session is layered on top.
@@ -54,6 +56,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use log::{debug, error, info, warn};
 
 use kyno_core::db::TunAuthState;
@@ -63,10 +66,10 @@ use kyno_core::{
     log_session_failover, log_session_registered, log_session_selected,
 };
 use pangolin_tun::{
-    TUNNEL_HOSTNAME_HEADER, TUNNEL_PID_HEADER, TUNNEL_PROTOCOL_VERSION, TUNNEL_VERSION_HEADER,
-    TransportKind, TunnelRole, TunnelTransport, WsUpgradeRequest, bearer_token,
-    protocol_version_mismatch, read_ws_upgrade_request, tunnel_over_websocket, write_http_error,
-    write_ws_accept_response,
+    TUNNEL_HOSTNAME_HEADER, TUNNEL_NONCE_HEADER, TUNNEL_PID_HEADER, TUNNEL_PROOF_HEADER,
+    TUNNEL_PROTOCOL_VERSION, TUNNEL_TS_HEADER, TUNNEL_VERSION_HEADER, TransportKind, TunnelRole,
+    TunnelTransport, WsUpgradeRequest, protocol_version_mismatch, read_ws_upgrade_request,
+    tunnel_over_websocket, write_http_error, write_ws_accept_response,
 };
 
 use crate::App;
@@ -194,53 +197,147 @@ impl AuthFailure {
     }
 }
 
-/// Validate a tun's (name, token) against the `tun` table.
+/// One handshake's proof of possession (issue #486).
 ///
-/// V3: the inbound token is hashed and compared against
-/// `tun.token_hash`. Issue #285 looks the row up by name first, so the
-/// gateway can tell a wrong token from an expired one — the answer the
-/// tun receives is unchanged (401 / 403 / 500).
+/// The fields are the raw bytes the tun transmitted: the proof is a MAC
+/// over `ts` immediately followed by `nonce`, so the verifier never
+/// re-serialises them. A missing header arrives as `None` and is
+/// refused as `token_mismatch`.
+#[derive(Clone)]
+pub(crate) struct Proof {
+    pub(crate) proof: String,
+    pub(crate) ts: String,
+    pub(crate) nonce: String,
+}
+
+impl std::fmt::Debug for Proof {
+    /// Redacts the proof and the nonce.
+    ///
+    /// The proof and the nonce are the credential now — together with
+    /// `ts` they authenticate a session inside the gateway's freshness
+    /// window — so the derived `Debug` would put a replayable
+    /// credential into every log line that dumps the struct. `ts` is
+    /// not secret: it travels in cleartext and it is what makes a
+    /// wrong clock diagnosable. Matches `pangolin_tun::AuthLine`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Proof")
+            .field("proof", &"<redacted>")
+            .field("ts", &self.ts)
+            .field("nonce", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Validate a tun's proof of possession against the `tun` table.
 ///
-/// No message here may carry the presented token or its sha256: the
-/// text lands on the row and in the KynoDash's view.
-pub(crate) async fn validate_token(
+/// The row is looked up by name and the proof is verified against the
+/// cleartext `tun.token` with the crate's constant-time
+/// `verify_proof`. A stale timestamp is refused against the freshness
+/// window, and a nonce that already authenticated is refused by the
+/// process-local replay cache. Every refusal is `token_mismatch`
+/// (issue #486, R4) — the reason lives in the message, which carries
+/// neither the proof, the nonce nor the token.
+pub(crate) async fn validate_proof(
     app: &App,
-    token: &str,
+    proof: Option<Proof>,
     tun_name: &str,
 ) -> Result<(), AuthFailure> {
-    // The lookup runs on the blocking pool: it is a synchronous
-    // SQLite call, and a worker thread that runs one is a worker
-    // thread that is not proxying requests (issue #254).
-    let token = token.to_string();
-    let tun_name = tun_name.to_string();
-    let state = match app
-        .with_db(move |conn| kyno_core::db::tun_auth_state(conn, &tun_name, &token))
-        .await
-    {
-        Ok(Ok(state)) => state,
-        // A refused read and a panicked read are the same answer for
-        // the client: the gateway could not check the token.
-        Ok(Err(_)) | Err(_) => return Err(AuthFailure::unrecorded(500)),
-    };
-    match state {
-        TunAuthState::Authenticated => Ok(()),
-        TunAuthState::UnknownName => Err(AuthFailure::unrecorded(401)),
-        TunAuthState::TokenMismatch => Err(AuthFailure::recorded(
+    let Some(proof) = proof else {
+        return Err(AuthFailure::recorded(
             401,
             TunErrorKind::TokenMismatch,
-            "the tunnel node presented a token that does not match the stored one",
-        )),
-        TunAuthState::Disabled => Err(AuthFailure::recorded(
-            403,
-            TunErrorKind::Disabled,
-            "the tunnel node is disabled",
-        )),
-        TunAuthState::Expired => Err(AuthFailure::recorded(
-            401,
-            TunErrorKind::Expired,
-            "the tunnel node's token has expired",
-        )),
+            "the tunnel node's handshake is missing or malformed proof credential fields",
+        ));
+    };
+
+    // The lookup runs on the blocking pool: it is a synchronous
+    // SQLite call, and a worker thread that runs one is a worker
+    // thread that is not proxying requests (issue #254). The owned
+    // proof travels into the closure and comes back out, so the
+    // lookup borrows it without cloning the credential.
+    let name_for_db = tun_name.to_string();
+    let (state, Proof { ts, nonce, .. }) = match app
+        .with_db(move |conn| {
+            let state = kyno_core::db::tun_auth_state(
+                conn,
+                &name_for_db,
+                &proof.ts,
+                &proof.nonce,
+                &proof.proof,
+            );
+            (state, proof)
+        })
+        .await
+    {
+        Ok((Ok(state), proof)) => (state, proof),
+        // A refused read and a panicked read are the same answer for
+        // the client: the gateway could not check the proof.
+        Ok((Err(_), _)) | Err(_) => return Err(AuthFailure::unrecorded(500)),
+    };
+    match state {
+        TunAuthState::Authenticated => {}
+        TunAuthState::UnknownName => return Err(AuthFailure::unrecorded(401)),
+        TunAuthState::TokenMismatch => {
+            return Err(AuthFailure::recorded(
+                401,
+                TunErrorKind::TokenMismatch,
+                "the tunnel node's proof of possession does not verify against the stored token",
+            ));
+        }
+        TunAuthState::Disabled => {
+            return Err(AuthFailure::recorded(
+                403,
+                TunErrorKind::Disabled,
+                "the tunnel node is disabled",
+            ));
+        }
+        TunAuthState::Expired => {
+            return Err(AuthFailure::recorded(
+                401,
+                TunErrorKind::Expired,
+                "the tunnel node's token has expired",
+            ));
+        }
     }
+
+    // The proof verified, so the row's token is real. Check the
+    // freshness window before the replay cache: a stale timestamp
+    // never consumes a nonce.
+    let now = Utc::now().timestamp();
+    let peer_ts = ts.parse::<i64>().map_err(|_| {
+        AuthFailure::recorded(
+            401,
+            TunErrorKind::TokenMismatch,
+            "the tunnel node's proof timestamp is malformed",
+        )
+    })?;
+    let window = PROOF_FRESHNESS_WINDOW.as_secs() as i64;
+    let offset = peer_ts.saturating_sub(now);
+    let magnitude = offset.unsigned_abs();
+    if magnitude > window as u64 {
+        let direction = if offset > 0 { "ahead of" } else { "behind" };
+        return Err(AuthFailure::recorded(
+            401,
+            TunErrorKind::TokenMismatch,
+            &format!(
+                "the tunnel node's proof timestamp is {magnitude} seconds {direction} the gateway clock (allowed window: +/-{window} seconds)"
+            ),
+        ));
+    }
+
+    // A nonce is inserted only here, after the proof verified, so the
+    // public tunnel port cannot fill the cache with unauthenticated
+    // attempts. The entry lives as long as the proof stays inside the
+    // freshness window: `ts + window`, at least one second.
+    let lifetime = Duration::from_secs((window + offset).max(1) as u64);
+    if !remember_nonce(&nonce, lifetime) {
+        return Err(AuthFailure::recorded(
+            401,
+            TunErrorKind::TokenMismatch,
+            "the tunnel node replayed a proof nonce that was already accepted",
+        ));
+    }
+    Ok(())
 }
 
 /// Validate a tun's credential **and** record why it was refused.
@@ -250,11 +347,11 @@ pub(crate) async fn validate_token(
 /// [`AuthFailure`]'s status, unchanged by the recording.
 pub(crate) async fn authenticate(
     app: &App,
-    token: &str,
+    proof: Option<Proof>,
     tun_name: &str,
     transport: TransportKind,
 ) -> Result<(), AuthFailure> {
-    match validate_token(app, token, tun_name).await {
+    match validate_proof(app, proof, tun_name).await {
         Ok(()) => Ok(()),
         Err(failure) => {
             if let Some(kind) = failure.kind {
@@ -272,6 +369,58 @@ pub(crate) async fn authenticate(
 /// would otherwise be a database write. A name that is already failing
 /// keeps the error it has.
 const ERROR_WRITE_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How far a tun's proof timestamp may be from the gateway's clock
+/// (issue #486, R2).
+///
+/// Both directions are tolerated: a tun whose clock is a little fast or
+/// a little slow still connects. The window is a constant and not a
+/// configuration key — replay protection is the nonce cache, not the
+/// width of this window.
+const PROOF_FRESHNESS_WINDOW: Duration = Duration::from_secs(60);
+
+/// How many accepted nonces the process remembers at once.
+///
+/// Only a verified proof inserts an entry (see `validate_proof`), so
+/// the capacity only has to cover the successful handshakes inside one
+/// freshness window.
+const REPLAY_CACHE_CAPACITY: usize = 4096;
+
+/// The nonces that have already authenticated and when each entry stops
+/// mattering (issue #486, R3).
+///
+/// Process-level, like `LAST_ERROR_WRITE`, so it lives for one gateway
+/// process. A restart or a graceful reload — which starts a new
+/// generation process — clears it, which the freshness window bounds:
+/// a captured proof replayed across the handover is only usable until
+/// its `ts` leaves the window.
+static ACCEPTED_NONCES: LazyLock<Mutex<HashMap<String, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Remember `nonce` for `lifetime`; `false` means it was already in
+/// the cache and the handshake is a replay.
+///
+/// Expired entries are pruned on every call, and the oldest is evicted
+/// when the cache is full, so the map stays bounded without refusing a
+/// fresh legitimate handshake.
+fn remember_nonce(nonce: &str, lifetime: Duration) -> bool {
+    let now = Instant::now();
+    let mut accepted = ACCEPTED_NONCES.lock().expect("the replay cache");
+    accepted.retain(|_, expires_at| *expires_at > now);
+    if accepted.contains_key(nonce) {
+        return false;
+    }
+    if accepted.len() >= REPLAY_CACHE_CAPACITY
+        && let Some(oldest) = accepted
+            .iter()
+            .min_by_key(|(_, expires_at)| **expires_at)
+            .map(|(nonce, _)| nonce.clone())
+    {
+        accepted.remove(&oldest);
+    }
+    accepted.insert(nonce.to_string(), now + lifetime);
+    true
+}
 
 /// When the gateway last wrote an error for a tun name — derived data,
 /// so it lives in the process and not in the database (issue #285).
@@ -588,7 +737,7 @@ struct TcpHandshake {
 
 /// Run the pre-auth phase of a WebSocket/TCP connection: read and
 /// validate the upgrade request, check the protocol version, and
-/// authenticate the token.
+/// authenticate the proof of possession.
 ///
 /// Returns `Ok(None)` when the connection was refused and answered
 /// with an HTTP error. The caller bounds this future with the
@@ -599,24 +748,9 @@ async fn tcp_pre_auth(
 ) -> Result<Option<TcpHandshake>, Box<dyn std::error::Error + Send + Sync>> {
     // Read the WS upgrade request and validate it.
     let req = read_ws_upgrade_request(tcp_stream).await?;
-    let token = match bearer_token(req.authorization.as_deref()) {
-        Some(t) => t,
-        None => {
-            write_http_error(tcp_stream, 401, "Unauthorized").await?;
-            return Ok(None);
-        }
-    };
-    info!(
-        "tunnel handshake: target={} token.len={}",
-        req.target,
-        token.len()
-    );
-    // Pull the tun name from the path. The tun client
-    // dials `ws://host/tunnel` (no name in the path any
-    // more — name comes from the `Authorization: Bearer
-    // …:name=<NAME>` scheme). For backwards compat with
-    // the old "?name=" style we'll also accept a query
-    // parameter if the path is `/tunnel?name=…`.
+    debug!("tunnel handshake: target={}", req.target);
+    // The tun's name rides in the `?name=` query of the upgrade
+    // request; a tun that supplies no name cannot be authorised.
     let name_from_query = req
         .target
         .split('?')
@@ -629,17 +763,6 @@ async fn tcp_pre_auth(
     let tun_name = if !name_from_query.is_empty() {
         name_from_query
     } else {
-        // New style: `Authorization: Bearer <token>` was the
-        // old way. The new tun-side writes
-        // `Authorization: Bearer <token>` only — the name
-        // comes from a separate, internal query parameter
-        // pre-set in the Authorization header? No, the spec
-        // actually says name comes from the path or query
-        // string. We added a `?name=` convention for the
-        // tun-side write in `build_ws_upgrade_request`. For
-        // now, treat any tun that does NOT supply `?name=`
-        // as a hard reject (we can't authorise without a
-        // name).
         write_http_error(tcp_stream, 400, "Bad Request: missing name").await?;
         return Ok(None);
     };
@@ -682,7 +805,8 @@ async fn tcp_pre_auth(
         }
     };
 
-    match authenticate(app, &token, &tun_name, TransportKind::Tcp).await {
+    let proof = proof_from_headers(&req.headers);
+    match authenticate(app, proof, &tun_name, TransportKind::Tcp).await {
         Ok(()) => {}
         Err(failure) => {
             warn!(
@@ -891,6 +1015,25 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))
         .map(|(_, value)| value.as_str())
+}
+
+/// The proof of possession carried by a WebSocket upgrade request, if
+/// all three headers are present and non-empty (issue #486, R1).
+///
+/// The values are kept verbatim: the proof covers the exact bytes of
+/// `ts` and `nonce` as transmitted.
+fn proof_from_headers(headers: &[(String, String)]) -> Option<Proof> {
+    let proof = header_value(headers, TUNNEL_PROOF_HEADER)?;
+    let ts = header_value(headers, TUNNEL_TS_HEADER)?;
+    let nonce = header_value(headers, TUNNEL_NONCE_HEADER)?;
+    if proof.is_empty() || ts.is_empty() || nonce.is_empty() {
+        return None;
+    }
+    Some(Proof {
+        proof: proof.to_string(),
+        ts: ts.to_string(),
+        nonce: nonce.to_string(),
+    })
 }
 
 /// The diagnostics a tun reported about itself.

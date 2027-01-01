@@ -51,10 +51,12 @@ use crate::types::{
 };
 
 /// SHA-256 hex of an auth token. Lowercase, 64 chars.
-/// Used as the on-disk form of `tun.token` (V3 migration); the WS
-/// server hashes the incoming Authorization header and compares
-/// against this value, so a DB dump no longer leaks the cleartext
-/// credential.
+///
+/// Written into `tun.token_hash` by `upsert_tun` (V3 migration). The
+/// tunnel handshake does not compare it: it verifies the proof of
+/// possession against the cleartext `tun.token` (issue #486). The
+/// column is kept as the V3 schema contract so a pre-#486 binary can
+/// still read the digest it expects.
 pub fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
@@ -115,10 +117,6 @@ const BUSY_TIMEOUT_SECS: u64 = 5;
 /// already-applied migrations are skipped (tracked in schema_version table).
 pub fn migrate(conn: &mut Connection) -> crate::Result<()> {
     run_migrations(conn)?;
-    // V3: backfill `token_hash` for any tun row that pre-dates V3.
-    // Done after refinery so the column exists. `backfill_tun_token_hashes`
-    // is idempotent — re-running it on a populated DB is a no-op.
-    backfill_tun_token_hashes(conn)?;
     Ok(())
 }
 
@@ -312,10 +310,11 @@ pub fn get_tun(conn: &Connection, name: &str) -> rusqlite::Result<Option<Tun>> {
 }
 
 pub fn upsert_tun(conn: &Connection, tun: &Tun) -> rusqlite::Result<()> {
-    // V3 stores the credential as `sha256(token)`. The legacy `token`
-    // column is kept (V4 drop pending operator verification that no
-    // tooling is reading it); we still write the cleartext there so a
-    // downgrade path stays viable.
+    // `token` stays cleartext because the handshake verifies the proof
+    // of possession against it (issue #481, #486). `token_hash` is
+    // still derived and written for the V3 schema contract (the
+    // downgrade path a pre-#486 binary reads), but the handshake no
+    // longer compares it.
     let token_hash = tun.token_hash.clone().or_else(|| {
         tun.token
             .as_deref()
@@ -431,93 +430,64 @@ pub fn mark_all_tuns_offline(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(n)
 }
 
-/// Look up a tun by both its `name` and `token` in a single query.
-/// Returns the row's enabled flag and expires_at if it matched.
-/// This is the only auth check the WS server needs; there's no
-/// two-table validation step anymore.
+/// How far a tun's handshake credential got (V18, issue #285; proof
+/// of possession in issue #486).
 ///
-/// V3: `token` is matched as `sha256(token)` against the
-/// `token_hash` column. Empty cleartext hashes to the empty-string
-/// sha256, which still rejects an Authorization header that supplies
-/// the empty bearer — because `auth_tun` is called with whatever
-/// the client presented (typically a 32-char random token), and
-/// that hash will not collide with the empty-hash legacy default.
-pub fn auth_tun(
-    conn: &Connection,
-    name: &str,
-    token: &str,
-) -> rusqlite::Result<Option<(bool, Option<DateTime<Utc>>)>> {
-    let token_hash = sha256_hex(token);
-    let mut stmt = conn.prepare(
-        "SELECT enabled, expires_at FROM tun
-         WHERE name = ?1 AND token_hash = ?2",
-    )?;
-    let row = stmt
-        .query_row(params![name, token_hash], |r| {
-            let enabled: i32 = r.get(0)?;
-            let expires_at: Option<String> = r.get(1)?;
-            Ok((enabled != 0, expires_at.as_deref().and_then(parse_dt_opt)))
-        })
-        .optional()?;
-    Ok(row)
-}
-
-/// How far a tun's `(name, token)` got (V18, issue #285).
-///
-/// [`auth_tun`] answers "does this pair match an existing row", which
-/// cannot tell the gateway *why* a 401 happened. The tunnel path needs
-/// the reason — a wrong token, an expired one and a disabled row are
-/// three different operator problems — and it gets it here by looking
-/// the row up by name first and comparing the digest afterwards.
+/// The tunnel path needs to tell a mismatch from an expired or
+/// disabled row: a proof that does not verify, an expired row and a
+/// disabled row are three different operator problems. The row is
+/// looked up by name and the proof is verified against `tun.token`
+/// with the crate's constant-time `verify_proof`.
 ///
 /// The answer the tun receives does **not** change with this: the
-/// caller maps every variant back onto the status code
-/// [`auth_tun`] + the tunnel server already produced.
+/// caller maps every variant back onto the tunnel server's existing
+/// status codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TunAuthState {
     /// No row carries this name. Nothing is recorded: there is no row.
     UnknownName,
-    /// The row exists, but the presented token's sha256 is not the
-    /// stored `token_hash`.
+    /// The row exists, but the proof does not verify against the
+    /// stored `tun.token` (or the token is empty).
     TokenMismatch,
-    /// The token matched, but the row is `enabled = 0`.
+    /// The proof matched, but the row is `enabled = 0`.
     Disabled,
-    /// The token matched, but `expires_at` is not in the future.
+    /// The proof matched, but `expires_at` is not in the future.
     Expired,
     /// The tun may connect.
     Authenticated,
 }
 
-/// Look a tun up by name and say how far the presented token got.
+/// Look a tun up by name and say how far the presented proof got.
 ///
-/// The same decision as [`auth_tun`] plus the caller's expiry check —
-/// see [`TunAuthState`] for why the split is visible here.
+/// The lookup reads the cleartext `token` because a proof of possession
+/// can only be verified against the secret; `token_hash` is not
+/// consulted. `verify_proof` rejects an empty token, so a row whose
+/// `tun.token` is `''` refuses every proof (issue #486, R5). The
+/// `enabled` and `expires_at` checks keep the order they had.
 pub fn tun_auth_state(
     conn: &Connection,
     name: &str,
-    token: &str,
+    ts: &str,
+    nonce: &str,
+    proof: &str,
 ) -> rusqlite::Result<TunAuthState> {
-    let mut stmt =
-        conn.prepare("SELECT token_hash, enabled, expires_at FROM tun WHERE name = ?1")?;
+    let mut stmt = conn.prepare("SELECT token, enabled, expires_at FROM tun WHERE name = ?1")?;
     let row = stmt
         .query_row(params![name], |r| {
-            let token_hash: Option<String> = r.get(0)?;
+            let token: String = r.get(0)?;
             let enabled: i32 = r.get(1)?;
             let expires_at: Option<String> = r.get(2)?;
             Ok((
-                token_hash.unwrap_or_default(),
+                token,
                 enabled != 0,
                 expires_at.as_deref().and_then(parse_dt_opt),
             ))
         })
         .optional()?;
-    let Some((token_hash, enabled, expires_at)) = row else {
+    let Some((token, enabled, expires_at)) = row else {
         return Ok(TunAuthState::UnknownName);
     };
-    // A row with no digest — the legacy default for a never-provisioned
-    // tun — matches nothing, exactly as `auth_tun`'s `token_hash = ?`
-    // never matches it.
-    if token_hash != sha256_hex(token) {
+    if !pangolin_tun::verify_proof(&token, ts, nonce, proof) {
         return Ok(TunAuthState::TokenMismatch);
     }
     if !enabled {
@@ -527,33 +497,6 @@ pub fn tun_auth_state(
         Some(expires_at) if expires_at <= Utc::now() => Ok(TunAuthState::Expired),
         _ => Ok(TunAuthState::Authenticated),
     }
-}
-
-/// Backfill `token_hash` for any rows that pre-date V3. Called once
-/// from `migrate` after refinery runs V3. Idempotent: rows that
-/// already have a non-empty hash are skipped.
-///
-/// Empty `token` (the legacy default for never-provisioned rows)
-/// hashes to the sha256 of the empty string, which is also what
-/// `auth_tun` computes for an empty bearer — so backfilled empty
-/// rows will not match any real client (no false positives).
-pub fn backfill_tun_token_hashes(conn: &Connection) -> rusqlite::Result<usize> {
-    let mut stmt = conn.prepare(
-        "SELECT name, token FROM tun
-         WHERE token_hash IS NULL OR token_hash = ''",
-    )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let n = rows.len();
-    for (name, token) in rows {
-        let hash = sha256_hex(&token);
-        conn.execute(
-            "UPDATE tun SET token_hash = ?1 WHERE name = ?2",
-            params![hash, name],
-        )?;
-    }
-    Ok(n)
 }
 
 // ---- Cert CRUD ----

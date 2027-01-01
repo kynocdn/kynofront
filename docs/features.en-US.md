@@ -288,13 +288,20 @@ and the tunnel client relay bytes without interpreting the backend protocol:
   trusted **on first use**: the fingerprint lives in the pin file next to
   `tun.yml` — `tun.<name>.<address>-<hash>.pins`, one per gateway — and both
   ends print the fingerprint in their logs so the two can be compared;
-- the **WebSocket/TCP fallback is not encrypted** — the tun's bearer token
-  crosses the network in the clear on that path. Set `transport` to `quic`
-  if you need to prevent fallback to an unencrypted transport;
-- authentication is `(name, token)`: the handshake hashes the token into a
-  **SHA-256 digest** and compares it in a single SQL query (`SELECT enabled,
-  expires_at FROM tun WHERE name = ? AND token_hash = ?`). No matching row is
-  `401`; a disabled row is `403`;
+- the **WebSocket/TCP fallback is not encrypted** — the handshake's proof of
+  possession, timestamp and nonce cross the network in the clear on that path
+  (the token itself never goes on the wire); a captured proof is only usable
+  inside the ±60 s freshness window and before the gateway's replay cache
+  refuses its nonce. Set `transport` to `quic` if you need to prevent fallback
+  to an unencrypted transport;
+- authentication is a **proof of possession**: the tun computes an HMAC-SHA256
+  proof over `ts` and `nonce` keyed by its token, and the gateway looks the row
+  up by name and verifies the proof against the cleartext `tun.token` in
+  constant time (`verify_proof`), then checks the ±60 s freshness window and a
+  process-local nonce replay cache (capacity 4096, filled only after a proof
+  verifies). A bad, stale, replayed or missing proof is `401` (recorded as
+  `token_mismatch`); a disabled row is `403`; an empty stored token refuses
+  every proof;
 - **one tunnel client can connect to several gateways at once**: the
   `gateways` list of `tun.yml` holds one entry per gateway, and each one
   gets its own session — a gateway that goes down takes only its own session

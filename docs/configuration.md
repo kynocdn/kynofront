@@ -126,10 +126,12 @@ needed for QUIC, and a firewall rule that opens the TCP port should
 open the UDP port too.
 
 The WebSocket/TCP fallback is **not encrypted**: the listener is a
-plain TCP socket, so the tun's bearer token crosses the network in
-clear text in the `Authorization` header of the upgrade request. Pin
-the tun to QUIC (`transport: quic` in `tun.yml`) wherever the network
-allows it.
+plain TCP socket, so the handshake's proof of possession, timestamp and
+nonce cross the network in clear text in the upgrade request headers
+(the token itself never crosses the wire, and a captured proof is only
+usable inside the ±60 s freshness window and before the gateway's replay
+cache refuses its nonce). Pin the tun to QUIC (`transport: quic` in
+`tun.yml`) wherever the network allows it.
 
 | Field       | Type     | Default          | Required | Notes |
 | ----------- | -------- | ---------------- | -------- | ----- |
@@ -708,8 +710,10 @@ publisher that is not due is not asked again, so the poll costs
 nothing.
 
 The keys are stored **in the clear** — an upstream key has to be sent
-to the upstream verbatim, so it cannot be hashed the way `tun.token`
-is (that one is only ever compared, never sent).
+to the upstream verbatim, so it cannot be replaced by a digest the way
+`tun.token_hash` is derived (the tunnel token itself is also kept in
+the clear so the handshake can verify a proof of possession against
+it).
 
 The admin UI shows a stored key in a **masked** field: the value is in
 the page, the browser hides it, and the eye next to the field reveals
@@ -801,7 +805,7 @@ gateways:
 | Field      | Type     | Default | Required | Validation |
 | ---------- | -------- | ------- | -------- | ---------- |
 | `server`   | `string` | —       | **yes**  | Non-empty. Format `host:port` (or `ip:port`); the `port` must match the port of `tunnel.addr` in `front.yml`. |
-| `token`    | `string` | —       | **yes**  | Non-empty. Hashed with SHA-256 and matched against `tun.token_hash` in the gateway's `tun` table (the v2 schema has no separate `tokens` table). Write the real token directly in this file, or override the whole list at runtime with `TUN_GATEWAYS=…` (see "Environment variable override" above). |
+| `token`    | `string` | —       | **yes**  | Non-empty. The gateway verifies the tun's proof of possession against this token, stored in `tun.token` in the gateway's `tun` table (the v2 schema has no separate `tokens` table). Write the real token directly in this file, or override the whole list at runtime with `TUN_GATEWAYS=…` (see "Environment variable override" above). |
 | `name`     | `string` | —       | **yes**  | `^[a-z0-9_-]+$`, 1–32 chars, **not purely numeric**. The name is the tun's primary key on that gateway's side; the validator refuses to start if the name collides with another online tun or violates the rule. |
 | `transport` | `string` | `auto`  | no       | `auto`, `quic` or `tcp`. `auto` (the default) tries QUIC first with a five-second handshake timeout and falls back to the WebSocket/TCP transport; after a failed QUIC attempt it does not probe QUIC again for ten minutes. `quic` and `tcp` pin the tunnel to one transport. The transport is per entry because a gateway's UDP reachability is a fact about that gateway. What the fallback does not protect is under [What the tunnel transport does not protect](design/tunnel.md#what-the-tunnel-transport-does-not-protect). |
 | `pin_path` | `string` | derived | no       | Where the trust-on-first-use pin file of this entry lives. Absent, the path is derived from the configuration file's own path and the entry's identity — see [State files next to `tun.yml`](#state-files-next-to-tunyml). Name it explicitly when the configuration file sits in a directory the tun cannot write to — which is the case for the packaged deployment, whose configuration lives in `/etc/kynofront/` and whose state lives in `/var/lib/kyno-tun/`. |
@@ -919,7 +923,7 @@ address is truncated when the name would otherwise be longer than the
 
 | File | Written by | Purpose |
 | ---- | ---------- | ------- |
-| `tun.<name>.<address>-<hash>.pins` | the tun | The SHA-256 fingerprints of the gateway certificates this tunnel trusts, one per line. The first successful QUIC connection pins the certificate it presented; a later connection that presents a different fingerprint is refused — and the tun does **not** fall back to the unencrypted transport, because that would send the bearer token in cleartext. Delete a line to stop trusting that gateway, add a line to trust another one. |
+| `tun.<name>.<address>-<hash>.pins` | the tun | The SHA-256 fingerprints of the gateway certificates this tunnel trusts, one per line. The first successful QUIC connection pins the certificate it presented; a later connection that presents a different fingerprint is refused — and the tun does **not** fall back to the unencrypted transport, because that would send the handshake proof in cleartext. Delete a line to stop trusting that gateway, add a line to trust another one. |
 | `tun.<name>.<address>-<hash>.quic-fail` | the tun | The Unix timestamp of the last failed QUIC attempt. The tun skips the QUIC probe for ten minutes after a failure, so a network that blocks UDP does not pay the handshake timeout on every reconnect. |
 
 ### The single-instance lock file

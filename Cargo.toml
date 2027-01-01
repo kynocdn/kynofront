@@ -124,7 +124,9 @@ bytes = "1"
 # hand-rolled `expand_env_vars` + `serde_yaml::from_str` path.
 figment = { version = "0.10", features = ["yaml", "env", "toml"] }
 
-# Hashing — issue #39 stores `tun.token` as `sha256(token)` hex (V3 migration).
+# Hashing — `tun.token_hash` is `sha256(token)` hex (V3 migration); the
+# handshake verifies a proof of possession against the cleartext token
+# (issue #486).
 #
 # 0.11 is the digest-0.11 ecosystem (issue #200): the output type moved
 # from generic-array to hybrid-array's `Array`, and `hmac 0.13` needs
@@ -134,9 +136,8 @@ figment = { version = "0.10", features = ["yaml", "env", "toml"] }
 #
 # The lock file still carries a `digest 0.10` alongside `digest 0.11`,
 # but every edge into it is a third-party crate we do not control:
-# `pangolin-tun 0.4` (published — it names `sha1 0.10` and `sha2
-# 0.10`), `fastwebsockets 0.10` (sha1 0.10, reached through
-# `pangolin-tun`), `rust-embed-utils 8.11` (sha2 0.10) and
+# `pangolin-tun 0.5` (published — it names `hmac 0.12` for the
+# proof-of-possession MAC, `sha1 0.10` and `sha2 0.10`) and
 # `pingora-cache`'s `blake2 0.10` (digest 0.10).  `tungstenite 0.30`
 # — the test suite's WebSocket client — sits on sha1 0.11, the copy
 # this workspace takes, so it is not one of those edges.  The two
@@ -208,14 +209,12 @@ badbots = { version = "0.1.4", features = ["full"] }
 # the client all live there, and this repository consumes them from
 # the registry the way it consumes `knownbots` and `badbots`.
 #
-# The requirement is a caret on the 0.4 line (issue #291), with a
-# floor of 0.4.1 (issue #339). 0.2.0 was already published under
-# issue #211, and crates.io does not let a version be published
-# twice, so the constructor could not ship on the 0.2 line: it
-# shipped on 0.3.0.  The floor is spelled out instead of left at
-# "0.4" because 0.4.0 carries the two high-concurrency defects
-# described below: a re-resolution that fell back to it would
-# reintroduce them.
+# The requirement is a caret on the 0.5 line (issue #486), with a
+# floor of 0.5.0. 0.5.0 carries **protocol version 4** — the proof of
+# possession handshake — and includes the high-concurrency fixes of
+# 0.4.1 (issue #339). The gateway and the tun ship together, so no
+# earlier release is admissible: 0.4.1 speaks protocol version 3 and
+# 0.4.0 carries the two stream and relay defects described below.
 #
 # 0.2.0 (issue #211) is the release that binds the session-end signal
 # to the streams of the WebSocket/TCP transport: a dying tunnel
@@ -251,13 +250,22 @@ badbots = { version = "0.1.4", features = ["full"] }
 # windows now, and it builds the fallback transport's WebSocket
 # itself, so the gateway hands the handshake's TCP stream to
 # `tunnel_over_websocket` and no longer names `fastwebsockets`.
-# `TUNNEL_PROTOCOL_VERSION` is still 3: the wire format did not change,
-# so the gateway and the tun do not have to be released together.
+# `TUNNEL_PROTOCOL_VERSION` is still 3 in 0.4.1: the wire format did
+# not change, so the gateway and the tun did not have to be released
+# together.
 #
-# The caret admits a later 0.4.x, and a 0.4.x must **not** bump
+# 0.5.0 (issue #486) is the release that carries **protocol version 4**:
+# the bearer token leaves the wire and both transports present a proof
+# of possession — HMAC-SHA256 under the stored token over `ts || nonce`
+# — with a timestamp and a nonce. The gateway verifies it against the
+# cleartext `tun.token`, refuses stale and replayed proofs, and the
+# crate's `bearer_token` helper is gone. The wire format changed, so the
+# gateway and the tun ship together.
+#
+# The caret admits a later 0.5.x, and a 0.5.x must **not** bump
 # `TUNNEL_PROTOCOL_VERSION`: the protocol version is the
 # compatibility contract, not the crate version. A release that
-# changed the wire format ships as 0.5.0, and the gateway refuses a
+# changed the wire format ships as 0.6.0, and the gateway refuses a
 # tun that speaks a version it does not know.
 #
 # The crate pins `thiserror 2` while this workspace asks for
@@ -267,7 +275,7 @@ badbots = { version = "0.1.4", features = ["full"] }
 # Aligning the workspace on the crate's version would remove the
 # duplication but is a workspace-wide change that belongs in its own
 # pull request.
-pangolin-tun = { version = "0.4.1" }
+pangolin-tun = { version = "0.5.0" }
 
 # The machine's own name — the node id the dashboard knows this node
 # by (issue #364). The crate is already in the tree: `pangolin-tun`

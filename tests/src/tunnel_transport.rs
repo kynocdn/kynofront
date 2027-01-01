@@ -363,14 +363,11 @@ impl TruncatingBackend {
 // ---------------------------------------------------------------------------
 
 fn seed_tun(conn: &Connection, name: &str, enabled: bool) {
-    // `db::sha256_hex` is the helper production derives `tun.token_hash`
-    // with (issue #39) — see the note in `sse_e2e.rs`.
-    let hash = kyno_core::db::sha256_hex("test-token");
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
-        "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
-        rusqlite::params![name, "test-token", hash, enabled as i32, now],
+        "INSERT INTO tun (name, token, enabled, online, registered_at, last_seen_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?4)",
+        rusqlite::params![name, "test-token", enabled as i32, now],
     )
     .expect("insert tun");
 }
@@ -749,6 +746,9 @@ async fn real_e2e_tunnel_backend_path_prefix_is_applied() {
         tun.log_string()
     );
 
+    // The gateway must report that the session came up over QUIC.
+    assert_log_contains(&front.log, "gateway", "connected over quic").await;
+
     let seen = backend.seen().await;
     assert_eq!(seen.len(), 1, "the backend should have seen one request");
     assert!(
@@ -1030,6 +1030,15 @@ async fn real_e2e_tunnel_quic_falls_back_to_tcp() {
         tun.log_string()
     );
 
+    // The session actually ran over the WebSocket/TCP transport, not
+    // the QUIC one the tun tried first (issue #486, R10).
+    assert_log_contains(
+        &front.log,
+        "gateway",
+        "connected over the WebSocket/TCP transport",
+    )
+    .await;
+
     // The gateway must report that it could not bind QUIC and is
     // serving the WebSocket/TCP tunnel only. Whether the tun *chose*
     // to fall back is the crate's business — `pangolin-tun`'s own
@@ -1239,6 +1248,15 @@ async fn real_e2e_tunnel_a_dead_session_is_reported_as_an_error() {
     tokio::time::timeout(Duration::from_secs(5), backend.wait_for_request())
         .await
         .expect("the request must reach the backend");
+
+    // The pinned transport is the one that actually carried the
+    // session (issue #486, R10).
+    assert_log_contains(
+        &front.log,
+        "gateway",
+        "connected over the WebSocket/TCP transport",
+    )
+    .await;
 
     // The tunnel's connection dies while the request is in flight.
     proxy.cut().await;
