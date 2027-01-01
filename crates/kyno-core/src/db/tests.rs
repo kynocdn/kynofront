@@ -616,34 +616,6 @@ fn sha256_hex_is_lowercase_64_chars() {
 }
 
 #[test]
-fn backfill_populates_token_hash_for_legacy_rows() {
-    // Simulate a v2 database with a tun whose `token` is cleartext
-    // but `token_hash` is empty (the post-V3 starting state). The
-    // backfill helper should compute sha256(token) and write it.
-    let conn = make_conn();
-    conn.execute(
-        "INSERT INTO tun (name, token, enabled, online) VALUES (?1, ?2, 1, 0)",
-        params!["legacy", "cleartext-credential"],
-    )
-    .unwrap();
-    let n = backfill_tun_token_hashes(&conn).unwrap();
-    assert_eq!(n, 1, "backfilled exactly the one legacy row");
-    let stored: String = conn
-        .query_row(
-            "SELECT token_hash FROM tun WHERE name = 'legacy'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(stored, sha256_hex("cleartext-credential"));
-
-    // Idempotent: a second call should skip the row because
-    // `token_hash` is now non-empty.
-    let n2 = backfill_tun_token_hashes(&conn).unwrap();
-    assert_eq!(n2, 0, "no rows to backfill on second pass");
-}
-
-#[test]
 fn upsert_tun_populates_token_hash_from_cleartext() {
     // Inserting a tun via the public API must end up with a
     // matching token_hash even if the caller didn't set it.
@@ -981,65 +953,67 @@ fn tun_upsert_and_set_online() {
     assert!(back.online);
 }
 
+/// Fixed timestamp and nonce for the proof-of-possession lookup
+/// tests (issue #486).
+const PROOF_TS: &str = "1700000000";
+const PROOF_NONCE: &str = "00112233445566778899aabbccddeeff";
+
 #[test]
-fn auth_tun_match_and_mismatch() {
+fn tun_auth_state_verifies_the_proof() {
     let conn = make_conn();
-    let t = Tun {
-        name: "office".into(),
-        token: Some("dev".into()),
-        token_hash: None,
-        enabled: true,
-        online: false,
-        registered_at: None,
-        last_seen_at: None,
-        expires_at: None,
-        last_error: None,
-        last_error_kind: None,
-        last_error_at: None,
-        last_error_transport: None,
-    };
-    upsert_tun(&conn, &t).unwrap();
+    upsert_tun(&conn, &tun_row("office", "dev")).unwrap();
+    let proof = pangolin_tun::proof_for("dev", PROOF_TS, PROOF_NONCE);
 
-    // Match → Some((enabled, _))
-    let r = auth_tun(&conn, "office", "dev").unwrap();
-    assert_eq!(r.map(|(e, _)| e), Some(true));
+    assert_eq!(
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
+        TunAuthState::Authenticated
+    );
 
-    // Wrong token → None
-    assert!(auth_tun(&conn, "office", "wrong").unwrap().is_none());
+    let wrong = pangolin_tun::proof_for("wrong", PROOF_TS, PROOF_NONCE);
+    assert_eq!(
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &wrong).unwrap(),
+        TunAuthState::TokenMismatch
+    );
 
-    // Wrong name → None
-    assert!(auth_tun(&conn, "nope", "dev").unwrap().is_none());
+    // Wrong name → UnknownName
+    assert_eq!(
+        tun_auth_state(&conn, "nope", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
+        TunAuthState::UnknownName
+    );
 }
 
 #[test]
-fn auth_tun_disabled_returns_none() {
-    // If the admin explicitly disabled a tun, the WS server must
-    // not authenticate against it even when the (name, token)
-    // pair matches.
+fn tun_auth_state_disabled_row_returns_disabled() {
+    // If the admin explicitly disabled a tun, the server must not
+    // authenticate against it even when the proof verifies.
     let conn = make_conn();
-    upsert_tun(
-        &conn,
-        &Tun {
-            name: "office".into(),
-            token: Some("dev".into()),
-            token_hash: None,
-            enabled: false,
-            online: false,
-            registered_at: None,
-            last_seen_at: None,
-            expires_at: None,
-            last_error: None,
-            last_error_kind: None,
-            last_error_at: None,
-            last_error_transport: None,
-        },
-    )
-    .unwrap();
-    // auth_tun is "row matches (name, token)" — caller's auth
-    // check is then `row.enabled && not expired`. Verify the
-    // matching row surfaces enabled=false so the caller can drop it.
-    let (enabled, _) = auth_tun(&conn, "office", "dev").unwrap().unwrap();
-    assert!(!enabled);
+    let mut tun = tun_row("office", "dev");
+    tun.enabled = false;
+    upsert_tun(&conn, &tun).unwrap();
+    let proof = pangolin_tun::proof_for("dev", PROOF_TS, PROOF_NONCE);
+    assert_eq!(
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
+        TunAuthState::Disabled
+    );
+}
+
+#[test]
+fn tun_auth_state_refuses_every_proof_for_an_empty_token() {
+    // A row whose stored token is empty must never authenticate, even
+    // against a proof anyone can compute for the empty token
+    // (issue #486, R5).
+    let conn = make_conn();
+    upsert_tun(&conn, &tun_row("empty", "")).unwrap();
+    let proof = pangolin_tun::proof_for("", PROOF_TS, PROOF_NONCE);
+    assert_eq!(
+        tun_auth_state(&conn, "empty", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
+        TunAuthState::TokenMismatch
+    );
+    let other = pangolin_tun::proof_for("dev", PROOF_TS, PROOF_NONCE);
+    assert_eq!(
+        tun_auth_state(&conn, "empty", PROOF_TS, PROOF_NONCE, &other).unwrap(),
+        TunAuthState::TokenMismatch
+    );
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -1240,33 +1214,33 @@ fn mark_all_tuns_offline_resets_every_row() {
     assert_eq!(mark_all_tuns_offline(&conn).unwrap(), 0);
 }
 
-/// `tun_auth_state` says *why* a credential was refused, and agrees
-/// with `auth_tun` on every answer the tun is given (issue #285, R5).
+/// `tun_auth_state` says *why* a credential was refused, checking
+/// the proof, then `enabled`, then `expires_at` (issue #285, R5;
+/// issue #486, R1).
 #[test]
-fn tun_auth_state_names_the_reason_and_matches_auth_tun() {
+fn tun_auth_state_names_the_reason_in_check_order() {
     let conn = make_conn();
     let mut tun = tun_row("office", "dev");
     tun.expires_at = Some(dt("2000-01-01T00:00:00+00:00"));
     upsert_tun(&conn, &tun).unwrap();
+    let proof = pangolin_tun::proof_for("dev", PROOF_TS, PROOF_NONCE);
+    let wrong = pangolin_tun::proof_for("wrong", PROOF_TS, PROOF_NONCE);
 
-    // Wrong token: `auth_tun` finds nothing, the state says why.
-    assert!(auth_tun(&conn, "office", "wrong").unwrap().is_none());
+    // Wrong proof: the state says why, even though the row is expired.
     assert_eq!(
-        tun_auth_state(&conn, "office", "wrong").unwrap(),
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &wrong).unwrap(),
         TunAuthState::TokenMismatch
     );
 
-    // Right token, expired.
-    assert!(auth_tun(&conn, "office", "dev").unwrap().is_some());
+    // Right proof, expired.
     assert_eq!(
-        tun_auth_state(&conn, "office", "dev").unwrap(),
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
         TunAuthState::Expired
     );
 
     // A name nobody registered.
-    assert!(auth_tun(&conn, "ghost", "dev").unwrap().is_none());
     assert_eq!(
-        tun_auth_state(&conn, "ghost", "dev").unwrap(),
+        tun_auth_state(&conn, "ghost", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
         TunAuthState::UnknownName
     );
 
@@ -1275,7 +1249,7 @@ fn tun_auth_state_names_the_reason_and_matches_auth_tun() {
     tun.enabled = false;
     upsert_tun(&conn, &tun).unwrap();
     assert_eq!(
-        tun_auth_state(&conn, "office", "dev").unwrap(),
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
         TunAuthState::Disabled
     );
 
@@ -1283,7 +1257,7 @@ fn tun_auth_state_names_the_reason_and_matches_auth_tun() {
     tun.expires_at = Some(dt("2999-01-01T00:00:00+00:00"));
     upsert_tun(&conn, &tun).unwrap();
     assert_eq!(
-        tun_auth_state(&conn, "office", "dev").unwrap(),
+        tun_auth_state(&conn, "office", PROOF_TS, PROOF_NONCE, &proof).unwrap(),
         TunAuthState::Authenticated
     );
 }

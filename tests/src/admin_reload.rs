@@ -174,6 +174,7 @@ fn admin_reload_tun() {
 }
 
 // `admin_reload_token` removed in v2: the in-memory `indexes.token`
-// was dropped when tokens were merged into `tun`. WS auth is now a
-// single SQL (`auth_tun`) and is exercised by
-// `tests/src/auth.rs::auth_*` plus the e2e `real_e2e_tunnel_*`.
+// was dropped when tokens were merged into `tun`. Tunnel auth is now a
+// lookup plus proof verification (`db::tun_auth_state`) and is
+// exercised by `tests/src/auth.rs::auth_*` plus the e2e
+// `real_e2e_tunnel_*`.

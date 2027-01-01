@@ -97,17 +97,17 @@ gateway cannot reach — and the credential that client presents.
 | Column | Type | Purpose |
 | --- | --- | --- |
 | `name` | TEXT PRIMARY KEY | The tunnel node name, e.g. `office`. Matches `^[a-z0-9_-]+$`, 1–32 characters, not purely numeric. It is the prefix a site's `backend` uses to route through this node. |
-| `enabled` | INTEGER NOT NULL DEFAULT 1 | `0` refuses the handshake even when the token is correct. |
+| `enabled` | INTEGER NOT NULL DEFAULT 1 | `0` refuses the handshake even when the proof verifies. |
 | `online` | INTEGER NOT NULL DEFAULT 0 | Whether a client is currently connected. Maintained by the gateway, not by the operator. |
 | `registered_at` | TEXT | When the node first connected. |
 | `last_seen_at` | TEXT | The last time the gateway heard from the node. |
-| `token` | TEXT NOT NULL DEFAULT `''` | The legacy plaintext token column. It is **no longer the credential the handshake compares** — `token_hash` is — but it is still written, deliberately, so that downgrading to an older binary stays viable. |
-| `token_hash` | TEXT | The SHA-256 hex digest of the bearer token. This is what the handshake compares against, in a single SQL query. |
+| `token` | TEXT NOT NULL DEFAULT `''` | The cleartext token the handshake verifies the proof of possession against (issue #486). A row with an empty token refuses every proof. |
+| `token_hash` | TEXT | The SHA-256 hex digest of the token, still written by `upsert_tun` and read by `has_token`. The handshake no longer compares it. |
 | `expires_at` | TEXT | When the credential stops being accepted. `NULL` means it never expires. |
 
-There is **no auto-registration**: a tunnel whose `(name, token)` pair has no
-row is rejected at the handshake. The operator creates the row in the admin
-UI first.
+There is **no auto-registration**: a tunnel whose name has no row, or whose
+proof does not verify against that row's token, is rejected at the
+handshake. The operator creates the row in the admin UI first.
 
 ## `certs`
 
@@ -318,7 +318,8 @@ the Blocklist.de service lists — are enabled by the gateway itself and
 have no column here.
 
 The keys are stored in the clear: an upstream key has to be sent to the
-upstream verbatim, so it cannot be hashed the way `tun.token_hash` is. The
+upstream verbatim, so it cannot be replaced by a digest the way
+`tun.token_hash` is derived. The
 admin UI never renders a stored key back; the form shows whether a key is
 configured and takes a new one to replace it.
 

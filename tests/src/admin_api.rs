@@ -174,18 +174,27 @@ fn admin_tun_auth() {
     )
     .unwrap();
 
+    const TS: &str = "1700000000";
+    const NONCE: &str = "00112233445566778899aabbccddeeff";
+    let proof = pangolin_tun::proof_for("secret-token-123", TS, NONCE);
+
     // Match → enabled row
-    let r = db::auth_tun(&conn, "office", "secret-token-123").unwrap();
-    assert_eq!(r.map(|(e, _)| e), Some(true));
+    assert_eq!(
+        db::tun_auth_state(&conn, "office", TS, NONCE, &proof).unwrap(),
+        db::TunAuthState::Authenticated
+    );
 
-    // Wrong token → no row
-    assert!(db::auth_tun(&conn, "office", "wrong").unwrap().is_none());
+    // Wrong token → mismatch
+    let wrong = pangolin_tun::proof_for("wrong", TS, NONCE);
+    assert_eq!(
+        db::tun_auth_state(&conn, "office", TS, NONCE, &wrong).unwrap(),
+        db::TunAuthState::TokenMismatch
+    );
 
-    // Wrong name → no row
-    assert!(
-        db::auth_tun(&conn, "nope", "secret-token-123")
-            .unwrap()
-            .is_none()
+    // Wrong name → unknown
+    assert_eq!(
+        db::tun_auth_state(&conn, "nope", TS, NONCE, &proof).unwrap(),
+        db::TunAuthState::UnknownName
     );
 }
 

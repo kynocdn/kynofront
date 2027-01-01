@@ -59,15 +59,10 @@ fn seed_domain(conn: &Connection, domain: &str, site_name: &str) {
 
 fn seed_tun(conn: &Connection, name: &str, enabled: bool) {
     let now = Utc::now().to_rfc3339();
-    // `db::sha256_hex` is the helper production derives `tun.token_hash`
-    // with (issue #39), so the seeded hash is byte-identical by
-    // construction — not by a second implementation of the same
-    // algorithm that has to be kept in step with it.
-    let hash = kyno_core::db::sha256_hex("test-token");
     conn.execute(
-        "INSERT INTO tun (name, token, token_hash, enabled, online, registered_at, last_seen_at, expires_at)
-         VALUES (?1, 'test-token', ?2, ?3, 0, ?4, ?4, NULL)",
-        rusqlite::params![name, hash, enabled as i32, now],
+        "INSERT INTO tun (name, token, enabled, online, registered_at, last_seen_at, expires_at)
+         VALUES (?1, 'test-token', ?2, 0, ?3, ?3, NULL)",
+        rusqlite::params![name, enabled as i32, now],
     )
     .expect("insert tun");
 }

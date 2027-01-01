@@ -403,14 +403,15 @@ A tunnel node connects and authenticates before it is given any work.
 ```
 tun (client)                     gateway
     │
-    │  QUIC: AUTH <token> <name> <version>
+    │  QUIC: AUTH <proof> <name> <version> ts=<ts> nonce=<nonce>
     │  WS/TCP: GET /tunnel?name=<name>
-    │          Authorization: Bearer <token>
+    │          X-Pangolin-Tunnel-Proof / -Ts / -Nonce
     ▼
-                          validate_token(app, token, name)
-                            │  sha256(token) == tun.token_hash
-                            │  SELECT enabled, expires_at
-                            │    FROM tun WHERE name = ? AND token_hash = ?
+                     validate_proof(app, proof, name)
+                            │  SELECT token, enabled, expires_at
+                            │    FROM tun WHERE name = ?
+                            │  verify_proof(token, ts, nonce, proof)
+                            │  freshness ±60 s + process-local nonce cache
                             ▼
                     401 unknown or expired
                     403 disabled
@@ -426,16 +427,16 @@ tun (client)                     gateway
 
 Four things are worth noting:
 
-1. **The credential is compared as a SHA-256 digest, in a single SQL
-   query.** The handshake hashes the token it was given and matches it
-   against `tun.token_hash`; the digest is what the database holds and
-   what the hot path sees. (The legacy `tun.token` column still carries
-   the cleartext — it is written on purpose so that downgrading to an
-   older binary stays viable — but nothing compares against it.)
-2. **There is no auto-registration.** A tunnel whose `(name, token)` pair
-   has no row is refused. The operator creates the row in the admin UI
-   first — the gateway is the sole source of truth for "this tunnel
-   exists".
+1. **The credential is a proof of possession, verified against the
+   stored token in Rust.** The handshake looks the row up by name, reads
+   the cleartext `tun.token` and calls `pangolin_tun::verify_proof` in
+   constant time, then checks the ±60 s freshness window and the
+   process-local nonce cache (issue #486). `tun.token_hash` is still
+   written but no longer compared.
+2. **There is no auto-registration.** A tunnel whose name has no row, or
+   whose proof does not verify, is refused. The operator creates the row
+   in the admin UI first — the gateway is the sole source of truth for
+   "this tunnel exists".
 3. **No work list is exchanged at handshake time.** The gateway
    decides per request whether the request belongs to a tunnel-backed
    site; when it does, it opens a `CONNECT <host>:<port>` instruction

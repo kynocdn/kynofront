@@ -6,19 +6,18 @@ fn a_matching_protocol_version_is_accepted() {
     assert!(check_protocol_version(Some(TUNNEL_PROTOCOL_VERSION)).is_ok());
 }
 
-/// A tun that speaks a different version is refused, and the
-/// refusal names **both** versions.
+/// A tun that speaks a different version — including a version-3
+/// tun — is refused, and the refusal names **both** versions.
 #[test]
 fn a_mismatched_protocol_version_is_refused_with_both_versions() {
-    let err = check_protocol_version(Some(TUNNEL_PROTOCOL_VERSION + 1)).unwrap_err();
-    assert!(
-        err.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION)),
-        "{err}"
-    );
-    assert!(
-        err.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION + 1)),
-        "{err}"
-    );
+    for peer in [TUNNEL_PROTOCOL_VERSION - 1, TUNNEL_PROTOCOL_VERSION + 1] {
+        let err = check_protocol_version(Some(peer)).unwrap_err();
+        assert!(
+            err.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION)),
+            "{err}"
+        );
+        assert!(err.contains(&format!("v{peer}")), "{err}");
+    }
 }
 
 /// A tun that sends no version header predates issue #153 and
@@ -138,6 +137,77 @@ async fn test_app() -> (tempfile::TempDir, Arc<App>) {
         .expect("App::new"),
     );
     (dir, app)
+}
+
+/// A proof of possession for `token` computed at `ts` over `nonce`.
+fn proof_at(token: &str, ts: i64, nonce: &str) -> Proof {
+    let ts = ts.to_string();
+    Proof {
+        proof: pangolin_tun::proof_for(token, &ts, nonce),
+        ts,
+        nonce: nonce.to_string(),
+    }
+}
+
+/// A well-formed nonce that no other call in this process returns.
+///
+/// The replay cache is process-wide, so one test's accepted handshake
+/// must not trip another test's proof.
+fn unique_nonce() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{nanos:016x}{n:016x}")
+}
+
+/// A fresh, well-formed proof for `token` at the current second.
+fn fresh_proof(token: &str) -> Proof {
+    proof_at(token, chrono::Utc::now().timestamp(), &unique_nonce())
+}
+
+/// Observe a QUIC handshake refusal (issue #486).
+///
+/// The gateway writes the `ERR` reply and then closes the connection
+/// with the same text as the application close reason. A close frame
+/// can overtake the stream data, so either observation is the refusal.
+async fn quic_refusal(
+    connection: &quinn::Connection,
+    control: &mut pangolin_tun::QuicBiStream,
+) -> String {
+    if let Ok(Ok(line)) = tokio::time::timeout(
+        Duration::from_secs(2),
+        pangolin_tun::read_crlf_line(control),
+    )
+    .await
+    {
+        return line;
+    }
+    let reason = tokio::time::timeout(Duration::from_secs(2), connection.closed())
+        .await
+        .expect("the gateway closed the connection");
+    match reason {
+        quinn::ConnectionError::ApplicationClosed(close) => {
+            String::from_utf8_lossy(&close.reason).into_owned()
+        }
+        other => panic!("expected an application close, got {other:?}"),
+    }
+}
+
+/// A raw WebSocket upgrade request carrying `proof`.
+fn upgrade_request(addr: &str, name: &str, proof: &Proof) -> String {
+    format!(
+        "GET /tunnel?name={name} HTTP/1.1\r\nHost: {addr}\r\n\
+         {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n\
+         {TUNNEL_PROOF_HEADER}: {}\r\n\
+         {TUNNEL_TS_HEADER}: {}\r\n\
+         {TUNNEL_NONCE_HEADER}: {}\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        proof.proof, proof.ts, proof.nonce
+    )
 }
 
 /// An enabled tun row that authenticates with `token`.
@@ -319,13 +389,13 @@ async fn a_protocol_mismatch_is_recorded_on_the_row() {
     let mut stream = tokio::net::TcpStream::connect(&addr)
         .await
         .expect("connect");
+    // A version-3 tun: the old line/headers shape, no proof credential.
     let request = format!(
         "GET /tunnel?name=office-version HTTP/1.1\r\nHost: {addr}\r\n\
-             Authorization: Bearer the-right-token\r\n\
              {TUNNEL_VERSION_HEADER}: {}\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
              Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
-        TUNNEL_PROTOCOL_VERSION + 1
+        TUNNEL_PROTOCOL_VERSION - 1
     );
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut answer = Vec::new();
@@ -344,6 +414,311 @@ async fn a_protocol_mismatch_is_recorded_on_the_row() {
     }
     assert_eq!(row.last_error_kind.as_deref(), Some("protocol_version"));
     assert_eq!(row.last_error_transport.as_deref(), Some("tcp"));
+    let text = row.last_error.expect("the reason is recorded");
+    assert!(
+        text.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION - 1)),
+        "{text}"
+    );
+    shutdown.cancel();
+}
+
+// ──────────────────────────────────────────────────────────────────
+// Proof of possession at the handshake (issue #486).
+// ──────────────────────────────────────────────────────────────────
+
+/// A captured proof replayed inside the freshness window is refused,
+/// recorded as `token_mismatch`, and the reason carries no secret
+/// (issue #486, R3, R4).
+#[tokio::test]
+async fn a_replayed_proof_is_refused() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-replay", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = start_tunnel_server(server, &listen, stop).await;
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    let captured = fresh_proof("the-right-token");
+    let request = upgrade_request(&addr, "office-replay", &captured);
+
+    // The first handshake authenticates and the nonce is remembered.
+    let mut first = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect");
+    first
+        .write_all(request.as_bytes())
+        .await
+        .expect("write the first upgrade request");
+    let mut head = [0u8; 512];
+    let n = first.read(&mut head).await.expect("read the answer");
+    let head = String::from_utf8_lossy(&head[..n]);
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    wait_for_session_count(&app, "office-replay", 1).await;
+
+    // The same proof again is a replay and is refused.
+    let mut replay = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect");
+    replay
+        .write_all(request.as_bytes())
+        .await
+        .expect("write the replayed upgrade request");
+    let mut answer = Vec::new();
+    let _ = replay.read_to_end(&mut answer).await;
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    assert!(
+        !answer.contains("101 Switching Protocols"),
+        "a replayed proof must not carry the success answer: {answer}"
+    );
+
+    let row = read_tun(&app, "office-replay").await;
+    assert_eq!(row.last_error_kind.as_deref(), Some("token_mismatch"));
+    let text = row.last_error.expect("the reason is recorded");
+    assert!(text.contains("replay"), "{text}");
+    for secret in [
+        "the-right-token".to_string(),
+        captured.proof.clone(),
+        captured.nonce.clone(),
+    ] {
+        assert!(!text.contains(&secret), "{text}");
+    }
+
+    drop(first);
+    shutdown.cancel();
+}
+
+/// A proof whose timestamp is outside the +/-60 s window is refused in
+/// either direction, and the recorded reason names the offset (issue
+/// #486, R2, R4).
+#[tokio::test]
+async fn a_stale_proof_is_refused_and_names_the_offset() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-ahead", "the-right-token").await;
+    seed_tun(&app, "office-behind", "the-right-token").await;
+
+    let now = chrono::Utc::now().timestamp();
+    for (name, ts, direction) in [
+        ("office-ahead", now + 300, "ahead"),
+        ("office-behind", now - 300, "behind"),
+    ] {
+        let nonce = unique_nonce();
+        let proof = proof_at("the-right-token", ts, &nonce);
+        let failure = authenticate(&app, Some(proof.clone()), name, TransportKind::Tcp)
+            .await
+            .expect_err("a stale proof is refused");
+        assert_eq!(failure.status, 401);
+        assert_eq!(failure.kind, Some(TunErrorKind::TokenMismatch));
+
+        let row = read_tun(&app, name).await;
+        assert_eq!(row.last_error_kind.as_deref(), Some("token_mismatch"));
+        let text = row.last_error.expect("the reason is recorded");
+        assert!(
+            text.contains("seconds ahead") || text.contains("seconds behind"),
+            "{text}"
+        );
+        assert!(text.contains(direction), "{text}");
+        let recorded: i64 = text
+            .split_whitespace()
+            .find_map(|word| word.parse().ok())
+            .expect("the offset is named");
+        let expected = (ts - chrono::Utc::now().timestamp()).abs();
+        assert!((recorded - expected).abs() <= 2, "{text}");
+        assert!(!text.contains(&nonce), "{text}");
+        assert!(!text.contains(&proof.proof), "{text}");
+        assert!(!text.contains("the-right-token"), "{text}");
+    }
+}
+
+/// A handshake with no proof headers is a 401 and is recorded as
+/// `token_mismatch`; an Authorization bearer token no longer opens a
+/// session (issue #486, R4, R6).
+#[tokio::test]
+async fn missing_proof_headers_are_refused_even_with_a_bearer_token() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-no-proof", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = start_tunnel_server(server, &listen, stop).await;
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    let mut stream = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect");
+    let request = format!(
+        "GET /tunnel?name=office-no-proof HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer the-right-token\r\n{TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("write the upgrade request");
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer).await;
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    assert!(
+        !answer.contains("101 Switching Protocols"),
+        "a refused connection must not carry the success answer: {answer}"
+    );
+    assert!(app.tun_sessions.sessions("office-no-proof").is_empty());
+
+    let row = read_tun(&app, "office-no-proof").await;
+    assert_eq!(row.last_error_kind.as_deref(), Some("token_mismatch"));
+    let text = row.last_error.expect("the reason is recorded");
+    assert!(text.contains("proof"), "{text}");
+    assert!(!text.contains("the-right-token"), "{text}");
+    shutdown.cancel();
+}
+
+/// A row whose stored token is empty refuses every proof, including
+/// one computed for the empty token (issue #486, R5).
+#[tokio::test]
+async fn an_empty_stored_token_refuses_every_proof() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-empty", "").await;
+    let proof = proof_at("", chrono::Utc::now().timestamp(), &unique_nonce());
+    let failure = authenticate(&app, Some(proof), "office-empty", TransportKind::Tcp)
+        .await
+        .expect_err("an empty token refuses every proof");
+    assert_eq!(failure.status, 401);
+    assert_eq!(failure.kind, Some(TunErrorKind::TokenMismatch));
+
+    let row = read_tun(&app, "office-empty").await;
+    assert_eq!(row.last_error_kind.as_deref(), Some("token_mismatch"));
+}
+
+/// A proof that does not verify does not consume its nonce: a later
+/// handshake with the real token and the same nonce still succeeds
+/// (issue #486, R3).
+#[tokio::test]
+async fn a_failed_proof_does_not_consume_the_nonce() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-unused-nonce", "the-right-token").await;
+    let nonce = unique_nonce();
+    let ts = chrono::Utc::now().timestamp();
+
+    let wrong = proof_at("the-wrong-token", ts, &nonce);
+    authenticate(&app, Some(wrong), "office-unused-nonce", TransportKind::Tcp)
+        .await
+        .expect_err("the wrong token is refused");
+
+    let right = proof_at("the-right-token", ts, &nonce);
+    authenticate(
+        &app,
+        Some(right),
+        "office-unused-nonce",
+        TransportKind::Quic,
+    )
+    .await
+    .expect("the verified proof with the same nonce is accepted");
+}
+
+/// A version-3 QUIC tun sends the old AUTH line shape (no proof, ts or
+/// nonce) and is refused with a message naming both versions, recorded
+/// as `protocol_version` (issue #486, R6).
+#[tokio::test]
+async fn a_version_three_quic_tun_is_refused_with_both_versions() {
+    let (dir, app) = test_app().await;
+    seed_tun(&app, "office-quic-v3", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let service =
+        quic::QuicService::new(addr.parse().expect("socket addr"), dir.path().join("certs"));
+    let ctx = crate::runtime::ServiceContext::new(app.clone(), shutdown.clone());
+    tokio::spawn(async move {
+        let _ = crate::runtime::Service::run(&service, ctx).await;
+    });
+    wait_until_udp_bound(&addr).await;
+
+    let pins = PinStore::open(dir.path().join("v3.pins")).expect("open the pin store");
+    let transport =
+        QuicClientTransport::connect(addr.parse().expect("socket addr"), "127.0.0.1", &pins)
+            .await
+            .expect("the quic transport connects")
+            .0;
+    let (send, recv) = transport
+        .connection()
+        .open_bi()
+        .await
+        .expect("open the control stream");
+    let mut control = pangolin_tun::QuicBiStream::new(send, recv);
+    control
+        .write_all(b"AUTH the-token office-quic-v3 3 pid=4242 hostname=office.example.com\r\n")
+        .await
+        .expect("write the old AUTH line");
+    let answer = quic_refusal(transport.connection(), &mut control).await;
+    assert!(
+        answer.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION)),
+        "{answer}"
+    );
+    assert!(answer.contains("v3"), "{answer}");
+
+    let row = read_tun(&app, "office-quic-v3").await;
+    assert_eq!(row.last_error_kind.as_deref(), Some("protocol_version"));
+    let text = row.last_error.expect("the reason is recorded");
+    assert!(
+        text.contains(&format!("v{}", TUNNEL_PROTOCOL_VERSION)),
+        "{text}"
+    );
+    assert!(text.contains("v3"), "{text}");
+    shutdown.cancel();
+}
+
+/// A QUIC AUTH line without the proof fields is refused with ERR and
+/// recorded as `token_mismatch` (issue #486, R4).
+#[tokio::test]
+async fn a_quic_handshake_without_proof_fields_records_token_mismatch() {
+    let (dir, app) = test_app().await;
+    seed_tun(&app, "office-quic-bad", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let service =
+        quic::QuicService::new(addr.parse().expect("socket addr"), dir.path().join("certs"));
+    let ctx = crate::runtime::ServiceContext::new(app.clone(), shutdown.clone());
+    tokio::spawn(async move {
+        let _ = crate::runtime::Service::run(&service, ctx).await;
+    });
+    wait_until_udp_bound(&addr).await;
+
+    let pins = PinStore::open(dir.path().join("bad.pins")).expect("open the pin store");
+    let transport =
+        QuicClientTransport::connect(addr.parse().expect("socket addr"), "127.0.0.1", &pins)
+            .await
+            .expect("the quic transport connects")
+            .0;
+    let (send, recv) = transport
+        .connection()
+        .open_bi()
+        .await
+        .expect("open the control stream");
+    let mut control = pangolin_tun::QuicBiStream::new(send, recv);
+    control
+        .write_all(b"AUTH deadbeef office-quic-bad 4 ts=1234567890\r\n")
+        .await
+        .expect("write the malformed AUTH line");
+    let answer = quic_refusal(transport.connection(), &mut control).await;
+    assert!(answer.contains("Unauthorized"), "{answer}");
+
+    let row = read_tun(&app, "office-quic-bad").await;
+    assert_eq!(row.last_error_kind.as_deref(), Some("token_mismatch"));
+    let text = row.last_error.expect("the reason is recorded");
+    assert!(text.contains("proof"), "{text}");
+    assert!(!text.contains("the-right-token"), "{text}");
+    assert!(!text.contains("deadbeef"), "{text}");
     shutdown.cancel();
 }
 
@@ -377,10 +752,14 @@ impl RawTunnelClient {
         let mut stream = tokio::net::TcpStream::connect(addr)
             .await
             .expect("connect to the tunnel listener");
+        let proof = fresh_proof(token);
         let mut request = format!(
             "GET /tunnel?name={name} HTTP/1.1\r\nHost: {addr}\r\n\
-                 Authorization: Bearer {token}\r\n\
-                 {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n"
+                 {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n\
+                 {TUNNEL_PROOF_HEADER}: {}\r\n\
+                 {TUNNEL_TS_HEADER}: {}\r\n\
+                 {TUNNEL_NONCE_HEADER}: {}\r\n",
+            proof.proof, proof.ts, proof.nonce
         );
         if let Some(pid) = pid {
             request.push_str(&format!("{TUNNEL_PID_HEADER}: {pid}\r\n"));
@@ -427,13 +806,8 @@ async fn reset_after_upgrade_request(addr: &str, name: &str, token: &str) {
     let mut stream = tokio::net::TcpStream::connect(addr)
         .await
         .expect("connect to the tunnel listener");
-    let request = format!(
-        "GET /tunnel?name={name} HTTP/1.1\r\nHost: {addr}\r\n\
-             Authorization: Bearer {token}\r\n\
-             {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n\
-             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-             Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-    );
+    let proof = fresh_proof(token);
+    let request = upgrade_request(addr, name, &proof);
     stream
         .write_all(request.as_bytes())
         .await
@@ -846,17 +1220,11 @@ async fn a_refused_connection_never_answers_with_a_success() {
     });
     wait_until_tcp_bound(&addr).await;
 
-    // The token does not match: the gateway refuses the session.
+    // The proof does not verify: the gateway refuses the session.
     let mut stream = tokio::net::TcpStream::connect(&addr)
         .await
         .expect("connect");
-    let request = format!(
-        "GET /tunnel?name=office-refused HTTP/1.1\r\nHost: {addr}\r\n\
-             Authorization: Bearer the-wrong-token\r\n\
-             {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n\
-             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-             Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-    );
+    let request = upgrade_request(&addr, "office-refused", &fresh_proof("the-wrong-token"));
     stream.write_all(request.as_bytes()).await.expect("write");
     let mut answer = Vec::new();
     let _ = stream.read_to_end(&mut answer).await;
@@ -889,7 +1257,7 @@ async fn an_expired_token_records_expired() {
 
     let failure = authenticate(
         &app,
-        "the-right-token",
+        Some(fresh_proof("the-right-token")),
         "office-expired",
         TransportKind::Quic,
     )
@@ -921,7 +1289,7 @@ async fn a_disabled_tun_records_disabled() {
 
     let failure = authenticate(
         &app,
-        "the-right-token",
+        Some(fresh_proof("the-right-token")),
         "office-disabled",
         TransportKind::Tcp,
     )
@@ -940,9 +1308,14 @@ async fn an_unknown_name_records_nothing() {
     let (_dir, app) = test_app().await;
     seed_tun(&app, "office-known", "the-right-token").await;
 
-    let failure = authenticate(&app, "anything", "ghost", TransportKind::Tcp)
-        .await
-        .expect_err("an unknown name is refused");
+    let failure = authenticate(
+        &app,
+        Some(fresh_proof("anything")),
+        "ghost",
+        TransportKind::Tcp,
+    )
+    .await
+    .expect_err("an unknown name is refused");
     assert_eq!(failure.status, 401);
     assert!(failure.kind.is_none(), "there is no row to attribute it to");
 
@@ -956,23 +1329,34 @@ async fn an_unknown_name_records_nothing() {
     assert_eq!(tuns[0].last_error, None);
 }
 
-/// The recorded text never carries the token or its sha256 — neither
-/// on the row nor in the KynoDash's view (issue #285, R7).
+/// The recorded text never carries the token, the proof, the nonce or
+/// a sha256 — neither on the row nor in the KynoDash's view (issue
+/// #285, R7; issue #486, R4).
 #[tokio::test]
 async fn last_error_never_contains_the_token() {
     let (_dir, app) = test_app().await;
     seed_tun(&app, "office-leak", "the-right-token").await;
     let presented = "s3cr3t-presented-token";
+    let presented_proof = fresh_proof(presented);
 
-    let failure = authenticate(&app, presented, "office-leak", TransportKind::Quic)
-        .await
-        .expect_err("the token does not match");
+    let failure = authenticate(
+        &app,
+        Some(presented_proof.clone()),
+        "office-leak",
+        TransportKind::Quic,
+    )
+    .await
+    .expect_err("the proof does not verify");
     assert_eq!(failure.status, 401);
 
     let row = read_tun(&app, "office-leak").await;
+    assert_eq!(row.last_error_kind.as_deref(), Some("token_mismatch"));
     let text = row.last_error.clone().expect("the reason is recorded");
     for secret in [
         presented.to_string(),
+        presented_proof.proof.clone(),
+        presented_proof.ts.clone(),
+        presented_proof.nonce.clone(),
         kyno_core::db::sha256_hex(presented),
         kyno_core::db::sha256_hex("the-right-token"),
     ] {
@@ -998,9 +1382,14 @@ async fn tun_success_clears_the_last_error() {
     .await;
     assert!(read_tun(&app, "office-back").await.last_error.is_some());
 
-    authenticate(&app, "the-right-token", "office-back", TransportKind::Quic)
-        .await
-        .expect("the tun authenticates");
+    authenticate(
+        &app,
+        Some(fresh_proof("the-right-token")),
+        "office-back",
+        TransportKind::Quic,
+    )
+    .await
+    .expect("the tun authenticates");
     mark_tun_online(&app, "office-back").await;
 
     let row = read_tun(&app, "office-back").await;
@@ -1214,13 +1603,7 @@ async fn a_tun_event_is_recorded_with_its_transport() {
 /// A raw upgrade request for a tun node, with the protocol version and
 /// the WebSocket headers the gateway requires.
 fn raw_upgrade_request(addr: &str, name: &str, token: &str) -> String {
-    format!(
-        "GET /tunnel?name={name} HTTP/1.1\r\nHost: {addr}\r\n\
-         Authorization: Bearer {token}\r\n\
-         {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n\
-         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-         Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
-    )
+    upgrade_request(addr, name, &fresh_proof(token))
 }
 
 /// A client that opens a connection and sends nothing is closed at the

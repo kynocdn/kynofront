@@ -118,11 +118,14 @@ async fn stored_tun(app: &Arc<App>, name: &str) -> Tun {
         .expect("the tun exists")
 }
 
-/// What the gateway's authentication path answers for a token.
+/// What the gateway's authentication path answers for a proof of
+/// possession over `token` (issue #486).
 async fn auth_state(app: &Arc<App>, name: &str, token: &str) -> TunAuthState {
+    const TS: &str = "1700000000";
+    const NONCE: &str = "00112233445566778899aabbccddeeff";
     let name = name.to_string();
-    let token = token.to_string();
-    app.with_db(move |db| kyno_core::db::tun_auth_state(db, &name, &token))
+    let proof = pangolin_tun::proof_for(token, TS, NONCE);
+    app.with_db(move |db| kyno_core::db::tun_auth_state(db, &name, TS, NONCE, &proof))
         .await
         .expect("the query ran")
         .expect("the auth state is read")

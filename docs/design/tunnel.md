@@ -23,7 +23,7 @@ crates.io dependency. Both ends of the tunnel share the crate's protocol
 version, and other implementations can use it as a reference.
 
 This repository implements the gateway side (`crates/front/src/tunnel/`):
-the accept loops, token validation, session registry, and Pingora L4
+the accept loops, proof-of-possession validation, session registry, and Pingora L4
 connector. The tunnel client binary (`crates/tun/`) reads `tun.yml` and
 passes the parsed settings to the crate. The crate provides the codecs,
 transports, trust-on-first-use pin store, and client implementation.
@@ -129,8 +129,11 @@ system grants.
 
 The transport that existed before issue #153: a WebSocket upgrade on
 the tunnel port carrying a yamux session, with the streams carrying
-bytes instead of frames. The token stays in the WebSocket upgrade
-request, and the gateway's existing token validation is unchanged.
+bytes instead of frames. The upgrade request carries the proof of
+possession — `X-Pangolin-Tunnel-Proof`, `X-Pangolin-Tunnel-Ts` and
+`X-Pangolin-Tunnel-Nonce` — instead of the token, and the gateway
+verifies it against the node's stored token as described under
+[Authentication](#authentication).
 See [What the tunnel transport does not
 protect](#what-the-tunnel-transport-does-not-protect) for what that
 request does not protect and what an operator can do about it.
@@ -144,14 +147,14 @@ belongs to the **TCP** listener only: a UDP socket has no backlog.
 ### Bounded pre-auth work
 
 Both listeners accept connections from anywhere, and a connection is
-unauthenticated until its token has been checked against the `tun`
-table (issue #471). Two bounds stop an unauthenticated peer from
-holding a task, a socket or memory indefinitely:
+unauthenticated until its proof of possession has been checked against
+the `tun` table (issue #471). Two bounds stop an unauthenticated peer
+from holding a task, a socket or memory indefinitely:
 
 - **Handshake deadlines.** On the WebSocket/TCP listener, a
   connection's pre-auth phase — reading the upgrade request, checking
-  the protocol version and authenticating the token — is bounded by
-  **10 seconds** (`TCP_HANDSHAKE_TIMEOUT_SECS` in
+  the protocol version and verifying the proof of possession — is
+  bounded by **10 seconds** (`TCP_HANDSHAKE_TIMEOUT_SECS` in
   `crates/front/src/tunnel.rs`). A connection that has not finished it
   is closed and its task ends. The deadline covers the pre-auth phase
   only: an established session is long-lived by design and is not
@@ -227,9 +230,10 @@ configuration keys are a published contract.
 ### The tunnel protocol version
 
 The tunnel's wire format changed in issue #153, so the tun and the
-gateway must be upgraded together, and it changed again in issue #291
-(the diagnostics below), so the version is now **3**. Each transport
-carries the version in its own handshake:
+gateway must be upgraded together, it changed again in issue #291 (the
+diagnostics below), and it changed again in issue #486 (the proof of
+possession below), so the version is now **4**. Each transport carries
+the version in its own handshake:
 
 - the WebSocket/TCP transport sends it as an extra header of the
   upgrade request (`X-Pangolin-Tunnel-Version`);
@@ -237,13 +241,13 @@ carries the version in its own handshake:
 
 A mismatch is refused during the handshake with a message naming
 **both** versions, rather than failing later inside the protocol. The
-gateway accepts **only** version 3 — there is no transition period
+gateway accepts **only** version 4 — there is no transition period
 that speaks two versions at once.
 
 The **protocol** version is the compatibility contract, not the crate
-version: the gateway's dependency is a caret on the crate's `0.4`
-line, so a later `0.4.x` is admitted — and such a release must not
-change the wire format. A release that did would ship as `0.5.0`.
+version: the gateway's dependency is a caret on the crate's `0.5`
+line, so a later `0.5.x` is admitted — and such a release must not
+change the wire format. A release that did would ship as `0.6.0`.
 
 ### The diagnostics the tun reports
 
@@ -310,19 +314,58 @@ closed, and the QUIC endpoint goes down with them.
 
 ## Authentication
 
-The WebSocket/TCP transport keeps the token in the upgrade request.
-QUIC has no upgrade request to carry it in, so the tun opens a
+The handshake proves possession of the node's token without sending the
+token itself. The tun computes an HMAC-SHA256 proof over the exact bytes
+of `ts` immediately followed by `nonce` (`pangolin_tun::proof_for`),
+keyed by the token; the gateway verifies it with
+`pangolin_tun::verify_proof` in constant time.
+
+The WebSocket/TCP transport carries the proof in three headers of the
+upgrade request:
+
+```
+X-Pangolin-Tunnel-Proof: <64 hex>
+X-Pangolin-Tunnel-Ts: <unix seconds>
+X-Pangolin-Tunnel-Nonce: <32 hex>
+```
+
+QUIC has no upgrade request to carry them in, so the tun opens a
 control stream right after the handshake and writes:
 
 ```
-tun → gateway:  AUTH <token> <name> <protocol-version>\r\n
+tun → gateway:  AUTH <proof> <name> <protocol-version> ts=<ts> nonce=<nonce> [pid=…] [hostname=…]\r\n
 gateway → tun:  OK <protocol-version>\r\n      (or)   ERR <reason>\r\n
 ```
 
-The gateway validates the token against the `tun` table **before** it
-opens any request stream on that connection. An invalid token closes
-the connection and is logged the same way an invalid WebSocket token
-is.
+The gateway looks the row up by name, reads the cleartext `tun.token`
+and verifies the proof before it opens any request stream on that
+connection (`kyno_core::db::tun_auth_state`). A row whose `tun.token`
+is empty refuses every proof, including one computed for the empty
+token. The `enabled` and `expires_at` checks keep their order: the
+proof is verified first, then the row's state is checked.
+
+Two checks follow a verified proof:
+
+- **Freshness window.** `ts` must be within **±60 seconds** of the
+  gateway clock (`PROOF_FRESHNESS_WINDOW` in
+  `crates/front/src/tunnel.rs`, a constant rather than a configuration
+  key). A stale proof is refused and the recorded reason names the
+  offset, so a clock problem is visible on the row.
+- **Replay cache.** A nonce that already authenticated is refused. The
+  cache is process-local (`ACCEPTED_NONCES`, so a graceful reload keeps
+  it and a restart clears it) and bounded (`REPLAY_CACHE_CAPACITY`,
+  4096 entries, with expired entries pruned and the oldest evicted). A
+  nonce is inserted **only after** the proof verifies and `ts` is
+  fresh, so unauthenticated traffic cannot fill it; entries expire with
+  the freshness window.
+
+Every new refusal mode — a bad proof, a stale timestamp, a replayed
+nonce, a missing proof header or malformed QUIC credential field —
+records `last_error_kind = token_mismatch`; the free text names the
+reason and carries neither the proof, the nonce nor the token. No new
+`TunErrorKind` variant is added. The WebSocket/TCP path answers 401
+(or 403 for disabled, 500 for a failed lookup) and the QUIC path answers
+`ERR`, exactly as before.
 
 ### When the gateway answers
 
@@ -340,9 +383,10 @@ gateway has dropped it — and that was exactly what happened before
 issue #291, when a second connection under the same name was refused
 *after* the first one had already been told `101`.
 
-A connection the gateway refuses — a wrong token, an expired one, a
-disabled node, a protocol version it does not speak — never carries a
-success answer: the tun gets `ERR` or an HTTP error instead.
+A connection the gateway refuses — a bad, stale or replayed proof, an
+expired row, a disabled node, a protocol version it does not speak —
+never carries a success answer: the tun gets `ERR` or an HTTP error
+instead.
 
 ## The session registry
 
@@ -463,7 +507,7 @@ columns added by the V18 migration:
 
 | column | holds |
 | --- | --- |
-| `last_error` | the gateway's own technical wording. It may name the tun; it never carries the token or the token's sha256 |
+| `last_error` | the gateway's own technical wording. It may name the tun; it never carries the token, the proof, the nonce or a digest |
 | `last_error_kind` | one of the four kinds below |
 | `last_error_at` | RFC-3339, when the gateway recorded it |
 | `last_error_transport` | `quic` or `tcp` — the transport the attempt came in on |
@@ -473,9 +517,9 @@ and aggregate on it while the free text keeps the detail:
 
 | kind | the gateway refused the connection because |
 | --- | --- |
-| `token_mismatch` | the name exists, but the presented token's sha256 is not the stored `token_hash` |
-| `expired` | the token matched, but `expires_at` is in the past |
-| `disabled` | the token matched, but the row is `enabled = 0` |
+| `token_mismatch` | the name exists, but the proof did not verify, was stale beyond ±60 s, replayed an accepted nonce, or its credential fields were missing/malformed |
+| `expired` | the proof verified, but `expires_at` is in the past |
+| `disabled` | the proof verified, but the row is `enabled = 0` |
 | `protocol_version` | the tun speaks a protocol version the gateway does not |
 
 The `duplicate_name` kind is gone: since issue #291 a node holds
@@ -487,14 +531,15 @@ the gateway never writes it again.
 The rules around the four columns:
 
 - **Only a failure the gateway can attribute to a row is recorded.** An
-  unknown name, a malformed `AUTH` line, an upgrade request without
-  `?name=`, a handshake that never completes and a database read that
-  fails have no row to show it on — they stay in the log. A name the
-  `tun` table does not hold never costs a write, because the tunnel
-  port is usually public and anyone can send it names.
+  unknown name, an `AUTH` line too malformed to carry a name, an
+  upgrade request without `?name=`, a handshake that never completes and
+  a database read that fails have no row to show it on — they stay in
+  the log. A name the `tun` table does not hold never costs a write,
+  because the tunnel port is usually public and anyone can send it
+  names.
 - **One write per name per ten seconds.** The throttle is process-local
   and keyed by the tun's name; a name that is already failing keeps the
-  error it has, so a client retrying with a wrong token cannot turn the
+  error it has, so a client retrying with a bad proof cannot turn the
   database into the bottleneck. The throttle map only ever holds names
   that have a row.
 - **A successful connection clears all four columns** and sets
@@ -510,10 +555,10 @@ The rules around the four columns:
   handshake and the request path never see it. The writes run on the
   blocking pool, like every other database access.
 - **The answer the tun receives does not change.** The gateway tells a
-  wrong token and an expired one apart *internally*; both are still a
-  401, a disabled tun is still a 403, and a database failure is still a
-  500. The wire protocol is a published contract, and a finer answer
-  would also tell a caller whether a name exists.
+  bad/stale/replayed proof and an expired row apart *internally*; both
+  are still a 401, a disabled tun is still a 403, and a database failure
+  is still a 500. The wire protocol is a published contract, and a finer
+  answer would also tell a caller whether a name exists.
 
 ## What `tun.online` means
 
@@ -591,10 +636,11 @@ proves the key.
 **A trust failure never falls back.** The tun falls back to the
 WebSocket/TCP transport when the gateway cannot be *reached* (the
 network blocks UDP), but not when it cannot be *trusted*: the fallback
-is unencrypted, so falling back would hand the bearer token to
-whoever is presenting the wrong certificate. The tun refuses, says so
-in the log, and tells the operator to fix the pin — or to choose
-`transport: tcp` deliberately if they want the downgrade.
+is unencrypted, so falling back would hand the handshake's proof,
+timestamp and nonce — and the traffic — to whoever is presenting the
+wrong certificate. The tun refuses, says so in the log, and tells the
+operator to fix the pin — or to choose `transport: tcp` deliberately if
+they want the downgrade.
 
 ## The fallback policy
 
@@ -989,7 +1035,7 @@ and the path is the request's own.
 | Serialization | None — raw bytes | The tunnel is a byte pipe; the gateway's HTTP stack does the framing. |
 | Certificate | Self-signed, generated by the gateway, persisted | The tunnel has no public hostname of its own, and an operator should not have to obtain a certificate to run a tunnel. |
 | Trust | Trust on first use, a **list** of fingerprints | The operator has no certificate to install on the tun, and a list keeps a multi-node deployment working without copying certificates between nodes. |
-| Auth | `token` matched against the `tun` table | DB-driven; rotate by editing one row + `/api/reload`. |
+| Auth | Proof of possession verified against `tun.token`, with a ±60 s freshness window and a process-local nonce replay cache | DB-driven; the token never crosses the wire and rotates by editing one row + `/api/reload`. |
 | Multi-tenant | `tun_name` is the primary key on the gateway | Sites route via `backend: <tun_name>:http://…` |
 | Reconnect | Exponential backoff (1 → 30 s, ×2 per failure) + ≤ 500 ms jitter; **resets to 1 s after a successful session** | Survives gateway restarts and network blips. |
 | Transport choice | Once per session | Switching transports with requests in flight needs a rule for those requests; the tunnel reconnects on its own, so the next session re-decides. |
@@ -1125,9 +1171,9 @@ tunnel both benefit from it, and this window does not reach them.
 
 ### What the tunnel transport does not protect
 
-Checked against `pangolin-tun 0.4.1` (protocol version 3). The
-manifest names the dependency as a caret on the `0.4` line, so cargo
-would admit a later `0.4.x`; `tests/src/pangolin_tun_dependency.rs`
+Checked against `pangolin-tun 0.5.0` (protocol version 4). The
+manifest names the dependency as a caret on the `0.5` line, so cargo
+would admit a later `0.5.x`; `tests/src/pangolin_tun_dependency.rs`
 pins the **locked** version and its checksum, so a release that moves
 either fails the test instead of silently changing the facts below.
 
@@ -1135,22 +1181,24 @@ The tunnel exists to make a private backend reachable through a public
 gateway. It is a reach and availability tool, not a security boundary,
 and four properties of its transport follow from that.
 
-**The fallback is an unencrypted leg, and the token crosses it.** The
-WebSocket/TCP transport writes the upgrade request that
-`build_ws_upgrade_request` builds — `GET /tunnel?name=<name>` with an
-`Authorization: Bearer <token>` header — onto a plain `TcpStream` in
-`connect_tcp`. Nothing encrypts the leg. One sniffed upgrade request
-yields the `(name, token)` pair the gateway's handshake checks: the
-gateway compares `sha256_hex(token)` against `tun.token_hash`
-(`kyno_core::db::tun_auth_state`) and binds nothing to the source
-address, so the reader can connect as the tun. The leg itself is
-never encrypted — a change to what the handshake carries does not
-encrypt it. A site whose backend is `http://` has its request and
-response bytes cross the leg in cleartext; a site whose backend is
-`https://` has the gateway originate TLS to the backend over the
-tunnel stream, so the leg carries the metadata (the node name, the pid
-and host name diagnostics, the `CONNECT host:port` target) and the
-traffic's shape rather than the content.
+**The fallback is an unencrypted leg, and the handshake credential
+crosses it.** The WebSocket/TCP transport writes the upgrade request
+that `build_ws_upgrade_request` builds — `GET /tunnel?name=<name>` with
+the `X-Pangolin-Tunnel-Proof`, `-Ts` and `-Nonce` headers — onto a
+plain `TcpStream` in `connect_tcp`. Nothing encrypts the leg. The token
+itself never crosses the wire, but one sniffed upgrade request yields
+the proof, timestamp and nonce: the gateway verifies the proof against
+`tun.token` (`kyno_core::db::tun_auth_state`) and binds nothing to the
+source address, so a reader who replays the captured proof inside the
+±60 s freshness window and before the nonce is remembered — or after a
+gateway restart, because the replay cache is process-local — can
+connect as the tun. The leg itself is never encrypted — a change to
+what the handshake carries does not encrypt it. A site whose backend is
+`http://` has its request and response bytes cross the leg in cleartext;
+a site whose backend is `https://` has the gateway originate TLS to the
+backend over the tunnel stream, so the leg carries the metadata (the
+node name, the pid and host name diagnostics, the `CONNECT host:port`
+target) and the traffic's shape rather than the content.
 
 What an operator can do today: pin `transport: quic` where UDP is
 reachable; or keep the fallback leg inside a network the operator
@@ -1162,11 +1210,10 @@ terminator); or bind `tunnel.addr` to a private interface so the
 fallback is not on the public edge. Terminating TLS in front of the
 tunnel port on its own does not work: the tun client cannot originate
 TLS (`TunSettings` carries no TLS option and `connect_tcp` writes the
-plaintext upgrade onto the socket). A token believed to have been read
-is rotated by editing the row and reloading; an unexpected session is
-visible on the `/tun` page, which lists every session with the address
-the gateway saw it come from. The token is the one property that
-changes; see the closing paragraph.
+plaintext upgrade onto the socket). If a token is believed to have been
+read, rotate it by editing the row and reloading; an unexpected session
+is visible on the `/tun` page, which lists every session with the
+address the gateway saw it come from.
 
 **The fallback is chosen when QUIC cannot be reached, so a network that
 blocks UDP lands on the unencrypted leg.** `quic_failure_falls_back`
@@ -1192,7 +1239,9 @@ pinned without anything to check it against. A middleman present at
 that first contact presents its own certificate — the handshake
 signature is still verified, so it has to hold the matching private
 key — and is pinned in place of the gateway; the tun then sends its
-token and its traffic over that connection. What an operator can do
+handshake proof and its traffic over that connection (the token itself
+never crosses the wire, but a middleman sees and can relay the traffic
+and replay the captured proof inside the freshness window). What an operator can do
 today: write the gateway's fingerprint — logged at startup as
 `tunnel: QUIC certificate fingerprint …` — into the pin file
 (`tun.<name>.<address>-<hash>.pins`, one fingerprint per line) before
@@ -1220,15 +1269,13 @@ more than the backends it serves, and read the dial targets in the
 gateway's tun log ([`tun-log.md`](tun-log.md), the `target` field of a
 request or error row).
 
-Of the four properties, only the token changes. A proof-of-possession
-handshake replaces the cleartext bearer token: it belongs in the
-`pangolin-tun` crate, is released and shipped together with the
-gateway, and bumps the protocol version (AGENTS.md rule 8). That
-change does not encrypt the fallback leg — it changes what the
-handshake carries, while the leg stays plaintext. This repository
-keeps no fork of the crate and no `[patch]` entry for it (rule 7), and
-the gateway must not work around the unrestricted dial target by
-filtering it: the tun is the side that dials. The other three
-properties are deliberate trade-offs with no change planned. This
-document describes protocol version 3 and is updated when that change
-ships.
+The proof-of-possession handshake shipped in protocol version 4
+(issue #486) and removed the token from the wire; the fallback leg is
+still plaintext, so the proof, timestamp, nonce and diagnostics cross
+it in cleartext, and a captured proof is replayable inside the ±60 s
+window or after a gateway restart (the replay cache is process-local).
+That change did not encrypt the fallback leg. This repository keeps no
+fork of the crate and no `[patch]` entry for it (rule 7), and the
+gateway must not work around the unrestricted dial target by filtering
+it: the tun is the side that dials. The other three properties are
+deliberate trade-offs with no change planned.

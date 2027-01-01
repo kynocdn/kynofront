@@ -34,12 +34,12 @@ const CRATE: &str = "pangolin-tun";
 /// The published artefact's checksum — the `sha256` of the `.crate`
 /// file on crates.io.
 ///
-/// A re-publish of 0.4.1 under different content would not resolve to
+/// A re-publish of 0.5.0 under different content would not resolve to
 /// the same checksum, and cargo would refuse the lockfile.
-const CHECKSUM: &str = "b76964c0ac24b3d19631737316c67288622a195cbbc6673fef02e422f7474ad7";
+const CHECKSUM: &str = "b87da74915fd1e51a122d8cc420e199a9dcebb9f5d5bcd3677d8fea5416719f2";
 
 /// The version the lockfile must resolve.
-const VERSION: &str = "0.4.1";
+const VERSION: &str = "0.5.0";
 
 /// Every Rust file under `dir`, recursively.
 fn rust_files(dir: &Path) -> Vec<PathBuf> {
@@ -163,11 +163,11 @@ fn requirement() -> String {
 /// The workspace depends on the **published** crate: a version
 /// requirement, not a path.
 ///
-/// The requirement is a caret on the 0.4 line (issue #291).  0.4.0 is
-/// the release that carries **protocol version 3** — the tun reports
-/// its pid and its host name alongside the token, and the gateway
-/// records them as the session's diagnostics.  A `path` key would mean
-/// the in-tree copy crept back.
+/// The requirement is a caret on the 0.5 line (issue #486).  0.5.0 is
+/// the release that carries **protocol version 4** — the proof of
+/// possession handshake — and 0.4.0 carried **protocol version 3**
+/// (diagnostics alongside the token).  A `path` key would mean the
+/// in-tree copy crept back.
 #[test]
 fn the_workspace_depends_on_the_published_crate() {
     let manifest = parse_toml("Cargo.toml");
@@ -183,20 +183,21 @@ fn the_workspace_depends_on_the_published_crate() {
     );
     let version = requirement();
     assert!(
-        version.starts_with("0.4"),
-        "the {CRATE} dependency must ask for the 0.4 line, got {version:?}"
+        version.starts_with("0.5"),
+        "the {CRATE} dependency must ask for the 0.5 line, got {version:?}"
     );
 }
 
-/// The requirement must not admit a release that carries the
-/// high-concurrency defects of issue #339.
+/// The requirement must not admit the releases that predate protocol
+/// version 4.
 ///
 /// 0.4.0 dropped streams on the yamux fallback channel, deadlocked
 /// `relay_bidirectional` under full duplex and carried quinn's
-/// default limit of 100 concurrent QUIC streams.  A requirement of
-/// `"0.4"` admits 0.4.0, so a re-resolution that fell back to it
-/// would put the defects back; the manifest names 0.4.1 as the
-/// floor instead.
+/// default limit of 100 concurrent QUIC streams (issue #339).  0.4.1
+/// fixed those defects but still speaks protocol version 3's bearer
+/// handshake (issue #486).  A requirement that admitted either would
+/// let a re-resolution fall back to a release the gateway refuses or
+/// to the old defects; the manifest names 0.5.0 as the floor instead.
 ///
 /// The check is `semver`'s: a hand-rolled comparator would have to
 /// reimplement the caret rules, and the requirement is a caret.
@@ -205,11 +206,14 @@ fn the_requirement_does_not_admit_the_buggy_release() {
     let version = requirement();
     let requirement = semver::VersionReq::parse(&version)
         .unwrap_or_else(|e| panic!("{version} is not a semver requirement: {e}"));
-    assert!(
-        !requirement.matches(&semver::Version::new(0, 4, 0)),
-        "the {CRATE} requirement {version} admits 0.4.0 — that release carries the \
-         stream-limit and relay defects of issue #339"
-    );
+    for old in [semver::Version::new(0, 4, 0), semver::Version::new(0, 4, 1)] {
+        assert!(
+            !requirement.matches(&old),
+            "the {CRATE} requirement {version} admits {old} — that release carries \
+             the stream-limit and relay defects of issue #339 or the protocol-3 \
+             bearer handshake of issue #486"
+        );
+    }
 }
 
 /// Every consumer inherits the dependency — none of them declares a
@@ -287,35 +291,50 @@ fn the_locked_checksum_is_the_published_artefact() {
 
 /// The gateway and the tun both speak the **same** protocol version.
 ///
-/// The wire format changed with issue #291: the tun reports its pid
-/// and its host name alongside the token, so the handshake carries
-/// diagnostics the gateway did not have before.  A tun and a gateway
-/// that were not upgraded together refuse each other with a version
-/// mismatch — the constant now lives in the crate, and asserting it
-/// here pins the value the two ends agree on.
+/// The wire format changed with issue #486: the bearer token left the
+/// wire and both transports present a proof of possession, so the
+/// handshake carries protocol version 4.  A tun and a gateway that were
+/// not upgraded together refuse each other with a version mismatch —
+/// the constant lives in the crate, and asserting it here pins the
+/// value the two ends agree on.
 #[test]
-fn the_protocol_version_is_three() {
+fn the_protocol_version_is_four() {
     assert_eq!(
         pangolin_tun::TUNNEL_PROTOCOL_VERSION,
-        3,
-        "the tunnel's protocol version must be 3 — the handshake carries the \
-         tun's pid and host name"
+        4,
+        "the tunnel's protocol version must be 4 — the handshake verifies a \
+         proof of possession"
     );
 }
 
-/// The crate carries the diagnostics the gateway records.
+/// The crate carries the proof-of-possession handshake and the
+/// diagnostics the gateway records.
 ///
-/// The tun reports its process id and its host name in the handshake,
-/// and the gateway shows them on the `/tun` page.  The guard is on the
-/// **signature**: the dependency has to carry the decoder and the
-/// cleaner, and a dependency that does not — or that changes them —
-/// fails to compile this line.
+/// The tun reports its process id and its host name alongside the
+/// proof, timestamp and nonce in protocol version 4, and the gateway
+/// shows the diagnostics on the `/tun` page.  The guard is on the
+/// **signature**: the dependency has to carry the decoder, the proof
+/// verifier and the cleaner, and a dependency that does not — or that
+/// changes them — fails to compile this line.
 #[test]
 fn the_crate_carries_the_client_reported_diagnostics() {
-    let line: pangolin_tun::AuthLine = pangolin_tun::decode_auth(
-        b"AUTH the-token office 3 pid=4242 hostname=office.example.com\r\n",
-    )
-    .expect("the AUTH line decodes");
+    let ts = "1700000000";
+    let nonce = "00112233445566778899aabbccddeeff";
+    let proof = pangolin_tun::proof_for("the-token", ts, nonce);
+    let encoded = format!(
+        "AUTH {proof} office {} ts={ts} nonce={nonce} pid=4242 hostname=office.example.com\r\n",
+        pangolin_tun::TUNNEL_PROTOCOL_VERSION
+    );
+    let line: pangolin_tun::AuthLine =
+        pangolin_tun::decode_auth(encoded.as_bytes()).expect("the AUTH line decodes");
+    assert_eq!(line.name, "office");
+    assert_eq!(line.version, pangolin_tun::TUNNEL_PROTOCOL_VERSION);
+    assert_eq!(line.ts, ts);
+    assert_eq!(line.nonce, nonce);
+    assert!(
+        pangolin_tun::verify_proof("the-token", &line.ts, &line.nonce, &line.proof),
+        "the crate's verifier accepts the proof it generated"
+    );
     assert_eq!(line.pid, Some(4242));
     assert_eq!(line.hostname.as_deref(), Some("office.example.com"));
     assert_eq!(

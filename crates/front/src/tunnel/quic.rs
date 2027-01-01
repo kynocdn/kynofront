@@ -10,18 +10,20 @@
 //!
 //! ## The handshake
 //!
-//! QUIC has no upgrade request to carry the tun's token in, so the
+//! QUIC has no upgrade request to carry the tun's credential in, so the
 //! tun opens a **control stream** right after the handshake and writes
 //!
 //! ```text
-//! tun → gateway:  AUTH <token> <name> <protocol-version>\r\n
+//! tun → gateway:  AUTH <proof> <name> <protocol-version> ts=<ts> nonce=<nonce>\r\n
 //! gateway → tun:  OK <protocol-version>\r\n      (or)   ERR <reason>\r\n
 //! ```
 //!
-//! The gateway validates the token against the `tun` table **before**
-//! it opens any request stream on that connection. An invalid token
-//! closes the connection and is logged the same way an invalid
-//! WebSocket token is.
+//! The proof is `HMAC-SHA256(token, ts || nonce)`; the token itself
+//! never crosses the wire. The gateway verifies the proof against
+//! `tun.token`, then the freshness window and the replay cache,
+//! **before** it opens any request stream on that connection. An
+//! invalid proof closes the connection and is logged the same way an
+//! invalid WebSocket proof is.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -40,7 +42,7 @@ use pangolin_tun::{
 
 use crate::App;
 use crate::runtime::{Service, ServiceContext};
-use crate::tunnel::{acquire_handshake_slot, authenticate};
+use crate::tunnel::{Proof, acquire_handshake_slot, authenticate};
 
 /// How long the gateway waits for the tun's `AUTH` control line.
 ///
@@ -285,6 +287,31 @@ fn park_endpoint(endpoint: quinn::Endpoint) {
     *ENDPOINT.lock().expect("the endpoint slot") = Some(endpoint);
 }
 
+/// The tun name in an AUTH line, without validating the credential
+/// fields. Used to attribute a refusal when `decode_auth` rejects the
+/// line.
+fn auth_line_name(line: &str) -> Option<&str> {
+    let mut parts = line.split_whitespace();
+    if parts.next() != Some("AUTH") {
+        return None;
+    }
+    parts.next()?; // credential (proof, or the old token)
+    parts.next()
+}
+
+/// The tun name and protocol version of an AUTH line, without
+/// validating the credential fields.
+fn auth_line_identity(line: &str) -> Option<(&str, u32)> {
+    let mut parts = line.split_whitespace();
+    if parts.next() != Some("AUTH") {
+        return None;
+    }
+    parts.next()?; // credential (proof, or the old token)
+    let name = parts.next()?;
+    let version = parts.next()?.parse::<u32>().ok()?;
+    Some((name, version))
+}
+
 /// Authenticate one QUIC connection and register it as the tun's
 /// session.
 ///
@@ -314,17 +341,20 @@ async fn handle_quic_client(
     .await
     .map_err(|_| anyhow::anyhow!("the tun did not send an AUTH line in time"))?
     .map_err(|e| anyhow::anyhow!("read the AUTH line: {e}"))?;
-    let auth = decode_auth(line.as_bytes()).map_err(|e| anyhow::anyhow!("bad AUTH line: {e}"))?;
-    let token = auth.token;
-    let tun_name = auth.name;
-    let version = auth.version;
-
-    if version != TUNNEL_PROTOCOL_VERSION {
+    // A version mismatch is checked before decode_auth: a version-3
+    // tun sends the old line shape with no ts=/nonce= fields, which
+    // decode_auth refuses before its version can be read. The first
+    // three fields still carry the name and version, so the tun gets
+    // the message naming both versions and the row records
+    // protocol_version.
+    if let Some((name, version)) = auth_line_identity(&line)
+        && version != TUNNEL_PROTOCOL_VERSION
+    {
         let msg = protocol_version_mismatch(TUNNEL_PROTOCOL_VERSION, version);
-        warn!("tunnel {}: {}", tun_name, msg);
+        warn!("tunnel {}: {}", name, msg);
         crate::tunnel::record_tun_error(
             &app,
-            &tun_name,
+            name,
             TunErrorKind::ProtocolVersion,
             &msg,
             TransportKind::Quic,
@@ -339,13 +369,47 @@ async fn handle_quic_client(
         return Ok(());
     }
 
+    let auth = match decode_auth(line.as_bytes()) {
+        Ok(auth) => auth,
+        Err(e) => {
+            // A missing/malformed proof, ts or nonce is a credential
+            // refusal. Record token_mismatch when the name is readable
+            // and answer ERR, like a proof that does not verify. The
+            // recorded text is generic: neither the proof, the nonce
+            // nor the token ever reaches the row.
+            if let Some(name) = auth_line_name(&line) {
+                crate::tunnel::record_tun_error(
+                    &app,
+                    name,
+                    TunErrorKind::TokenMismatch,
+                    "the tunnel node's AUTH line is missing or malformed proof credential fields",
+                    TransportKind::Quic,
+                )
+                .await;
+            }
+            warn!("tunnel: bad AUTH line: {e}");
+            drop(handshake_slot);
+            let _ = control
+                .write_all(&encode_auth_reply(Err("Unauthorized")))
+                .await;
+            let _ = control.flush().await;
+            connection.close(0u32.into(), b"Unauthorized");
+            return Ok(());
+        }
+    };
+    let tun_name = auth.name;
     // The diagnostics the tun reported. Both are optional, and the
     // hostname is cleaned again on this side: the gateway does not
     // trust what a client says about itself (issue #291, R9).
     let (client_pid, client_hostname) =
         crate::tunnel::client_metadata(auth.pid, auth.hostname.as_deref());
+    let proof = Proof {
+        proof: auth.proof,
+        ts: auth.ts,
+        nonce: auth.nonce,
+    };
 
-    let auth_result = authenticate(&app, &token, &tun_name, TransportKind::Quic).await;
+    let auth_result = authenticate(&app, Some(proof), &tun_name, TransportKind::Quic).await;
     // The pre-auth phase ends when `authenticate` returns: release the
     // slot before the refusal reply or session registration (issue
     // #471, R4).
