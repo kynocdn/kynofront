@@ -85,7 +85,20 @@ docker run -d --name kyno-tun \
 
 隧道客户端无需开放入站端口。它主动连接网关，网关的 `tunnel.addr` 默认监听 `0.0.0.0:9001`。网关在同一条连接上打开请求流。把客户端的 `server` 设置为容器实际可访问的网关地址。
 
-两个镜像都在容器内以 **root** 运行。打包版网关配置使用 `80` 和 `443` 特权端口。
+两个镜像都以非特权用户 `kynofront`（uid/gid `1000`）运行。打包版网关配置使用 `80` 和 `443` 特权端口，所以 `/usr/bin/kyno-front` 带有 `cap_net_bind_service` 文件 capability；隧道客户端镜像不带 capability。配置文件属主为 `root:kynofront`、权限 `0640`，状态目录归 `kynofront` 所有。
+
+容器注意事项：
+
+- **`--security-opt no-new-privileges:true` 或 `--cap-drop=ALL`。** 它们会让内核无法授予网关的文件 capability，绑定 `80` / `443` 失败，网关在启动时退出。请改为挂载绑定非特权端口的配置，或在 `docker run` 命令里加上 `--sysctl net.ipv4.ip_unprivileged_port_start=0`；文件 capability 需要 `CAP_NET_BIND_SERVICE` 留在容器的 bounding set 中。
+- **挂载的配置属主是 `root:root`、权限 `0600`。** 宿主机文件在容器内保留自己的属主和权限，非特权用户读不到，网关会以配置错误退出。把文件属组改成 `kynofront`（gid `1000`）、权限改成 `0640`；实在不行再用 `--user 0:0` 运行容器。
+- **旧镜像创建的命名卷。** 这些卷归 root 所有，网关无法写入数据库或证书。一次性把卷交给 uid 1000（日志卷、缓存卷以及隧道客户端的 `kyno-tun-data` 同理）：
+
+  ```bash
+  docker run --rm --user root \
+    -v kynofront-data:/var/lib/kynofront \
+    --entrypoint chown ghcr.io/kynocdn/kyno-front:v0.3.0 \
+    -R 1000:1000 /var/lib/kynofront
+  ```
 
 ⚠ **上生产之前**（完整清单见[上线前必改](#上线前必改)）：
 
@@ -162,6 +175,8 @@ curl -fsSL https://github.com/kynocdn/kynofront/releases/latest/download/install
 | `KYNO_FRONT_SYSTEMD_DIR` | `/etc/systemd/system` | systemd unit 的安装目录 |
 
 macOS 没有 systemd：脚本只写入文件（安装网关时会改写配置），然后输出所选组件的启动命令。`80` / `443` 是特权端口，请以 root 运行网关，或将 `addr.http` / `addr.https` 改回 `8000` / `8443`。
+
+Linux 上打包的 systemd unit 设置 `ProtectHome=yes`，因此 `KYNO_FRONT_INSTALL_DIR` 不能指向 `/home`、`/root` 或 `/run/user` 下。请安装在这些目录之外；已有安装若必须留在那里，可添加一个把 `ProtectHome=` 设为空的 systemd drop-in（例如 `sudo systemctl edit kyno-front`，然后写入一行 `ProtectHome=`）。
 
 ### 手动安装
 

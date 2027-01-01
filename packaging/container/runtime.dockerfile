@@ -30,12 +30,17 @@
 # not apply to it and does not have to change — that file governs the
 # other pipeline, whose context *is* the repository root.
 #
-# ── why the image runs as root ─────────────────────────────────────────────
+# ── why the images run as an unprivileged user ─────────────────────────────
 #
-# The packaged configuration binds the privileged ports 80 and 443, and
-# a non-root process cannot bind them without `CAP_NET_BIND_SERVICE`.
-# The container is the isolation boundary here, and making the operator
-# remember `--cap-add` on every `docker run` is a worse trade.
+# Both images run as the fixed `kynofront` user (uid/gid 1000), so a
+# file-write or command-execution bug does not run with uid 0.  The
+# packaged gateway configuration binds the privileged ports 80 and 443:
+# `kyno-front` carries the `cap_net_bind_service` file capability,
+# applied after the last write to the binary (a write clears
+# `security.capability`).  The tunnel node dials out and never binds a
+# privileged port, so it carries no capability.  `--cap-drop=ALL` or
+# `--security-opt no-new-privileges:true` disables the file capability
+# and makes the gateway fail to bind 80/443.
 # ────────────────────────────────────────────────────────────────────────────
 
 FROM debian:bookworm-slim AS base
@@ -47,6 +52,11 @@ FROM debian:bookworm-slim AS base
 RUN apt-get update -y \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
+
+# A fixed uid and gid keep host bind mounts and `docker run --user`
+# predictable; the documentation names 1000 as the single number.
+RUN groupadd --gid 1000 kynofront \
+ && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin kynofront
 
 # ── The gateway ─────────────────────────────────────────────────────────────
 FROM base AS front
@@ -84,6 +94,19 @@ RUN chmod 0755 /usr/bin/kyno-front \
               /var/log/kynofront/access \
               /var/cache/kynofront/bots \
               /var/cache/kynofront/cache
+
+# The binary needs CAP_NET_BIND_SERVICE to bind 80 and 443 as uid 1000.
+# `setcap` runs after the last write to the file (`chmod` clears the
+# `security.capability` xattr) and `libcap2-bin` is removed again; the
+# capability lives in the xattr and survives the removal.
+RUN apt-get update -y \
+ && apt-get install -y --no-install-recommends libcap2-bin \
+ && setcap cap_net_bind_service=+ep /usr/bin/kyno-front \
+ && apt-get remove -y libcap2-bin \
+ && rm -rf /var/lib/apt/lists/*
+RUN chown -R kynofront:kynofront /var/lib/kynofront /var/log/kynofront /var/cache/kynofront \
+ && chown root:kynofront /etc/kynofront/front.yml
+USER kynofront
 
 # The database path (`kynofront.db`) is relative to the working
 # directory, so the working directory *is* the state directory.  It
@@ -131,6 +154,13 @@ COPY tun.yml /etc/kynofront/tun.yml
 RUN chmod 0755 /usr/bin/kyno-tun \
  && chmod 0640 /etc/kynofront/tun.yml \
  && mkdir -p /var/lib/kyno-tun
+
+# The tunnel node dials out and never binds a privileged port, so it
+# needs no file capability.  The state directory and the configuration
+# group belong to the runtime user.
+RUN chown -R kynofront:kynofront /var/lib/kyno-tun \
+ && chown root:kynofront /etc/kynofront/tun.yml
+USER kynofront
 
 WORKDIR /var/lib/kyno-tun
 

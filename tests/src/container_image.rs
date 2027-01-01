@@ -216,6 +216,146 @@ fn created_directories(stage: &Stage) -> BTreeSet<String> {
     dirs
 }
 
+/// One `RUN` command of a stage, with the instruction index it came from.
+///
+/// The index is the logical instruction's position, so two commands in
+/// the same continued `RUN` share it.
+fn run_commands(stage: &Stage) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (index, line) in instructions(stage).into_iter().enumerate() {
+        let Some(rest) = line.strip_prefix("RUN ") else {
+            continue;
+        };
+        for part in rest.split("&&") {
+            let part = part.trim();
+            if !part.is_empty() {
+                out.push((index, part.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// The value that follows a flag in a tokenised command.
+fn flag_value<'a>(tokens: &'a [&str], flag: &str) -> Option<&'a str> {
+    tokens
+        .windows(2)
+        .find(|window| window[0] == flag)
+        .map(|window| window[1])
+}
+
+/// The runtime user and group the base stage creates.
+struct RuntimeIdentity {
+    user: String,
+    uid: String,
+    group: String,
+    gid: String,
+}
+
+impl RuntimeIdentity {
+    fn owns_user(&self, value: &str) -> bool {
+        value == self.user || value == self.uid
+    }
+
+    fn owns_group(&self, value: &str) -> bool {
+        value == self.group || value == self.gid
+    }
+}
+
+/// The identity both images run as, derived from the `base` stage.
+///
+/// The uid and gid are fixed at 1000 so host bind mounts and
+/// `docker run --user` are predictable; the documentation names the
+/// same number.
+fn runtime_identity() -> RuntimeIdentity {
+    let commands = run_commands(&stage("base"));
+
+    let groupadd = commands
+        .iter()
+        .find_map(|(_, command)| command.strip_prefix("groupadd "))
+        .expect("the base stage must create the runtime group with groupadd");
+    let group_tokens: Vec<&str> = groupadd.split_whitespace().collect();
+    let gid = flag_value(&group_tokens, "--gid").expect("groupadd must pass --gid");
+    let group = group_tokens
+        .last()
+        .copied()
+        .expect("groupadd must name the group");
+
+    let useradd = commands
+        .iter()
+        .find_map(|(_, command)| command.strip_prefix("useradd "))
+        .expect("the base stage must create the runtime user with useradd");
+    let user_tokens: Vec<&str> = useradd.split_whitespace().collect();
+    let uid = flag_value(&user_tokens, "--uid").expect("useradd must pass --uid");
+    let primary_gid = flag_value(&user_tokens, "--gid").expect("useradd must pass --gid");
+    let user = user_tokens
+        .last()
+        .copied()
+        .expect("useradd must name the user");
+
+    assert_eq!(uid, "1000", "the runtime user's uid must be fixed at 1000");
+    assert_eq!(gid, "1000", "the runtime group's gid must be fixed at 1000");
+    assert_eq!(
+        primary_gid, gid,
+        "the runtime user's primary group must be the runtime group"
+    );
+
+    RuntimeIdentity {
+        user: user.to_string(),
+        uid: uid.to_string(),
+        group: group.to_string(),
+        gid: gid.to_string(),
+    }
+}
+
+/// One `chown` command inside a stage.
+struct Chown {
+    index: usize,
+    recursive: bool,
+    owner: String,
+    group: Option<String>,
+    paths: Vec<String>,
+}
+
+/// The `chown` commands of a stage, parsed from its `RUN` instructions.
+fn chowns(stage: &Stage) -> Vec<Chown> {
+    let mut out = Vec::new();
+    for (index, command) in run_commands(stage) {
+        let Some(rest) = command.strip_prefix("chown ") else {
+            continue;
+        };
+        let mut tokens = rest.split_whitespace().peekable();
+        let mut recursive = false;
+        while let Some(token) = tokens.peek().copied() {
+            if token == "-R" || token == "--recursive" {
+                recursive = true;
+                tokens.next();
+                continue;
+            }
+            if token.starts_with('-') {
+                tokens.next();
+                continue;
+            }
+            break;
+        }
+        let owner_spec = tokens
+            .next()
+            .unwrap_or_else(|| panic!("chown without an owner: {command}"));
+        let (owner, group) = match owner_spec.split_once(':') {
+            Some((owner, group)) => (owner.to_string(), Some(group.to_string())),
+            None => (owner_spec.to_string(), None),
+        };
+        out.push(Chown {
+            index,
+            recursive,
+            owner,
+            group,
+            paths: tokens.map(str::to_string).collect(),
+        });
+    }
+    out
+}
+
 /// The directories a package declares in its file list.
 ///
 /// The file list is a YAML list whose entries are flat: every
@@ -889,6 +1029,175 @@ fn the_runtime_dockerfile_has_the_base_front_and_tun_stages() {
         .collect();
 
     assert_eq!(names, vec!["base", "front", "tun"]);
+}
+
+/// Both runtime images run as the unprivileged user the base stage
+/// creates, and `USER` comes after every ownership or mode change.
+#[test]
+fn the_images_run_as_an_unprivileged_user() {
+    let identity = runtime_identity();
+
+    for name in ["front", "tun"] {
+        let spec = stage(name);
+        let lines = instructions(&spec);
+        let mut user_index = None;
+
+        for (index, line) in lines.iter().enumerate() {
+            let Some(value) = line.strip_prefix("USER ") else {
+                continue;
+            };
+            let value = value.trim();
+            assert!(
+                value != "root" && value != "0" && value != "0:0",
+                "the {name} image must not run as root: USER {value}"
+            );
+            let user_part = value.split(':').next().unwrap_or(value);
+            assert!(
+                identity.owns_user(user_part),
+                "the {name} image must run as {}, not USER {value}",
+                identity.user
+            );
+            user_index = Some(index);
+        }
+
+        let user_index = user_index.unwrap_or_else(|| panic!("the {name} image must declare USER"));
+
+        for (index, line) in lines.iter().enumerate() {
+            let Some(rest) = line.strip_prefix("RUN ") else {
+                continue;
+            };
+            let changes_ownership_or_modes = rest.split("&&").any(|part| {
+                let command = part.trim();
+                command.starts_with("chmod ")
+                    || command.starts_with("chown ")
+                    || command.starts_with("setcap ")
+            });
+            if changes_ownership_or_modes {
+                assert!(
+                    index < user_index,
+                    "the {name} image must declare USER after every RUN that changes ownership or modes"
+                );
+            }
+        }
+    }
+}
+
+/// The gateway image grants the bind capability to the gateway binary.
+///
+/// The file capability lives in the binary's extended attribute, so it
+/// has to be applied after the last write to the file (`chmod` clears
+/// `security.capability`).  The tunnel node dials out and never binds a
+/// privileged port, so it carries no capability.
+#[test]
+fn the_gateway_image_grants_the_bind_capability_to_the_gateway_binary() {
+    let front = stage("front");
+    let lines = instructions(&front);
+
+    let setcap_index = lines
+        .iter()
+        .position(|line| {
+            line.starts_with("RUN ")
+                && line.contains("setcap cap_net_bind_service=+ep /usr/bin/kyno-front")
+        })
+        .expect("the gateway image must grant cap_net_bind_service to /usr/bin/kyno-front");
+    let chmod_index = lines
+        .iter()
+        .position(|line| {
+            line.starts_with("RUN ") && line.contains("chmod 0755 /usr/bin/kyno-front")
+        })
+        .expect("the gateway image must set the mode of /usr/bin/kyno-front");
+
+    assert!(
+        setcap_index > chmod_index,
+        "setcap must come after the last chmod of /usr/bin/kyno-front"
+    );
+    assert!(
+        !instructions(&stage("tun"))
+            .iter()
+            .any(|line| line.starts_with("RUN ") && line.contains("setcap")),
+        "the tunnel node image must not grant a capability"
+    );
+}
+
+/// The runtime user can read the packaged configuration and write the
+/// state directories.
+#[test]
+fn the_runtime_user_can_read_the_configuration_and_write_the_state_directories() {
+    let identity = runtime_identity();
+
+    for (name, config) in [
+        ("front", "/etc/kynofront/front.yml"),
+        ("tun", "/etc/kynofront/tun.yml"),
+    ] {
+        let spec = stage(name);
+        let lines = instructions(&spec);
+        let commands = run_commands(&spec);
+        let chown_commands = chowns(&spec);
+
+        let copy_index = lines
+            .iter()
+            .position(|line| line.starts_with("COPY ") && line.contains(config))
+            .unwrap_or_else(|| panic!("the {name} image must COPY {config}"));
+
+        let keeps_mode = commands.iter().any(|(index, command)| {
+            *index > copy_index
+                && command.starts_with("chmod ")
+                && command.split_whitespace().any(|token| token == "0640")
+                && command.split_whitespace().any(|token| token == config)
+        });
+        assert!(
+            keeps_mode,
+            "the {name} image must keep {config} at mode 0640"
+        );
+
+        let config_chown = chown_commands.iter().find(|chown| {
+            chown.index > copy_index
+                && chown.paths.iter().any(|path| path.as_str() == config)
+                && chown
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| identity.owns_group(group))
+        });
+        assert!(
+            config_chown.is_some(),
+            "the {name} image must hand {config} to the group {}",
+            identity.group
+        );
+
+        let directories = created_directories(&spec);
+        assert!(
+            !directories.is_empty(),
+            "the {name} stage must create its state directories"
+        );
+        for dir in directories {
+            let created_at = commands
+                .iter()
+                .find_map(|(index, command)| {
+                    let paths = command.strip_prefix("mkdir -p ")?;
+                    paths
+                        .split_whitespace()
+                        .any(|path| path == dir.as_str())
+                        .then_some(*index)
+                })
+                .unwrap_or_else(|| panic!("the {name} stage must create {dir}"));
+            let covered = chown_commands.iter().any(|chown| {
+                identity.owns_user(&chown.owner)
+                    && chown.index > created_at
+                    && chown.paths.iter().any(|path| {
+                        path.as_str() == dir.as_str()
+                            || (chown.recursive
+                                && dir
+                                    .strip_prefix(path.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/')))
+                    })
+            });
+            assert!(
+                covered,
+                "the {name} image must hand {dir} to {} after creating it",
+                identity.user
+            );
+        }
+    }
 }
 
 /// The gateway image runs the gateway binary with the packaged
