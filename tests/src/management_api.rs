@@ -1108,14 +1108,18 @@ async fn a_tun_overwrite_keeps_the_stored_token() {
         "an overwrite must not return a fresh token: {json}"
     );
     assert_eq!(json["tun"]["has_token"], true, "{json}");
+    assert_eq!(json["tun"]["enabled"], false, "{json}");
 
     const TS: &str = "1700000000";
     const NONCE: &str = "00112233445566778899aabbccddeeff";
     let db = server.app.db.lock().await;
     let proof = pangolin_tun::proof_for(&token, TS, NONCE);
+    // The overwrite disables the row, but the proof is verified first:
+    // Disabled means it matched the stored token, while a cleared or
+    // replaced token would have returned TokenMismatch.
     assert_eq!(
         kyno_core::db::tun_auth_state(&db, "office", TS, NONCE, &proof).expect("the lookup"),
-        kyno_core::db::TunAuthState::Authenticated,
+        kyno_core::db::TunAuthState::Disabled,
         "the stored token survives the overwrite"
     );
 }
