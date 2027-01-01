@@ -99,6 +99,46 @@ opens a stream and then stalls must not pin a request task, its
 connection and a worker for ever: the transport's keep-alive keeps
 the connection open, so the QUIC idle timeout never fires.
 
+The headers alone have to determine the boundary before pingora sees
+the request: the gateway copies every h3 header into pingora's request
+header, and pingora's upstream client speaks HTTP/1.1. A header set
+that is ambiguous or forbidden on HTTP/3 is therefore refused at the
+edge (`malformed_framing` in `crates/front/src/http3/accept.rs`,
+before `process_new_http`) with a `400`, a
+`text/plain; charset=utf-8` body that names the reason, and the same
+stream finish as the WebSocket refusal. The backend receives nothing,
+and the QUIC connection stays open (issue #472).
+
+| Case | What the client sends | What the gateway does |
+| --- | --- | --- |
+| a | two `Content-Length` fields that differ | refused with `400` (`Conflicting Content-Length headers`): the measurement showed the backend received both fields as sent, so gateway and backend could disagree on the boundary |
+| d | a `Transfer-Encoding` field | refused with `400` (`Transfer-Encoding is not allowed ... RFC 9114 §4.2`): RFC 9114 §4.2 forbids it on HTTP/3, and the measurement showed the header reaching the backend |
+| e | a `Content-Length` that is not a non-negative decimal integer (`abc`, `-1`, `1.5`) | refused with `400` (`Content-Length must be a non-negative decimal integer`): the measurement showed `Content-Length: abc` forwarded verbatim with zero body bytes |
+
+Two identical `Content-Length` fields are not ambiguous and stay
+accepted: both are forwarded, and the body decision reads every
+occurrence, so it does not depend on which one comes first. A body
+whose length matches its declared `Content-Length` is forwarded byte
+for byte.
+
+The two length mismatches cannot be decided from the headers — the
+mismatch is visible only when the DATA frames end — and are contained
+by pingora's upstream body writer instead of being refused
+(`tests/src/http3_e2e.rs`, issue #472):
+
+* **b — `Content-Length` larger than the DATA sent, then FIN.** The
+  backend receives the head and only the bytes actually sent (five of
+  a declared sixteen in the test). pingora's upstream body writer
+  rejects the premature end and marks the upstream connection
+  unusable; the connection is discarded, so the second request opens a
+  new backend connection and is read as its own request — never as
+  body bytes of the first.
+* **c — `Content-Length` smaller than the DATA sent.** The upstream
+  body writer stops at the declared length and drops the surplus DATA
+  frames. The backend receives exactly the declared four bytes
+  (`0123`) of the ten sent; the connection stays framed, and the
+  second request on it is read as its own request.
+
 ## The provider gate
 
 When a CDN or load balancer terminates the client's HTTP/3 connection,

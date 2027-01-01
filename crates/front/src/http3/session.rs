@@ -289,15 +289,38 @@ pub fn request_header(request: &http::Request<()>) -> Result<RequestHeader> {
 /// same answer the HTTP/1.1 path gives it, so the upstream request
 /// is framed the same way on both paths.
 fn request_has_body(req: &RequestHeader) -> bool {
-    if let Some(len) = req
-        .headers
-        .get(http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-    {
-        return len > 0;
+    let mut declared: Option<u64> = None;
+    let mut consistent = true;
+    for value in req.headers.get_all(http::header::CONTENT_LENGTH) {
+        let Some(length) = parse_content_length(value) else {
+            consistent = false;
+            break;
+        };
+        match declared {
+            None => declared = Some(length),
+            Some(previous) if previous != length => {
+                consistent = false;
+                break;
+            }
+            Some(_) => {}
+        }
+    }
+    if consistent && let Some(length) = declared {
+        return length > 0;
     }
     method_may_carry_a_body(&req.method)
+}
+
+/// Parse a `Content-Length` field as a non-negative decimal integer.
+///
+/// Matches the edge predicate in `crate::http3::accept`: pure ASCII
+/// digits that fit in `u64`, with no sign, fraction or separator.
+pub(crate) fn parse_content_length(value: &http::HeaderValue) -> Option<u64> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || !bytes.iter().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()?.parse::<u64>().ok()
 }
 
 /// The methods whose requests may carry a body.
