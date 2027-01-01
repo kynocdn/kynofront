@@ -126,8 +126,11 @@ the Ansible connection variables (such as `ansible_host` and
 through each playbook's `vars:` bridge, and the role task files name
 what they read. `make play` is `play-front` plus `play-tun`;
 `make play-front-qa` is the three-host QA variant of `play-front`
-(`--limit la-us,ny-us,sh-ali`), so the inventory must define `la-us`,
-`ny-us` and `sh-ali` in the `[front]` group.
+(`--limit $(QA_HOSTS)`, default `la-us,ny-us,sh-ali`; pass
+`QA_HOSTS=...` to `make` to override it). The inventory must define
+every name it limits to in the `[front]` group: Ansible warns about a
+missing name and still deploys to the others (and exits 0), so check the
+run output and the inventory before relying on a QA deploy.
 
 The tun role re-renders `/usr/local/kynofront/tun.yml` on every tun
 host from the values in `.env` — one `server` / `token` / `name` for

@@ -121,7 +121,7 @@ help:
 	@echo "=== Deploy ==="
 	@echo "  make play          # Deploy front + tun"
 	@echo "  make play-front      # Deploy front to [front] hosts"
-	@echo "  make play-front-qa   # Deploy front to the QA hosts (la-us, ny-us, sh-ali)"
+	@echo "  make play-front-qa   # Deploy front to the QA hosts ($(QA_HOSTS))"
 	@echo "  make play-tun      # Deploy tun to [tun] hosts (PLAY_TUN_CONFIG=skip keeps the remote tun.yml)"
 	@echo ""
 	@echo "=== Development ==="
@@ -553,6 +553,10 @@ ci-full: fmt-check clippy test test-e2e build build-dist
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
 
+# The hosts `make play-front-qa` limits to; override on the command
+# line or in the environment for a different QA set.
+QA_HOSTS ?= la-us,ny-us,sh-ali
+
 play: play-front play-tun
 
 # The `vars:` block of each playbook bridges `.env` into the
@@ -577,9 +581,10 @@ play-front: warn-env-fallback
 	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts
 
 # Three-host variant of `play-front` for the QA / staging slot.
-# Same playbook, limited to `la-us,ny-us,sh-ali` via ansible's
-# `--limit` — reuses the role's templates and task graph so the QA
-# path can't drift from the all-hosts path.
+# Same playbook, limited to the `QA_HOSTS` list (default
+# `la-us,ny-us,sh-ali`) via ansible's `--limit` — reuses the role's
+# templates and task graph so the QA path can't drift from the
+# all-hosts path.
 #
 # The limit string is the inventory hostnames (the leftmost tokens
 # on the `[front]` lines), not `ansible_host` — `--limit` matches
@@ -588,10 +593,10 @@ play-front: warn-env-fallback
 # deploys to the others. The Makefile target name is the *role* ("qa")
 # while the limit is the underlying *hosts* — the two are intentionally
 # decoupled so swapping the hosts behind the qa role (e.g. standing up
-# fresh ECS instances for QA) is a one-line Makefile edit with no
-# inventory churn.
+# fresh ECS instances for QA) is a `QA_HOSTS=...` override with no
+# tracked-file or inventory churn.
 play-front-qa: warn-env-fallback
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts --limit la-us,ny-us,sh-ali
+	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts --limit $(QA_HOSTS)
 
 # `PLAY_TUN_CONFIG` decides what `make play-tun` does with the remote
 # `/usr/local/kynofront/tun.yml`:
