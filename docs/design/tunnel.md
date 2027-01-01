@@ -131,6 +131,9 @@ The transport that existed before issue #153: a WebSocket upgrade on
 the tunnel port carrying a yamux session, with the streams carrying
 bytes instead of frames. The token stays in the WebSocket upgrade
 request, and the gateway's existing token validation is unchanged.
+See [What the tunnel transport does not
+protect](#what-the-tunnel-transport-does-not-protect) for what that
+request does not protect and what an operator can do about it.
 
 The listener asks for a **backlog of 1024** (the default is 128). A
 fleet whose gateway restarted reconnects all at once — every tun in
@@ -574,6 +577,10 @@ The first contact is the weak point of any trust-on-first-use scheme:
 a middleman present at that moment would be pinned instead of the
 gateway. Both sides log the fingerprint when the pin is created, so an
 operator can compare the tun's log with the gateway's log afterwards.
+See [What the tunnel transport does not
+protect](#what-the-tunnel-transport-does-not-protect) for what an
+empty pin list accepts and what an operator can do before the first
+connection.
 
 The pinned certificate is **public** — it travels in the handshake —
 so the pin alone would not be enough: the TLS handshake signature is
@@ -597,7 +604,9 @@ drops UDP costs five seconds rather than the connection hanging. On
 failure the tun falls back to the WebSocket/TCP transport and stays on
 it for the rest of the session — the transport is chosen **once per
 session**, because switching transports with requests in flight would
-need a rule for those requests.
+need a rule for those requests. See [What the tunnel transport does
+not protect](#what-the-tunnel-transport-does-not-protect) for what
+the transport the session lands on does not protect.
 
 The tun records the time of the failure and does not attempt QUIC
 again for ten minutes, so a network that blocks UDP does not pay the
@@ -1113,3 +1122,113 @@ tunnel both benefit from it, and this window does not reach them.
    this leg has to show that the client's `h2` cannot reach the
    `tokio-yamux` stream at all, not merely that the request bytes
    look like HTTP/1.1.
+
+### What the tunnel transport does not protect
+
+Checked against `pangolin-tun 0.4.1` (protocol version 3). The
+manifest names the dependency as a caret on the `0.4` line, so cargo
+would admit a later `0.4.x`; `tests/src/pangolin_tun_dependency.rs`
+pins the **locked** version and its checksum, so a release that moves
+either fails the test instead of silently changing the facts below.
+
+The tunnel exists to make a private backend reachable through a public
+gateway. It is a reach and availability tool, not a security boundary,
+and four properties of its transport follow from that.
+
+**The fallback is an unencrypted leg, and the token crosses it.** The
+WebSocket/TCP transport writes the upgrade request that
+`build_ws_upgrade_request` builds — `GET /tunnel?name=<name>` with an
+`Authorization: Bearer <token>` header — onto a plain `TcpStream` in
+`connect_tcp`. Nothing encrypts the leg. One sniffed upgrade request
+yields the `(name, token)` pair the gateway's handshake checks: the
+gateway compares `sha256_hex(token)` against `tun.token_hash`
+(`kyno_core::db::tun_auth_state`) and binds nothing to the source
+address, so the reader can connect as the tun. The leg itself is
+never encrypted — a change to what the handshake carries does not
+encrypt it. A site whose backend is `http://` has its request and
+response bytes cross the leg in cleartext; a site whose backend is
+`https://` has the gateway originate TLS to the backend over the
+tunnel stream, so the leg carries the metadata (the node name, the pid
+and host name diagnostics, the `CONNECT host:port` target) and the
+traffic's shape rather than the content.
+
+What an operator can do today: pin `transport: quic` where UDP is
+reachable; or keep the fallback leg inside a network the operator
+trusts — a private link, a VPN, an SSH-forwarded port the entry's
+`server` points at, or a TLS sidecar on the tun host in front of a
+terminator that passes the WebSocket upgrade through (the tun's
+`server` points at the sidecar, which originates TLS to the
+terminator); or bind `tunnel.addr` to a private interface so the
+fallback is not on the public edge. Terminating TLS in front of the
+tunnel port on its own does not work: the tun client cannot originate
+TLS (`TunSettings` carries no TLS option and `connect_tcp` writes the
+plaintext upgrade onto the socket). A token believed to have been read
+is rotated by editing the row and reloading; an unexpected session is
+visible on the `/tun` page, which lists every session with the address
+the gateway saw it come from. The token is the one property that
+changes; see the closing paragraph.
+
+**The fallback is chosen when QUIC cannot be reached, so a network that
+blocks UDP lands on the unencrypted leg.** `quic_failure_falls_back`
+returns `true` only for `QuicConnectError::Unreachable`, and
+`connect_quic_over` maps the handshake timeout to that same variant —
+so a network that silently drops UDP produces it and moves the session
+onto the WebSocket/TCP transport (the policy itself is under [The
+fallback policy](#the-fallback-policy)). Nothing protects the choice
+of leg: a path that blocks UDP — a guest network, a roaming link, a
+firewall change — silently puts the session on the leg that has no
+encryption. The trade-off is deliberate: `auto` buys availability,
+`quic` buys the guarantee, and the shipped default stays `auto`; no
+change is planned. An operator who needs the guarantee pins
+`transport: quic`, which fails the session instead of falling back
+when UDP is unreachable, and an operator who keeps `auto` applies the
+network and bind measures above to the fallback leg.
+
+**Trust on first use accepts the first certificate a tun sees.**
+`PinningVerifier::verify_server_cert` returns success when the pin
+list is empty, and `PinStore::open` treats a missing pin file as an
+empty list; the first fingerprint the tun is offered is therefore
+pinned without anything to check it against. A middleman present at
+that first contact presents its own certificate — the handshake
+signature is still verified, so it has to hold the matching private
+key — and is pinned in place of the gateway; the tun then sends its
+token and its traffic over that connection. What an operator can do
+today: write the gateway's fingerprint — logged at startup as
+`tunnel: QUIC certificate fingerprint …` — into the pin file
+(`tun.<name>.<address>-<hash>.pins`, one fingerprint per line) before
+the first connection, since `PinStore::open` reads an existing file;
+or compare the fingerprint the tun logs with the one the gateway logs
+over a channel the operator controls. Trust on first use is deliberate
+— the tun has no certificate to install and an operator should not
+have to obtain one to run a tunnel — and no change is planned.
+
+**The tun dials any `host:port` the gateway asks for.**
+`decode_connect` accepts any host and port — it rejects only a missing
+host, a missing port and an unparsable port — and `dial_target`
+resolves and dials it in the tun host's own network. `TunSettings`
+carries no allowlist, and this repository filters nothing on the path
+either: `parse_backend` (`crates/kyno-core/src/parse.rs`) checks the
+tun-name charset and the URL scheme and nothing else. Whoever can
+write a site's backend — an admin, or the KynoDash through the
+management API — can therefore make a tunnel node reach anything that
+node can reach. The unrestricted dial target is a functional
+requirement and stays: a backend reachable only from the tun's side
+is the reason the tunnel exists, and no change is planned. Treat the
+tun host's network as the trust boundary: restrict what that host can
+reach with its own firewall, do not run it on a host that can reach
+more than the backends it serves, and read the dial targets in the
+gateway's tun log ([`tun-log.md`](tun-log.md), the `target` field of a
+request or error row).
+
+Of the four properties, only the token changes. A proof-of-possession
+handshake replaces the cleartext bearer token: it belongs in the
+`pangolin-tun` crate, is released and shipped together with the
+gateway, and bumps the protocol version (AGENTS.md rule 8). That
+change does not encrypt the fallback leg — it changes what the
+handshake carries, while the leg stays plaintext. This repository
+keeps no fork of the crate and no `[patch]` entry for it (rule 7), and
+the gateway must not work around the unrestricted dial target by
+filtering it: the tun is the side that dials. The other three
+properties are deliberate trade-offs with no change planned. This
+document describes protocol version 3 and is updated when that change
+ships.
