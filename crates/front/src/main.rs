@@ -232,6 +232,22 @@ fn main() -> anyhow::Result<()> {
     serve_generation(config)
 }
 
+/// Ensure the certificate directory exists.
+///
+/// A directory created here is born `0750`; an existing one keeps its mode
+/// (issue #482). The mode rides on `DirBuilder`, so no separate `chmod` can
+/// tighten a directory the operator already has.
+fn ensure_cert_dir(cert_dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o750);
+    }
+    builder.create(cert_dir)
+}
+
 /// Run one generation of the gateway.
 ///
 /// The generation is the child of the supervisor: it binds the
@@ -270,9 +286,7 @@ fn serve_generation(config: Config) -> anyhow::Result<()> {
 
     // Ensure the cert dir exists before any service starts.
     let cert_dir = std::path::PathBuf::from(&app.config.acme.cert_dir);
-    if !cert_dir.exists() {
-        std::fs::create_dir_all(&cert_dir)?;
-    }
+    ensure_cert_dir(&cert_dir)?;
 
     // ---- Build shared shutdown token ------------------------------------
     let shutdown = CancellationToken::new();

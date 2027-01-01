@@ -68,6 +68,17 @@ pub fn sha256_hex(input: &str) -> String {
 }
 /// Open a connection with sensible defaults (WAL, foreign keys on).
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
+    // Create the file ourselves so it is born 0600 (issue #482). The mode
+    // applies only on creation, so an existing database keeps its mode; a
+    // failure here is ignored and SQLite reports the real error below.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let _ = options.open(path.as_ref());
     let conn = Connection::open_with_flags(
         path.as_ref(),
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,

@@ -1440,3 +1440,116 @@ fn new_order_request_never_carries_a_profile() {
         "identifiers must still be sent: {request}"
     );
 }
+
+// ── State file and directory modes (issue #482) ──────────────────────
+
+/// The permission bits of `path` on unix.
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("stat the file")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// An ACME client built offline from a throwaway account file.
+async fn offline_client(root: &Path) -> (std::sync::Arc<AcmeClient>, std::path::PathBuf) {
+    kyno_core::install_crypto_provider();
+    let cert_dir = root.join("certs");
+    std::fs::create_dir_all(&cert_dir).expect("the cert dir");
+    write_offline_account_file(&cert_dir);
+    let mut config = kyno_core::Config::default();
+    config.acme.cert_dir = cert_dir.to_string_lossy().into_owned();
+    let cert_manager = kyno_core::CertManager::new(
+        cert_dir.clone(),
+        None,
+        "https://acme-v02.api.letsencrypt.org/directory".to_string(),
+        14,
+        6,
+        "ecdsa".to_string(),
+    );
+    let app = kyno_core::App::new(
+        root.join("kynofront.db").to_str().expect("utf8"),
+        config,
+        cert_manager,
+    )
+    .expect("App::new");
+    let parsed_certs = std::sync::Arc::new(crate::cert_cache::ParsedCertCache::new());
+    let state = AcmeState::empty(parsed_certs);
+    let client = state.client(&app).await.expect("the client is built");
+    (client, cert_dir)
+}
+
+/// A newly written ACME account key is born 0600; overwriting an existing file
+/// keeps its mode (issue #482, R1/R3/R5).
+#[cfg(unix)]
+#[tokio::test]
+async fn write_file_0600_creates_a_new_key_file_0600_and_leaves_an_existing_mode_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let account = dir.path().join(ACCOUNT_KEY_FILE);
+    write_file_0600(&account, b"{\"id\":\"new\"}")
+        .await
+        .expect("write the account key");
+    assert_eq!(
+        mode_of(&account),
+        0o600,
+        "a new ACME account key is born 0600"
+    );
+
+    let existing = dir.path().join("existing-blob");
+    std::fs::write(&existing, "old content that is longer").expect("seed the file");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o640))
+            .expect("chmod the existing file");
+    }
+    write_file_0600(&existing, b"new")
+        .await
+        .expect("overwrite the file");
+    assert_eq!(mode_of(&existing), 0o640, "an existing file keeps its mode");
+    assert_eq!(
+        std::fs::read_to_string(&existing).expect("read the file"),
+        "new",
+        "the overwrite truncates the old content"
+    );
+}
+
+/// The HTTP-01 challenge directory is created with mode 0750; the challenge
+/// file's own mode is out of scope (issue #482, R4).
+#[cfg(unix)]
+#[tokio::test]
+async fn write_challenge_creates_the_challenge_directory_0750() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (client, cert_dir) = offline_client(dir.path()).await;
+    client
+        .write_challenge("example.com", "the-token", "the-key-authorization")
+        .await
+        .expect("the challenge is written");
+    let challenge_dir = cert_dir.join(".well-known/acme-challenge");
+    assert_eq!(
+        mode_of(&challenge_dir),
+        0o750,
+        "a new ACME challenge directory is born 0750"
+    );
+}
+
+/// The dns-persist sidecar directory is born 0750 and its file 0600
+/// (issue #482, R1/R4).
+#[cfg(unix)]
+#[tokio::test]
+async fn write_persist_record_creates_its_directory_0750_and_file_0600() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (client, _cert_dir) = offline_client(dir.path()).await;
+    client
+        .write_persist_record("example.com", "https://acme.test/acct/1", "the-value")
+        .await;
+    let path = client.persist_record_path("example.com");
+    assert_eq!(
+        mode_of(path.parent().expect("the sidecar's parent")),
+        0o750,
+        "a new persist directory is born 0750"
+    );
+    assert_eq!(mode_of(&path), 0o600, "a new persist sidecar is born 0600");
+}

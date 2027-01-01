@@ -427,3 +427,76 @@ async fn ensure_cert_refuses_a_traversal_domain() {
         .await;
     assert!(row.is_none(), "no certificate row may be written");
 }
+
+/// The permission bits of `path` on unix.
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("stat the file")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// Installing a blob into a fresh certificate directory creates the directory
+/// 0750 and the blob 0600 (issue #482, R1/R4/R5).
+#[cfg(unix)]
+#[tokio::test]
+async fn install_blob_creates_the_cert_directory_0750_and_the_blob_0600() {
+    let (app, _dir) = gateway().await;
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+    assert!(
+        !app.cert_manager.cert_dir.exists(),
+        "the fixture starts without a certificate directory"
+    );
+    install_blob(
+        &app,
+        &parsed_certs,
+        "example.com",
+        &blob(&["example.com"], false),
+    )
+    .await
+    .expect("the certificate is installed");
+    assert_eq!(
+        mode_of(&app.cert_manager.cert_dir),
+        0o750,
+        "a new certificate directory is born 0750"
+    );
+    assert_eq!(
+        mode_of(&app.cert_manager.cert_dir.join("example.com")),
+        0o600,
+        "a new certificate blob is born 0600"
+    );
+}
+
+/// Installing a blob into an existing certificate directory leaves that
+/// directory's mode alone (issue #482, R3).
+#[cfg(unix)]
+#[tokio::test]
+async fn install_blob_leaves_an_existing_cert_directory_mode_alone() {
+    let (app, _dir) = gateway().await;
+    let cert_dir = app.cert_manager.cert_dir.clone();
+    tokio::fs::create_dir_all(&cert_dir)
+        .await
+        .expect("create the cert dir");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cert_dir, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod the cert dir");
+    }
+    let parsed_certs = Arc::new(crate::cert_cache::ParsedCertCache::new());
+    install_blob(
+        &app,
+        &parsed_certs,
+        "example.com",
+        &blob(&["example.com"], false),
+    )
+    .await
+    .expect("the certificate is installed");
+    assert_eq!(
+        mode_of(&cert_dir),
+        0o755,
+        "an existing certificate directory keeps its mode"
+    );
+}

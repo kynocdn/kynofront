@@ -1372,7 +1372,16 @@ fn fixture_day(date: NaiveDate, age: usize) -> Vec<BotLogEntry> {
 /// non-fixture data (the `make init-data` dev convenience) pass
 /// `force = true`.
 pub fn write_dev_fixture(dir: &Path, today: NaiveDate, force: bool) -> std::io::Result<usize> {
-    std::fs::create_dir_all(dir)?;
+    // Create the directory tree with mode 0750 (issue #482); an existing
+    // directory keeps its mode.
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o750);
+    }
+    builder.create(dir)?;
     for age in 0..DEV_FIXTURE_DAYS {
         let date = today - chrono::Duration::days(age as i64);
         let path = file_path_for(dir, date);

@@ -2431,3 +2431,70 @@ fn the_earliest_pending_retry_sees_an_issued_row_that_waits() {
     let next = earliest_pending_retry(&conn).unwrap();
     assert_eq!(next, Some(dt("2026-02-01T00:00:00+00:00")));
 }
+
+/// The permission bits of `path` on unix.
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("stat the file")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// A database created by `db::open` is born 0600, and SQLite derives its
+/// `-wal` / `-shm` companions from the database file (issue #482, R1/R2).
+#[cfg(unix)]
+#[test]
+fn a_newly_created_database_and_its_companions_are_0600() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("kynofront.db");
+    let conn = open(&path).expect("open the database");
+    conn.execute_batch("CREATE TABLE probe (id INTEGER); INSERT INTO probe VALUES (1);")
+        .expect("write the database");
+    assert_eq!(mode_of(&path), 0o600, "a new database is born 0600");
+    assert_eq!(
+        mode_of(&dir.path().join("kynofront.db-wal")),
+        0o600,
+        "the -wal companion follows the database file"
+    );
+    assert_eq!(
+        mode_of(&dir.path().join("kynofront.db-shm")),
+        0o600,
+        "the -shm companion follows the database file"
+    );
+}
+
+/// An existing database keeps its mode, and the companions this open creates
+/// follow the database file rather than being forced to 0600 (issue #482, R3).
+#[cfg(unix)]
+#[test]
+fn an_existing_database_keeps_its_mode_and_its_companions_follow_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("kynofront.db");
+    {
+        let conn = Connection::open(&path).expect("create the database");
+        conn.execute_batch("CREATE TABLE probe (id INTEGER); INSERT INTO probe VALUES (1);")
+            .expect("write the database");
+    }
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod the database");
+    }
+    let conn = open(&path).expect("open the existing database");
+    conn.execute("INSERT INTO probe VALUES (2)", [])
+        .expect("write the database");
+    assert_eq!(mode_of(&path), 0o644, "an existing database keeps its mode");
+    assert_eq!(
+        mode_of(&dir.path().join("kynofront.db-wal")),
+        0o644,
+        "the -wal companion follows the database file, not 0600"
+    );
+    assert_eq!(
+        mode_of(&dir.path().join("kynofront.db-shm")),
+        0o644,
+        "the -shm companion follows the database file, not 0600"
+    );
+}

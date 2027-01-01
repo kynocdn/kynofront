@@ -575,8 +575,18 @@ install_config() {
     chmod 0600 "$ic_dst"
 }
 
+# Create a directory with mode 0750 when it does not exist yet; an
+# existing one keeps its mode (issue #482). The umask applies only to
+# the mkdir in the subshell.
+install_state_dir() {
+    if [ -d "$1" ]; then
+        return 0
+    fi
+    ( umask 027 && mkdir -p "$1" )
+}
+
 log "Installing into $install_dir"
-mkdir -p "$install_dir"
+install_state_dir "$install_dir"
 
 if [ "$want_front" -eq 1 ]; then
     install_binary "$stage_dir/kyno-front" "$install_dir/kyno-front"
@@ -596,7 +606,10 @@ if [ "$want_front" -eq 1 ]; then
     # ./logs/bots, ./logs/referers, ./logs/access) resolve against the
     # unit's working directory, so the directories have to exist before
     # the gateway starts.
-    mkdir -p "$install_dir/certs" "$install_dir/logs/bots" "$install_dir/logs/referers" "$install_dir/logs/access"
+    install_state_dir "$install_dir/certs"
+    install_state_dir "$install_dir/logs/bots"
+    install_state_dir "$install_dir/logs/referers"
+    install_state_dir "$install_dir/logs/access"
 else
     install_config "$stage_dir/tun.yml" "$install_dir/tun.yml"
 fi

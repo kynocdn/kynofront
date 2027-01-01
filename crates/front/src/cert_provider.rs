@@ -27,6 +27,7 @@ use kyno_core::cert_provider::{CertError, CertInstall, CertProvider, CertView, E
 use kyno_core::{App, CertErrorClass, CertStatus};
 use openssl::pkey::{Id, PKey};
 use openssl::x509::X509;
+use tokio::io::AsyncWriteExt;
 
 use crate::acme::AcmeState;
 use crate::console_cert::{ConsoleCert, HeldMaterial, NOT_ISSUER_DELAY_SECS};
@@ -140,6 +141,20 @@ fn validate_blob(
     Ok((key, leaf, sans))
 }
 
+/// Create a directory tree with mode `0750` (issue #482).
+///
+/// The mode rides on the creating call; an existing directory keeps its
+/// mode (`recursive(true)` is a no-op for it).
+async fn create_dir_0750(path: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = tokio::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        builder.mode(0o750);
+    }
+    builder.create(path).await
+}
+
 /// Install a certificate blob the KynoDash handed down.
 ///
 /// The installation **overwrites** the certificate the node holds: one
@@ -158,7 +173,7 @@ pub async fn install_blob(
     // The directory exists in production (the process creates it at
     // startup) — but a node whose directory was removed by hand must
     // not fail the installation for that.
-    if let Err(e) = tokio::fs::create_dir_all(&cert_dir).await {
+    if let Err(e) = create_dir_0750(&cert_dir).await {
         return Err(CertError::Storage(format!(
             "the certificate directory could not be created: {e}"
         )));
@@ -176,16 +191,22 @@ pub async fn install_blob(
     // in the same directory and renamed over the target, so a
     // handshake never reads a half-written file.
     let tmp = cert_dir.join(format!(".{filename}.tmp"));
-    tokio::fs::write(&tmp, blob.as_bytes())
-        .await
-        .map_err(|e| CertError::Storage(format!("the blob could not be written: {e}")))?;
+    // The temporary blob is born 0600 through the creating handle; the
+    // rename replaces the blob with that new file (issue #482).
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(&tmp, perms)
-            .map_err(|e| CertError::Storage(format!("the blob's mode could not be set: {e}")))?;
+        options.mode(0o600);
     }
+    let mut file = options
+        .open(&tmp)
+        .await
+        .map_err(|e| CertError::Storage(format!("the blob could not be written: {e}")))?;
+    file.write_all(blob.as_bytes())
+        .await
+        .map_err(|e| CertError::Storage(format!("the blob could not be written: {e}")))?;
+    drop(file);
     tokio::fs::rename(&tmp, &path)
         .await
         .map_err(|e| CertError::Storage(format!("the blob could not be installed: {e}")))?;
