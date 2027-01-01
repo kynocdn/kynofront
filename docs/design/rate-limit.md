@@ -51,7 +51,7 @@ enforces policy.
 | Penalty box | Per-site, fixed-size, probed table of throttled client buckets with their expiry. |
 | Slot | One entry in a ring or the penalty box, owned by at most one bucket at a time. |
 | Probe | One of the `PROBE_SLOTS` (4) consecutive slots a bucket may occupy, starting at its hash slot and wrapping inside the table. |
-| Forced takeover | The eviction of a live probe when every probe of a bucket is held by another live bucket; the least recently used probe is replaced and the site's `evicted` statistic is incremented. |
+| Forced takeover | The eviction of a live probe when every probe of a bucket is held by another live bucket. In the two rings the least recently used probe is replaced and the site's `evicted` statistic is incremented; in the penalty box the entry with the earliest expiry is replaced (not counted in `evicted`). |
 | Known bot | A client whose User-Agent *and* client IP pass the `knownbots` verification (`knownbots::VerifyStatus::Verified`). Pending / failed / unknown claims are not known bots. |
 | Bot-limited list | The per-site set of registry ids whose bots are **not** exempt on that site. An empty list means every verified bot is exempt. |
 | Target | The client's request target as it arrived: the path plus the query string (`uri.path_and_query()`), **not** percent-decoded. |
@@ -217,7 +217,9 @@ consecutive slots (wrapping inside the table), in this order:
    the earliest `expiry`) is taken over; the rings reset its counters,
    report `evicted`, and count the request. A forced takeover reuses a
    slot that was already counted, so it does not grow the tracked
-   clients figure.
+   clients figure. Only the two rings increment `evicted` (a request
+   that forces a takeover in both dimensions contributes two); the
+   penalty box replaces its earliest-expiry entry without counting it.
 
 No request is left unlimited because its slot is held by another
 client: a collision is resolved by probing, and a saturated table
@@ -715,9 +717,9 @@ restarts; the configuration lives in SQLite and survives restarts.
 - `/ratelimit` renders a KPI row (sites with limits enabled, content
   requests counted, over-limit events, 429s sent, rule blocks, exempt
   requests), a per-site table (policy summary, tracked clients against
-  capacity, counted, over-limit per dimension, 429s, forced takeovers
-  counted as `evicted`), the "top over-limit clients" table and the IP rules with
-  their add and delete forms. The page refreshes through htmx from
+  capacity, counted, over-limit per dimension, 429s, forced-takeover
+  events in the two rings counted as `evicted`), the "top over-limit
+  clients" table and the IP rules with their add and delete forms. The page refreshes through htmx from
   `/api/ratelimit/{kpis,sites,rules}`. A rejected rule (malformed
   address, unknown scope) redirects back with an `?error=` code that
   is rendered as a banner — a dropped rule must not be silent.
@@ -769,7 +771,7 @@ successfully and logs a warning naming the retired key.
 | A bucket's own slot is stale | Free: taken over, counters reset, `took_over` reported — as today. |
 | Every probe is held by another live bucket | The least recently used probe is taken over; the request is counted; `evicted` is incremented; `tracked` is unchanged. |
 | A forced takeover replaces a client that was over its limit | That client's counters reset, so it is served a fresh window; it is not unlimited, and the takeover is visible in `evicted`. |
-| Penalty box probes are all live | The entry with the earliest expiry is replaced; the evicted client keeps its sticky over-limit flag in the request ring, so its content requests are still rejected — only its static-asset requests escape until the window advances. |
+| Penalty box probes are all live | The entry with the earliest expiry is replaced (not counted in `evicted`); unless its request-ring slot is also taken over, the evicted client keeps its sticky over-limit flag, so its content requests are still rejected — only its static-asset requests escape until the window advances. |
 | Counting window advances | All slots of that dimension become free at once; counters, the sticky over-limit flag and the page sketch reset. |
 | The block window of a throttled client expires | The client is served a fresh counting window and must exceed the limit again to be rejected again. |
 | A client repeats the same URL | The distinct-page count does not grow. |

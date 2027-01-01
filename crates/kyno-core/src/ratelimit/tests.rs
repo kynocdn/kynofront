@@ -3462,6 +3462,40 @@ fn an_ip_rule_and_a_peer_block_keep_the_exact_ipv6_address() {
 }
 
 #[test]
+fn a_saturated_penalty_box_replaces_the_earliest_expiry() {
+    let mut p = policy(1, 0);
+    p.throttle_capacity = 4;
+    let mut state = LimiterState::new(&p);
+    let base = Instant::now();
+    let buckets = [
+        ip(198, 51, 100, 1),
+        ip(198, 51, 100, 2),
+        ip(198, 51, 100, 3),
+        ip(198, 51, 100, 4),
+    ];
+    for (bucket, secs) in buckets.into_iter().zip([600u64, 120, 900, 1200]) {
+        state.insert_penalty(bucket, base, secs);
+    }
+
+    let fifth = ip(198, 51, 100, 5);
+    state.insert_penalty(fifth, base, 300);
+    assert!(
+        state.penalty_remaining(buckets[1], base).is_none(),
+        "the earliest expiry is the replaced entry"
+    );
+    assert!(
+        state.penalty_remaining(fifth, base).is_some(),
+        "the newcomer takes its slot"
+    );
+    for bucket in [buckets[0], buckets[2], buckets[3]] {
+        assert!(
+            state.penalty_remaining(bucket, base).is_some(),
+            "the later-expiring entries are kept"
+        );
+    }
+}
+
+#[test]
 fn allocate_sizes_the_tables_from_the_configured_capacities() {
     let mut p = policy(1, 0);
     p.ip_capacity = 3;

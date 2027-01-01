@@ -38,9 +38,10 @@
 //! first). Each bucket probes up to `PROBE_SLOTS` consecutive slots
 //! starting at its hash slot. A slot written in an older counting
 //! window ("epoch") is free for reuse. When every probed slot is held
-//! by another live bucket, the least recently used one is taken over
-//! and the forced takeover is counted as `evicted` — no request is
-//! left unlimited because of a collision.
+//! by another live bucket, the request and page rings take over the
+//! least recently used probe (counted as `evicted`) and the penalty box
+//! replaces its earliest-expiry entry — no request is left unlimited
+//! because of a collision.
 //!
 //! Beside those three tables every site keeps the **clients it
 //! rejected** — at most 1024 addresses, with their counters and the
@@ -883,8 +884,10 @@ struct SiteCounters {
     /// asset is counted by neither dimension, so it is not part of
     /// this figure.
     counted: AtomicU64,
-    /// Forced takeovers: requests that found every probe held by
-    /// another live bucket and replaced the least recently used one.
+    /// Forced-takeover events in the request and page rings: a counted
+    /// dimension that found every probe held by another live bucket
+    /// replaced the least recently used one. A request that forces a
+    /// takeover in both dimensions counts twice.
     evicted: AtomicU64,
     /// 429 responses sent.
     throttled: AtomicU64,
@@ -1147,10 +1150,7 @@ impl LimiterState {
         if len == 0 {
             return None;
         }
-        for step in 0..PROBE_SLOTS {
-            let Some(idx) = probe_slot(len, &bucket, step) else {
-                break;
-            };
+        for idx in (0..PROBE_SLOTS).filter_map(|step| probe_slot(len, &bucket, step)) {
             let slot = &self.penalty[idx];
             if slot.ip != Some(bucket) {
                 continue;
@@ -1170,7 +1170,8 @@ impl LimiterState {
     /// Refreshes the bucket's own live entry when it has one; else
     /// takes the first free probe (`ip.is_none()` or an elapsed
     /// expiry); when every probe is live, replaces the entry with the
-    /// earliest expiry.
+    /// earliest expiry. Penalty-box replacement is not counted in
+    /// `evicted`: that statistic covers the two request-counting rings.
     fn insert_penalty(&mut self, ip: IpAddr, now: Instant, ttl_secs: u64) {
         if ttl_secs == 0 {
             return;
@@ -1183,10 +1184,7 @@ impl LimiterState {
         let expiry = now + Duration::from_secs(ttl_secs);
 
         // 1. The bucket's own live entry is refreshed in place.
-        for step in 0..PROBE_SLOTS {
-            let Some(idx) = probe_slot(len, &bucket, step) else {
-                break;
-            };
+        for idx in (0..PROBE_SLOTS).filter_map(|step| probe_slot(len, &bucket, step)) {
             let slot = &mut self.penalty[idx];
             if slot.ip == Some(bucket) && slot.expiry.is_some_and(|e| e > now) {
                 slot.expiry = Some(expiry);
@@ -1195,10 +1193,7 @@ impl LimiterState {
         }
 
         // 2. Otherwise the first free probe.
-        for step in 0..PROBE_SLOTS {
-            let Some(idx) = probe_slot(len, &bucket, step) else {
-                break;
-            };
+        for idx in (0..PROBE_SLOTS).filter_map(|step| probe_slot(len, &bucket, step)) {
             let slot = &mut self.penalty[idx];
             if slot.ip.is_none() || slot.expiry.is_some_and(|e| e <= now) {
                 slot.ip = Some(bucket);
@@ -1208,24 +1203,15 @@ impl LimiterState {
         }
 
         // 3. Every probe is live: replace the entry with the earliest
-        //    expiry, the one closest to release.
-        let mut chosen: Option<(usize, Instant)> = None;
-        for step in 0..PROBE_SLOTS {
-            let Some(idx) = probe_slot(len, &bucket, step) else {
-                break;
-            };
-            let Some(slot_expiry) = self.penalty[idx].expiry else {
-                continue;
-            };
-            if chosen.as_ref().is_none_or(|(_, best)| slot_expiry < *best) {
-                chosen = Some((idx, slot_expiry));
-            }
-        }
-        if let Some((idx, _)) = chosen {
-            let slot = &mut self.penalty[idx];
-            slot.ip = Some(bucket);
-            slot.expiry = Some(expiry);
-        }
+        //    expiry, the one closest to release. An unset expiry sorts
+        //    first, and a non-empty table always yields a probe.
+        let idx = (0..PROBE_SLOTS)
+            .filter_map(|step| probe_slot(len, &bucket, step))
+            .min_by_key(|&idx| self.penalty[idx].expiry)
+            .unwrap_or(0);
+        let slot = &mut self.penalty[idx];
+        slot.ip = Some(bucket);
+        slot.expiry = Some(expiry);
     }
 }
 
@@ -1981,8 +1967,10 @@ pub struct SiteLimitStat {
     /// asset is counted by neither dimension, so it is not part of
     /// this figure.
     pub counted: u64,
-    /// Forced takeovers: requests that found every probe held by
-    /// another live bucket and replaced the least recently used one.
+    /// Forced-takeover events in the request and page rings: a counted
+    /// dimension that found every probe held by another live bucket
+    /// replaced the least recently used one. A request that forces a
+    /// takeover in both dimensions counts twice.
     pub evicted: u64,
     /// Times the request dimension tripped.
     pub req_over_events: u64,
@@ -2128,6 +2116,7 @@ pub struct RateLimitTotals {
     /// Sites whose limits are enabled.
     pub enabled_sites: usize,
     pub counted: u64,
+    /// Forced-takeover events summed across sites and both counting rings.
     pub evicted: u64,
     pub over_events: u64,
     pub throttled: u64,
@@ -2718,14 +2707,52 @@ struct CountOutcome {
     over: bool,
     /// The request was counted against the client's slot.
     counted: bool,
-    /// The client took over a slot that was free — it holds one now.
+    /// The client took over a free or stale slot — it holds one now.
     ///
-    /// Only the request ring counts: the number of clients the ring
-    /// tracks is the number of slots it holds.
+    /// Only the request ring uses this to grow the tracked-clients
+    /// figure: the number of clients the ring tracks is the number of
+    /// slots it holds. The page ring reports it for symmetry, but the
+    /// caller ignores it.
     took_over: bool,
     /// Every probed slot was held by another live bucket, so the least
     /// recently used one was replaced by a forced takeover.
     evicted: bool,
+}
+
+/// Claim a slot in a probed ring.
+///
+/// `ring` must be non-empty ([`ring_len`] never returns zero). Prefers
+/// the bucket's own live slot, then the first free or stale probe, then
+/// the least recently used probe. The chosen slot is reset before it is
+/// returned; the caller stamps `last_seen` and counts the request. The
+/// bucket is hashed once for all probes.
+fn claim_ring_slot<S>(
+    ring: &mut [S],
+    bucket: &IpAddr,
+    is_own: impl Fn(&S) -> bool,
+    is_free: impl Fn(&S) -> bool,
+    last_seen: impl Fn(&S) -> Option<Instant>,
+    reset: impl FnOnce(&mut S),
+) -> (usize, bool, bool) {
+    let len = ring.len();
+    debug_assert!(len > 0, "a probed ring is never empty");
+    let mask = len - 1;
+    let base = (hash_ip(bucket) as usize) & mask;
+    let probe = |step: usize| base.wrapping_add(step) & mask;
+
+    if let Some(idx) = (0..PROBE_SLOTS).map(probe).find(|&idx| is_own(&ring[idx])) {
+        return (idx, false, false);
+    }
+    if let Some(idx) = (0..PROBE_SLOTS).map(probe).find(|&idx| is_free(&ring[idx])) {
+        reset(&mut ring[idx]);
+        return (idx, true, false);
+    }
+    let idx = (0..PROBE_SLOTS)
+        .map(probe)
+        .min_by_key(|&idx| last_seen(&ring[idx]))
+        .unwrap_or(0);
+    reset(&mut ring[idx]);
+    (idx, false, true)
 }
 
 impl LimiterState {
@@ -2738,59 +2765,25 @@ impl LimiterState {
     fn count_request(&mut self, ip: IpAddr, limit: u32) -> CountOutcome {
         let bucket = bucket_of(ip);
         let now = Instant::now();
-        let len = self.req_ring.len();
-        if len == 0 {
+        if self.req_ring.is_empty() {
             return CountOutcome::default();
         }
         let epoch = self.req_epoch;
 
-        let own = (0..PROBE_SLOTS)
-            .filter_map(|step| probe_slot(len, &bucket, step))
-            .find(|&idx| {
-                let slot = &self.req_ring[idx];
-                slot.epoch == epoch && slot.ip == Some(bucket)
-            });
-        let free = (0..PROBE_SLOTS)
-            .filter_map(|step| probe_slot(len, &bucket, step))
-            .find(|&idx| {
-                let slot = &self.req_ring[idx];
-                slot.epoch != epoch || slot.ip.is_none()
-            });
-        let (idx, took_over, evicted) = if let Some(idx) = own {
-            (idx, false, false)
-        } else if let Some(idx) = free {
-            // A stale or unused slot is free: reset it and take it over.
-            let slot = &mut self.req_ring[idx];
-            slot.ip = Some(bucket);
-            slot.epoch = epoch;
-            slot.count = 0;
-            slot.over = false;
-            slot.over_events = 0;
-            (idx, true, false)
-        } else {
-            // Every probe is held by another live bucket: replace the
-            // least recently used one.
-            let mut chosen: Option<(usize, Option<Instant>)> = None;
-            for step in 0..PROBE_SLOTS {
-                let Some(idx) = probe_slot(len, &bucket, step) else {
-                    break;
-                };
-                let seen = self.req_ring[idx].last_seen;
-                if chosen.as_ref().is_none_or(|(_, best)| seen < *best) {
-                    chosen = Some((idx, seen));
-                }
-            }
-            let Some((idx, _)) = chosen else {
-                return CountOutcome::default();
-            };
-            let slot = &mut self.req_ring[idx];
-            slot.ip = Some(bucket);
-            slot.epoch = epoch;
-            slot.count = 0;
-            slot.over = false;
-            slot.over_events = 0;
-            (idx, false, true)
-        };
+        let (idx, took_over, evicted) = claim_ring_slot(
+            &mut self.req_ring,
+            &bucket,
+            |slot| slot.epoch == epoch && slot.ip == Some(bucket),
+            |slot| slot.epoch != epoch || slot.ip.is_none(),
+            |slot| slot.last_seen,
+            |slot| {
+                slot.ip = Some(bucket);
+                slot.epoch = epoch;
+                slot.count = 0;
+                slot.over = false;
+                slot.over_events = 0;
+            },
+        );
 
         let over;
         {
@@ -2818,56 +2811,25 @@ impl LimiterState {
     fn count_page(&mut self, ip: IpAddr, key: Option<&str>, limit: u32) -> CountOutcome {
         let bucket = bucket_of(ip);
         let now = Instant::now();
-        let len = self.page_ring.len();
-        if len == 0 {
+        if self.page_ring.is_empty() {
             return CountOutcome::default();
         }
         let epoch = self.page_epoch;
 
-        let own = (0..PROBE_SLOTS)
-            .filter_map(|step| probe_slot(len, &bucket, step))
-            .find(|&idx| {
-                let slot = &self.page_ring[idx];
-                slot.epoch == epoch && slot.ip == Some(bucket)
-            });
-        let free = (0..PROBE_SLOTS)
-            .filter_map(|step| probe_slot(len, &bucket, step))
-            .find(|&idx| {
-                let slot = &self.page_ring[idx];
-                slot.epoch != epoch || slot.ip.is_none()
-            });
-        let (idx, took_over, evicted) = if let Some(idx) = own {
-            (idx, false, false)
-        } else if let Some(idx) = free {
-            let slot = &mut self.page_ring[idx];
-            slot.ip = Some(bucket);
-            slot.epoch = epoch;
-            slot.sketch = PageSketch::default();
-            slot.over = false;
-            slot.over_limit = 0;
-            (idx, true, false)
-        } else {
-            let mut chosen: Option<(usize, Option<Instant>)> = None;
-            for step in 0..PROBE_SLOTS {
-                let Some(idx) = probe_slot(len, &bucket, step) else {
-                    break;
-                };
-                let seen = self.page_ring[idx].last_seen;
-                if chosen.as_ref().is_none_or(|(_, best)| seen < *best) {
-                    chosen = Some((idx, seen));
-                }
-            }
-            let Some((idx, _)) = chosen else {
-                return CountOutcome::default();
-            };
-            let slot = &mut self.page_ring[idx];
-            slot.ip = Some(bucket);
-            slot.epoch = epoch;
-            slot.sketch = PageSketch::default();
-            slot.over = false;
-            slot.over_limit = 0;
-            (idx, false, true)
-        };
+        let (idx, took_over, evicted) = claim_ring_slot(
+            &mut self.page_ring,
+            &bucket,
+            |slot| slot.epoch == epoch && slot.ip == Some(bucket),
+            |slot| slot.epoch != epoch || slot.ip.is_none(),
+            |slot| slot.last_seen,
+            |slot| {
+                slot.ip = Some(bucket);
+                slot.epoch = epoch;
+                slot.sketch = PageSketch::default();
+                slot.over = false;
+                slot.over_limit = 0;
+            },
+        );
 
         let over;
         {
