@@ -122,7 +122,7 @@ tls:
                         # See TlsConfig docs in crates/kyno-core/src/config.rs
 
 log:
-  level: {{ front_log_level | default('info') | to_json }}
+  level: {{ front_log_level | default('warn') | to_json }}
 {% if front_log_file is defined and front_log_file %}
   file: {{ front_log_file | to_json }}
 {% endif %}
