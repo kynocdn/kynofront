@@ -40,7 +40,9 @@ fn a_missing_protocol_version_is_refused() {
 use kyno_core::CertManager;
 use kyno_core::config::Config;
 use kyno_core::types::Tun;
-use pangolin_tun::{SessionOutcome, TransportSelector, TunSettings, TunnelClient};
+use pangolin_tun::{
+    PinStore, QuicClientTransport, SessionOutcome, TransportSelector, TunSettings, TunnelClient,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// The lock the tests that read or write the process-global drain
@@ -1207,4 +1209,378 @@ async fn a_tun_event_is_recorded_with_its_transport() {
     assert_eq!(row.event.as_deref(), Some("connected"));
     assert_eq!(row.transport.as_deref(), Some("quic"));
     assert!(row.method.is_none() && row.error_kind.is_none());
+}
+
+/// A raw upgrade request for a tun node, with the protocol version and
+/// the WebSocket headers the gateway requires.
+fn raw_upgrade_request(addr: &str, name: &str, token: &str) -> String {
+    format!(
+        "GET /tunnel?name={name} HTTP/1.1\r\nHost: {addr}\r\n\
+         Authorization: Bearer {token}\r\n\
+         {TUNNEL_VERSION_HEADER}: {TUNNEL_PROTOCOL_VERSION}\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    )
+}
+
+/// A client that opens a connection and sends nothing is closed at the
+/// handshake deadline (issue #471, R1).
+#[tokio::test]
+async fn a_silent_connection_is_closed_at_the_handshake_deadline() {
+    let (_dir, app) = test_app().await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ =
+            start_tunnel_server_with_bounds(server, &listen, stop, 8, Duration::from_millis(150))
+                .await;
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    let mut stream = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect to the tunnel listener");
+    let mut buf = [0u8; 16];
+    match tokio::time::timeout(Duration::from_millis(800), stream.read(&mut buf)).await {
+        Ok(Ok(0)) | Ok(Err(_)) => {}
+        Ok(Ok(n)) => panic!("the silent connection received {n} byte(s) instead of closing"),
+        Err(_) => panic!("the silent connection was not closed at the handshake deadline"),
+    }
+    shutdown.cancel();
+}
+
+/// A client that sends half an upgrade request is closed at the
+/// handshake deadline too (issue #471, R1).
+#[tokio::test]
+async fn a_partial_upgrade_request_is_closed_at_the_handshake_deadline() {
+    let (_dir, app) = test_app().await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ =
+            start_tunnel_server_with_bounds(server, &listen, stop, 8, Duration::from_millis(150))
+                .await;
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    let mut stream = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect to the tunnel listener");
+    stream
+        .write_all(b"GET /tunnel HTTP/1.1\r\n")
+        .await
+        .expect("write the partial upgrade request");
+    let mut buf = [0u8; 16];
+    match tokio::time::timeout(Duration::from_millis(800), stream.read(&mut buf)).await {
+        Ok(Ok(0)) | Ok(Err(_)) => {}
+        Ok(Ok(n)) => panic!("the partial request received {n} byte(s) instead of closing"),
+        Err(_) => panic!("the partial upgrade request was not closed at the handshake deadline"),
+    }
+    shutdown.cancel();
+}
+
+/// Connections beyond the handshake-slot cap wait in the kernel's
+/// accept backlog instead of being refused or spawned for (issue #471,
+/// R3).
+#[tokio::test]
+async fn connections_beyond_the_handshake_cap_wait_in_the_accept_backlog() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-cap-backlog", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = start_tunnel_server_with_bounds(server, &listen, stop, 2, Duration::from_secs(10))
+            .await;
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    // Two silent connections fill both slots.
+    let first = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect the first silent client");
+    let second = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect the second silent client");
+
+    // The third sends a valid upgrade request while both slots are
+    // held. It must not receive a response yet, and it must not be
+    // closed either.
+    let mut third = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect the third client");
+    third
+        .write_all(raw_upgrade_request(&addr, "office-cap-backlog", "the-right-token").as_bytes())
+        .await
+        .expect("write the upgrade request");
+    let mut chunk = [0u8; 512];
+    let blocked = tokio::time::timeout(Duration::from_millis(250), third.read(&mut chunk)).await;
+    assert!(
+        blocked.is_err(),
+        "the third connection got an answer while both slots were held: {blocked:?}"
+    );
+
+    // Releasing one slot lets the third connection complete its
+    // handshake.
+    drop(first);
+    let mut head = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let n = tokio::time::timeout_at(deadline, third.read(&mut chunk))
+            .await
+            .expect("the third connection did not complete the handshake")
+            .expect("read the upgrade answer");
+        assert!(n > 0, "the third connection closed before the handshake");
+        head.extend_from_slice(&chunk[..n]);
+        if head.windows(4).any(|window| window == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+
+    drop(second);
+    drop(third);
+    shutdown.cancel();
+}
+
+/// A session releases its slot when the pre-auth phase ends, so a
+/// third handshake succeeds while two established sessions stay up
+/// (issue #471, R4).
+#[tokio::test]
+async fn an_established_session_does_not_hold_a_handshake_slot() {
+    let (_dir, app) = test_app().await;
+    seed_tun(&app, "office-cap-release", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    tokio::spawn(async move {
+        let _ = start_tunnel_server_with_bounds(server, &listen, stop, 2, Duration::from_secs(10))
+            .await;
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    let first = tokio::time::timeout(
+        Duration::from_secs(2),
+        RawTunnelClient::connect(&addr, "office-cap-release", "the-right-token", None, None),
+    )
+    .await
+    .expect("the first handshake did not complete");
+    let second = tokio::time::timeout(
+        Duration::from_secs(2),
+        RawTunnelClient::connect(&addr, "office-cap-release", "the-right-token", None, None),
+    )
+    .await
+    .expect("the second handshake did not complete");
+    wait_for_session_count(&app, "office-cap-release", 2).await;
+
+    let third = tokio::time::timeout(
+        Duration::from_secs(2),
+        RawTunnelClient::connect(&addr, "office-cap-release", "the-right-token", None, None),
+    )
+    .await
+    .expect("the third handshake did not complete while both sessions were established");
+    wait_for_session_count(&app, "office-cap-release", 3).await;
+    assert_eq!(app.tun_sessions.sessions("office-cap-release").len(), 3);
+
+    drop(third);
+    drop(second);
+    drop(first);
+    shutdown.cancel();
+}
+
+/// Shutdown is observed while the accept loop waits for a handshake
+/// slot (issue #471, R5).
+#[tokio::test]
+async fn shutdown_wakes_the_accept_loop_waiting_for_a_handshake_slot() {
+    let (_dir, app) = test_app().await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    let listener_task = tokio::spawn(async move {
+        start_tunnel_server_with_bounds(server, &listen, stop, 1, Duration::from_secs(10)).await
+    });
+    wait_until_tcp_bound(&addr).await;
+
+    // Fill the only slot with a silent connection, and prove the slot
+    // is held by opening a second client that cannot be answered while
+    // the slot is occupied.
+    let _silent = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect the silent client");
+    let mut queued = tokio::net::TcpStream::connect(&addr)
+        .await
+        .expect("connect the queued client");
+    queued
+        .write_all(b"GET /tunnel HTTP/1.1\r\n")
+        .await
+        .expect("write the partial request");
+    let mut buf = [0u8; 16];
+    let blocked = tokio::time::timeout(Duration::from_millis(150), queued.read(&mut buf)).await;
+    assert!(
+        blocked.is_err(),
+        "the queued connection was answered before the only slot was released: {blocked:?}"
+    );
+
+    shutdown.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), listener_task)
+        .await
+        .expect("the accept loop did not return within a second of shutdown")
+        .expect("the listener task panicked");
+    assert!(result.is_ok(), "the listener failed: {result:?}");
+
+    drop(queued);
+}
+
+/// The QUIC listener caps connections in the pre-auth phase: a second
+/// tun receives no AUTH reply while the first connection holds the
+/// only slot, and receives it once the first is closed (issue #471,
+/// R2).
+#[tokio::test]
+async fn a_second_quic_tun_waits_for_a_handshake_slot() {
+    let (dir, app) = test_app().await;
+    seed_tun(&app, "office-quic-slot", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    let cert_dir = dir.path().join("certs");
+    tokio::spawn(async move {
+        let _ = quic::start_quic_server_with_bounds(
+            server,
+            listen.parse().expect("socket addr"),
+            cert_dir,
+            stop,
+            1,
+            Duration::from_secs(30),
+            false,
+        )
+        .await;
+    });
+    wait_until_udp_bound(&addr).await;
+
+    // The first connection completes the QUIC handshake but never
+    // opens a control stream, so it stays in the pre-auth phase and
+    // holds the only slot.
+    let pins = PinStore::open(dir.path().join("holder.pins")).expect("open the pin store");
+    let holder =
+        QuicClientTransport::connect(addr.parse().expect("socket addr"), "127.0.0.1", &pins)
+            .await
+            .expect("the holder connects")
+            .0;
+
+    // The second tun must not authenticate while the slot is held, so
+    // no session is registered for it.
+    let second = tun_client(
+        dir.path(),
+        &addr,
+        "office-quic-slot",
+        "the-right-token",
+        false,
+    );
+    let second = tokio::spawn(async move { second.connect_once().await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        app.tun_sessions.sessions("office-quic-slot").is_empty(),
+        "the second tun authenticated while the only handshake slot was held"
+    );
+
+    // Closing the first connection ends its pre-auth phase and frees
+    // the slot; the second tun now receives its AUTH reply.
+    holder.connection().close(0u32.into(), b"release the slot");
+    drop(holder);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_for_session_count(&app, "office-quic-slot", 1),
+    )
+    .await
+    .expect("the second tun did not authenticate after the slot was released");
+
+    second.abort();
+    shutdown.cancel();
+}
+
+/// A QUIC handshake that never finishes is dropped at the handshake
+/// deadline and releases its slot (issue #471, R2).
+#[tokio::test]
+async fn a_stalled_quic_handshake_releases_its_slot_at_the_deadline() {
+    let (dir, app) = test_app().await;
+    seed_tun(&app, "office-quic-stalled", "the-right-token").await;
+    let addr = format!("127.0.0.1:{}", free_port());
+    let server_addr: std::net::SocketAddr = addr.parse().expect("socket addr");
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let server = app.clone();
+    let listen = addr.clone();
+    let stop = shutdown.clone();
+    let cert_dir = dir.path().join("certs");
+    tokio::spawn(async move {
+        let _ = quic::start_quic_server_with_bounds(
+            server,
+            listen.parse().expect("socket addr"),
+            cert_dir,
+            stop,
+            1,
+            Duration::from_millis(200),
+            false,
+        )
+        .await;
+    });
+    wait_until_udp_bound(&addr).await;
+
+    // A one-way UDP relay: the client's Initial packets reach the
+    // gateway, but the gateway's replies never reach the client, so
+    // the QUIC handshake stays pending.
+    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind the relay socket");
+    let relay_addr = relay.local_addr().expect("relay local addr");
+    let forwarder = tokio::spawn(async move {
+        let mut buf = [0u8; 2048];
+        while let Ok((n, _)) = relay.recv_from(&mut buf).await {
+            let _ = relay.send_to(&buf[..n], server_addr).await;
+        }
+    });
+
+    let pins = PinStore::open(dir.path().join("stalled.pins")).expect("open the pin store");
+    let stalled = tokio::spawn(async move {
+        let _ = QuicClientTransport::connect(relay_addr, "127.0.0.1", &pins).await;
+    });
+    // Give the Initial time to reach the gateway and occupy the only
+    // handshake slot.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // After the handshake deadline the slot returns, so a legitimate
+    // tun can authenticate.
+    let tun = tun_client(
+        dir.path(),
+        &addr,
+        "office-quic-stalled",
+        "the-right-token",
+        false,
+    );
+    let tun = tokio::spawn(async move { tun.connect_once().await });
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_for_session_count(&app, "office-quic-stalled", 1),
+    )
+    .await
+    .expect("the stalled handshake never released its slot");
+
+    tun.abort();
+    stalled.abort();
+    forwarder.abort();
+    shutdown.cancel();
 }
