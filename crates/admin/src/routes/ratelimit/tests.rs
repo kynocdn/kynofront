@@ -1156,3 +1156,21 @@ fn rule_id_is_the_natural_key() {
         "global|blacklist|10.0.0.0/8"
     );
 }
+
+/// The per-site table shows the forced-takeover column (issue #466,
+/// R4), labelled through the `ratelimit.sites.evicted` catalog key.
+#[tokio::test]
+async fn the_per_site_table_shows_the_evicted_column() {
+    let (_dir, app) = make_test_app();
+    seed_limited_site(&app).await;
+
+    let html = html_of(api_sites(&app, Lang::En).await.expect("api_sites")).await;
+    assert_eq!(
+        table_headers(&html, Lang::En.t("ratelimit.per_site_policy").as_ref()),
+        vec![
+            "Site", "Requests", "Pages", "Clients", "Counted", "Over", "429", "Evicted"
+        ]
+    );
+    let page = html_of(render(&app, "csrf", None, Lang::En).await.expect("render")).await;
+    assert!(page.contains("Evicted"), "{page}");
+}

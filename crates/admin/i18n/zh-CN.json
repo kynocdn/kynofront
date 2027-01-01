@@ -589,7 +589,7 @@
   "ratelimit.sites.pages": "页面数",
   "ratelimit.sites.requests": "请求数",
   "ratelimit.sites.throttled": "429",
-  "ratelimit.sites.untracked": "未跟踪",
+  "ratelimit.sites.evicted": "驱逐",
   "ratelimit.sites_empty": "暂无站点。",
   "ratelimit.subtitle": "各站点的请求数与不同页面数上限，以及 IP 允许 / 拦截规则。计数器只保存在内存中，重启后清空；配置保存在数据库里。",
   "ratelimit.throttled_empty": "暂无客户端被限流。",

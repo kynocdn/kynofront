@@ -12,8 +12,9 @@ enforces policy.
 
 ## Goals
 
-- A per-site request-count limit per client IP per counting window.
-- A per-site distinct-page limit per client IP per counting window.
+- A per-site request-count limit per client bucket (`/64` for IPv6,
+  the exact address for IPv4) per counting window.
+- A per-site distinct-page limit per client bucket per counting window.
   The page identity is the full request target — path **plus** query
   string — so `/a?id=1` and `/a?id=2` are two different pages.
 - Both dimensions measure **content fetching**: a request for a static
@@ -31,7 +32,8 @@ enforces policy.
   registry ids only.
 - A global list of bots that never bypass anywhere. The list is per
   site.
-- Per-site aggregate quotas across all client IPs, and /24 bucketing.
+- Per-site aggregate quotas across all client IPs, and /24 bucketing
+  of IPv4 addresses.
 - Sharing counters between instances — the counters are per process.
 - Request / response body size limits.
 - A global kill switch: the per-site `enabled` flag is the only switch.
@@ -41,12 +43,15 @@ enforces policy.
 | Term | Meaning |
 | --- | --- |
 | Counting window | The period over which a site's counters accumulate. There are two per site, one per limit dimension, each with its own length in seconds. |
-| Block window (`throttle_secs`) | How long a throttled client IP stays in the penalty box before it is served a fresh counting window. |
+| Block window (`throttle_secs`) | How long a throttled client bucket stays in the penalty box before it is served a fresh counting window. |
 | Epoch | The identifier of the current counting window. It advances when the window elapses; a slot written in an older epoch is free for reuse. |
-| Request ring | Per-site, fixed-size, direct-mapped table of per-IP request counters. |
-| Page ring | Per-site, fixed-size, direct-mapped table of per-IP distinct-page sketches. |
-| Penalty box | Per-site, fixed-size table of throttled client IPs with their expiry. |
-| Slot | One entry in a ring, owned by at most one client IP at a time. |
+| Bucket | The key a client is filed under in the three tables: the exact address for IPv4, the `/64` prefix (the address with its last 64 bits zeroed) for IPv6. An IPv4-mapped IPv6 address is unwrapped first, so it files as IPv4. Rules, peer blocks and the rejected-client lists keep the exact address. |
+| Request ring | Per-site, fixed-size, probed table of per-bucket request counters. |
+| Page ring | Per-site, fixed-size, probed table of per-bucket distinct-page sketches. |
+| Penalty box | Per-site, fixed-size, probed table of throttled client buckets with their expiry. |
+| Slot | One entry in a ring or the penalty box, owned by at most one bucket at a time. |
+| Probe | One of the `PROBE_SLOTS` (4) consecutive slots a bucket may occupy, starting at its hash slot and wrapping inside the table. |
+| Forced takeover | The eviction of a live probe when every probe of a bucket is held by another live bucket; the least recently used probe is replaced and the site's `evicted` statistic is incremented. |
 | Known bot | A client whose User-Agent *and* client IP pass the `knownbots` verification (`knownbots::VerifyStatus::Verified`). Pending / failed / unknown claims are not known bots. |
 | Bot-limited list | The per-site set of registry ids whose bots are **not** exempt on that site. An empty list means every verified bot is exempt. |
 | Target | The client's request target as it arrived: the path plus the query string (`uri.path_and_query()`), **not** percent-decoded. |
@@ -181,26 +186,51 @@ per-site runtime state.
 
 Allocated only for sites whose policy has `enabled = true`:
 
-1. **Request ring** — `ip_capacity` slots, direct-mapped:
-   `slot = hash(ip) & (capacity - 1)`, with the capacity rounded up to
-   a power of two. Slot: `{ ip, epoch, count, over, over_events }`.
-2. **Page ring** — `ip_capacity` slots, same layout. Slot:
-   `{ ip, epoch, sketch }`.
-3. **Penalty box** — `throttle_capacity` slots, direct-mapped. Slot:
-   `{ ip, expiry }`.
+1. **Request ring** — `ip_capacity` slots (rounded up to a power of
+   two): `{ bucket, epoch, count, over, over_events, last_seen }`.
+2. **Page ring** — `ip_capacity` slots, same probing layout:
+   `{ bucket, epoch, sketch, over, over_limit, last_seen }`.
+3. **Penalty box** — `throttle_capacity` slots (rounded up to a power
+   of two): `{ bucket, expiry }`.
 
-Slot ownership rules, identical in all three structures:
+A client is filed under its **bucket**: the exact address for IPv4, the
+`/64` prefix for IPv6 (the address with its last 64 bits zeroed). An
+IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) is unwrapped first and
+filed exactly as the IPv4 path does. The IP rules, peer blocks, the
+blocked-clients list, the "top over-limit clients" table and the
+records the reporter sends to the KynoDash keep the **exact** address —
+a rule for one address does not start matching its `/64` neighbours.
 
-- A lookup finds the slot by hash. If the slot's stored IP equals the
-  client IP, it is that client's slot.
-- If the slot's epoch is stale (written in an epoch that is no longer
-  current), the slot is free and may be taken over; its counters reset.
-- If the slot holds a *different* IP whose epoch is current, the client
-  has no slot. The request is **not counted** for that dimension and
-  the client is **not limited** by it (fail open). The incumbent is
-  never evicted while its epoch is current.
+Slot ownership rules, identical in all three structures. A bucket
+hashes its key to a starting slot and compares at most `PROBE_SLOTS = 4`
+consecutive slots (wrapping inside the table), in this order:
 
-The hash is a splitmix64 finaliser over the client's 16-byte address
+1. **Own** — the first probe whose stored bucket equals this bucket
+   (for the rings, in the current epoch; for the penalty box, with an
+   expiry still in the future).
+2. **Free** — otherwise the first probe that is stale (written in an
+   epoch that is no longer current) or unused (for the penalty box,
+   `ip.is_none()` or `expiry <= now`); taking it over resets the
+   ring's counters and reports `took_over`.
+3. **Forced takeover** — otherwise every probe is held by another live
+   bucket: the probe with the oldest `last_seen` (for the penalty box,
+   the earliest `expiry`) is taken over; the rings reset its counters,
+   report `evicted`, and count the request. A forced takeover reuses a
+   slot that was already counted, so it does not grow the tracked
+   clients figure.
+
+No request is left unlimited because its slot is held by another
+client: a collision is resolved by probing, and a saturated table
+evicts the least recently used probe instead of failing open.
+`last_seen` is set on every counted request (an unset value sorts
+oldest). With `PROBE_SLOTS = 4`, two specific clients share a slot only
+when all four probes of one collide with the other's, which requires a
+nearly full table; the reset a forced takeover causes is therefore
+confined to saturation. `ip_capacity` keeps its meaning — how many
+clients the site tracks — and the operator sees saturation in the
+`evicted` column.
+
+The hash is a splitmix64 finaliser over the bucket's 16-byte address
 representation, so structured IPv4 addresses do not cluster in the low
 bits that the mask selects.
 
@@ -213,9 +243,10 @@ sees on the rate-limit page — the country and the region, the bot
 name, the reputation verdict and the user agent. The list is what
 the dashboard's "blocked clients" table shows.
 
-Unlike the three tables above it is not direct-mapped and it exists for
-every site, whether its limits are enabled or not: it grows with the
-clients the site actually rejected, up to its cap.
+Unlike the three tables above it is not one of the fixed-size probed
+tables and it exists for every site, whether its limits are enabled or
+not: it grows with the clients the site actually rejected, up to its
+cap. Its rows keep the exact client address, not the bucket.
 
 The table is a **live view** of the rejections, not an audit log:
 
@@ -264,10 +295,11 @@ The consequences:
   per row, not a copy of the user agents, and the rows are formatted
   outside the lock.
 
-The **tracked clients** figure — the clients that hold a slot in the
-request ring — is a counter rather than a walk over the ring: a
-client that takes over a slot adds one, and the window that ends
-clears the counter. It is the same number the walk produced, with one
+The **tracked clients** figure — the buckets that hold a slot in the
+request ring — is a counter rather than a walk over the ring: a bucket
+that takes over a free (or stale) slot adds one, a forced takeover
+reuses a slot that is already counted and leaves the counter unchanged,
+and the window that ends clears the counter. It is the same number the walk produced, with one
 difference: the counter and the ring are two separate words, so a
 snapshot that reads between the two — while the window is being
 turned over, or while a request is in flight — can report the count
@@ -292,7 +324,7 @@ hand — keeps the empty handle and falls back to the registry.
 
 ### Page sketches
 
-The distinct-page count per client IP is a 64-register HyperLogLog
+The distinct-page count per client bucket is a 64-register HyperLogLog
 (one `u8` register each) over the request target: the register index
 comes from the leading bits of the URL hash, the register value from
 the next bits. The estimate uses the standard HyperLogLog estimator
@@ -333,6 +365,7 @@ lookup and before the backend is resolved and forwarded:
 ```
 cfg = indexes.limits.get(site.name)         // one hash lookup; an entry exists per site
 ip  = authoritative client IP, else TCP peer // already resolved for Kyno-Client-Ip
+bucket = IPv6 /64 of ip, or ip itself for IPv4 // key of the three tables
 
 // 1. whitelist -> fully exempt: not counted, not limited, not blocked
 if cfg.whitelist.longest_match(ip) == Whitelist { pass }
@@ -345,16 +378,16 @@ if let Some(bot) = bot_name && !cfg.bot_limited.contains(bot) { pass }
 // 5. limits disabled -> pass
 if !cfg.policy.enabled { pass }
 // 6. penalty box -> 429, without counting and without touching a slot
-if penalty_box.contains(ip) { respond 429 with Retry-After }
+if penalty_box.contains(bucket) { respond 429 with Retry-After }
 // 7. static asset -> not counted by either dimension
 if is_static_asset_target(target) { pass }
-// 8. request dimension
+// 8. request dimension (bucket)
 if policy.req_limit > 0 { … count … }
-// 9. page dimension
+// 9. page dimension (bucket)
 if policy.page_limit > 0 { … count … }
 // 10. verdict
 if request_over || page_over {
-    penalty_box.insert(ip, now + throttle_secs)   // best effort
+    penalty_box.insert(bucket, now + throttle_secs)   // own, free, else earliest expiry
     respond 429 with Retry-After
 }
 ```
@@ -682,8 +715,8 @@ restarts; the configuration lives in SQLite and survives restarts.
 - `/ratelimit` renders a KPI row (sites with limits enabled, content
   requests counted, over-limit events, 429s sent, rule blocks, exempt
   requests), a per-site table (policy summary, tracked clients against
-  capacity, counted, over-limit per dimension, 429s, untracked
-  requests), the "top over-limit clients" table and the IP rules with
+  capacity, counted, over-limit per dimension, 429s, forced takeovers
+  counted as `evicted`), the "top over-limit clients" table and the IP rules with
   their add and delete forms. The page refreshes through htmx from
   `/api/ratelimit/{kpis,sites,rules}`. A rejected rule (malformed
   address, unknown scope) redirects back with an `?error=` code that
@@ -729,9 +762,14 @@ successfully and logs a warning naming the retired key.
 | --- | --- |
 | Client IP unknown (no authoritative IP and no peer) | The request is neither counted nor limited; it is forwarded. |
 | Authoritative client IP missing, peer available | The peer address is used as the client IP. |
-| Two client IPs hash to the same ring slot | The client that arrives second is not counted and not limited by that dimension (fail open); the incumbent's counters are never disturbed. |
-| More distinct client IPs than the ring capacity | The clients that do not get a slot are not counted and not limited; they are counted in the "untracked requests" statistic. |
-| Penalty box is full | The client is still rejected with 429, but it is not remembered in the box; it keeps the sticky over-limit flag in its request-ring slot until that counting window advances. |
+| Two addresses in one `/64` | One bucket: one request counter, one page sketch, one penalty-box entry. |
+| Two addresses in different `/64`s | Independent buckets. |
+| An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) | Unwrapped by `normalize_addr`; bucketed as IPv4, exactly as today. |
+| `::1` and `::` | Both fall in `::/64` and share a bucket; harmless, both are local. |
+| A bucket's own slot is stale | Free: taken over, counters reset, `took_over` reported — as today. |
+| Every probe is held by another live bucket | The least recently used probe is taken over; the request is counted; `evicted` is incremented; `tracked` is unchanged. |
+| A forced takeover replaces a client that was over its limit | That client's counters reset, so it is served a fresh window; it is not unlimited, and the takeover is visible in `evicted`. |
+| Penalty box probes are all live | The entry with the earliest expiry is replaced; the evicted client keeps its sticky over-limit flag in the request ring, so its content requests are still rejected — only its static-asset requests escape until the window advances. |
 | Counting window advances | All slots of that dimension become free at once; counters, the sticky over-limit flag and the page sketch reset. |
 | The block window of a throttled client expires | The client is served a fresh counting window and must exceed the limit again to be rejected again. |
 | A client repeats the same URL | The distinct-page count does not grow. |
