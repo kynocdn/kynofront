@@ -118,9 +118,16 @@ a continued block.
 ### The deploy targets
 
 `make play`, `make play-front` and `make play-tun` run Ansible against
-the inventory in `deploy/playbooks/hosts`. `make play` is `play-front`
-plus `play-tun`; `make play-front-qa` is the single-host variant of
-`play-front` (`--limit sh-ali`).
+the operator-supplied inventory at `deploy/playbooks/hosts` — the file
+is git-ignored, and the repository carries no host list. Create it on
+your machine with the `front` and `tun` groups the playbooks target and
+the Ansible connection variables (such as `ansible_host` and
+`ansible_user`) each host needs; the runtime values come from `.env`
+through each playbook's `vars:` bridge, and the role task files name
+what they read. `make play` is `play-front` plus `play-tun`;
+`make play-front-qa` is the three-host QA variant of `play-front`
+(`--limit la-us,ny-us,sh-ali`), so the inventory must define `la-us`,
+`ny-us` and `sh-ali` in the `[front]` group.
 
 The tun role re-renders `/usr/local/kynofront/tun.yml` on every tun
 host from the values in `.env` — one `server` / `token` / `name` for
