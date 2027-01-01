@@ -36,6 +36,9 @@ parking_lot.workspace = true
 arc-swap.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
+# The PID file is opened with `O_NOFOLLOW` on unix (issue #474); the
+# workspace pins the crate for the process model.
+libc.workspace = true
 # The tunnel's wire protocol, its two transports and the TOFU pin
 # store (issue #159). The crate is published — see the root
 # Cargo.toml — so this repository no longer carries a second copy of

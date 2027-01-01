@@ -53,6 +53,40 @@ fn a_stale_pid_file_is_truncated_on_write() {
     );
 }
 
+/// Writing through a symbolic link is refused and the target is untouched.
+///
+/// `O_NOFOLLOW` turns the open into `ELOOP` when the final path
+/// component is a symlink: anyone who can place an entry at the PID
+/// path must not choose the file the gateway truncates on startup.
+#[cfg(unix)]
+#[test]
+fn writing_a_symlink_pid_file_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let target = dir.path().join("target.txt");
+    let path = dir.path().join("front.pid");
+    std::fs::write(&target, "keep me\n").expect("write the target file");
+    symlink(&target, &path).expect("create the symlink");
+
+    assert!(
+        write(&path).is_err(),
+        "writing a pid file through a symlink must fail"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("read the target file"),
+        "keep me\n",
+        "the target file must keep its content"
+    );
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .expect("read the pid path metadata")
+            .file_type()
+            .is_symlink(),
+        "the pid path must remain a symlink"
+    );
+}
+
 /// The removal leaves a file that carries somebody else's number
 /// alone.
 ///
