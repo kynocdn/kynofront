@@ -9,9 +9,9 @@ use crate::test_env::with_clean_env;
 
 // Tests that exercise `TunConfig::from_str` go through
 // `with_clean_env`. It (a) clears the ambient env so a leaked
-// `TUN_*` from the developer's shell or the Makefile's `.env`-export
-// can't pollute the YAML expectations, and (b) holds a **lock** so
-// parallel tests don't race on env state.
+// `TUN_*` from the developer's shell can't pollute the YAML
+// expectations, and (b) holds a **lock** so parallel tests don't race
+// on env state.
 //
 // The lock is the point, and it is not the jail that provides it:
 // `figment::Jail` mutates the environment of the **process**, and

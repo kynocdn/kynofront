@@ -7,8 +7,7 @@
 
   # Each tun host uploads its own full `tun.yml` from the controller at
   # `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` (for example
-  # `xiage.yml` / `xiajie.yml`). Tun settings no longer come from
-  # `.env` and are not rendered from a role template: the operator's
+  # `xiage.yml` / `xiajie.yml`). There is no role template: the operator's
   # YAML file is the upload template for that host, so a multi-gateway
   # node is configured directly there.
   vars:

@@ -180,108 +180,47 @@ fn play_tun_skips_config_upload_when_play_tun_config_is_skip() {
     );
 }
 
-/// The switch can also live in `.env` — the file the deploy reads its
-/// other values from.
-#[test]
-fn play_tun_reads_play_tun_config_from_dot_env() {
-    let dir = deploy_dir();
-    // `.env` allows a quoted value (its rules say the quotes are
-    // stripped), so the switch has to read every spelling of one.
-    for value in ["skip", "'skip'", "\"skip\""] {
-        fs::write(
-            dir.path().join(".env"),
-            format!("PLAY_TUN_CONFIG={value}\n"),
-        )
-        .expect("write .env");
-
-        let Some(output) = make_dry_run(dir.path(), "play-tun", None) else {
-            return;
-        };
-
-        assert!(
-            output.status.success(),
-            "the deploy must succeed:\n{}",
-            stderr_of(&output)
-        );
-        let stdout = stdout_of(&output);
-        assert!(
-            stdout.contains("-e tun_config_upload=false"),
-            "`.env` must be able to switch the config upload off (`{value}`):\n{stdout}"
-        );
-    }
-}
-
 /// The explicit `deploy` value — the one the role's failure message
 /// tells the operator to run — keeps the config upload on.
 #[test]
 fn play_tun_uploads_config_when_play_tun_config_is_deploy() {
     let dir = deploy_dir();
-
-    // Through the environment.
-    for value in ["deploy", "'deploy'", "\"deploy\""] {
-        let Some(output) = make_dry_run(dir.path(), "play-tun", Some(value)) else {
-            return;
-        };
-
-        assert!(
-            output.status.success(),
-            "`PLAY_TUN_CONFIG={value}` must be accepted:\n{}",
-            stderr_of(&output)
-        );
-        let stdout = stdout_of(&output);
-        assert!(
-            stdout.contains("-e tun_config_upload=true"),
-            "`PLAY_TUN_CONFIG={value}` must re-render the tun config:\n{stdout}"
-        );
-    }
-
-    // And through `.env`.
-    for value in ["deploy", "'deploy'", "\"deploy\""] {
-        fs::write(
-            dir.path().join(".env"),
-            format!("PLAY_TUN_CONFIG={value}\n"),
-        )
-        .expect("write .env");
-
-        let Some(output) = make_dry_run(dir.path(), "play-tun", None) else {
-            return;
-        };
-
-        assert!(
-            output.status.success(),
-            "`PLAY_TUN_CONFIG={value}` in `.env` must be accepted:\n{}",
-            stderr_of(&output)
-        );
-        let stdout = stdout_of(&output);
-        assert!(
-            stdout.contains("-e tun_config_upload=true"),
-            "`.env`'s `PLAY_TUN_CONFIG={value}` must re-render the tun config:\n{stdout}"
-        );
-    }
-}
-
-/// A shell variable wins over `.env` — the rule the Makefile's header
-/// states for every var. GNU make resolves it the other way round (a
-/// makefile assignment beats the environment), so the Makefile
-/// restores the environment's value after it includes `.env`.
-#[test]
-fn play_tun_prefers_the_shell_value_over_dot_env() {
-    let dir = deploy_dir();
-    fs::write(dir.path().join(".env"), "PLAY_TUN_CONFIG=deploy\n").expect("write .env");
-
-    let Some(output) = make_dry_run(dir.path(), "play-tun", Some("skip")) else {
+    let Some(output) = make_dry_run(dir.path(), "play-tun", Some("deploy")) else {
         return;
     };
 
     assert!(
         output.status.success(),
-        "the deploy must succeed:\n{}",
+        "`PLAY_TUN_CONFIG=deploy` must be accepted:\n{}",
         stderr_of(&output)
     );
     let stdout = stdout_of(&output);
     assert!(
-        stdout.contains("-e tun_config_upload=false"),
-        "the shell's `skip` must win over `.env`'s `deploy`:\n{stdout}"
+        stdout.contains("-e tun_config_upload=true"),
+        "`PLAY_TUN_CONFIG=deploy` must re-render the tun config:\n{stdout}"
+    );
+}
+
+/// A `.env` file in the working directory is no longer read: the deploy
+/// switch comes only from the shell environment or make's command line.
+#[test]
+fn play_tun_ignores_a_dot_env_file() {
+    let dir = deploy_dir();
+    fs::write(dir.path().join(".env"), "PLAY_TUN_CONFIG=skip\n").expect("write .env");
+
+    let Some(output) = make_dry_run(dir.path(), "play-tun", None) else {
+        return;
+    };
+
+    assert!(
+        output.status.success(),
+        "the default deploy must succeed:\n{}",
+        stderr_of(&output)
+    );
+    let stdout = stdout_of(&output);
+    assert!(
+        stdout.contains("-e tun_config_upload=true"),
+        "a `.env` file must not switch the config upload off:\n{stdout}"
     );
 }
 
@@ -384,8 +323,8 @@ fn tun_role_only_uploads_config_when_tun_config_upload_is_true() {
 }
 
 /// The role uploads the host's own YAML from
-/// `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` — no `.env` or
-/// role-template rendering in the deploy path.
+/// `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` — no environment
+/// bridge or role-template rendering in the deploy path.
 #[test]
 fn tun_role_uploads_the_per_host_config_file() {
     let tasks = tun_role_tasks();
@@ -415,7 +354,7 @@ fn tun_role_uploads_the_per_host_config_file() {
     for key in ["tun_server", "tun_token", "tun_name", "tun_log_level"] {
         assert!(
             vars.get(key).is_none(),
-            "the playbook must not read `{key}` from `.env`"
+            "the playbook must not bridge `{key}` from the environment"
         );
     }
 }
@@ -504,10 +443,9 @@ fn tun_role_fails_fast_when_skipping_upload_without_remote_config() {
 
 /// The deployment inventory is operator-supplied and git-ignored.
 ///
-/// The file is not tracked: an operator supplies `deploy/playbooks/hosts`
-/// locally, and the anchored ignore entry keeps `git add -A` from
-/// committing that host list again.  A working-tree inventory is the
-/// intended state, so this only pins the ignore rule.
+/// The inventory now lives at `~/.config/kyno/hosts`; the anchored
+/// ignore entry for the legacy `deploy/playbooks/hosts` path keeps
+/// `git add -A` from committing a local host list.
 #[test]
 fn the_operator_inventory_is_gitignored() {
     let gitignore = read_repo_file(".gitignore");
@@ -554,11 +492,10 @@ fn deploy_targets_use_the_home_inventory() {
 /// The deploy targets produce no file, so a file or directory of the
 /// same name in the repository root must not turn them into a no-op.
 ///
-/// This pins the requirement, not a regression: the phony
-/// `warn-env-fallback` prerequisite already forces the recipes to run,
-/// so the targets behave the same with or without the `.PHONY`
-/// entries. It fails if the recipes ever start reporting themselves
-/// as up to date.
+/// The targets are listed in `.PHONY`, so make does not treat a
+/// same-named file as an up-to-date target and skip the recipes. It
+/// fails if the `.PHONY` entries are dropped or the recipes report
+/// themselves as up to date.
 #[test]
 fn play_targets_run_even_when_a_same_named_file_exists() {
     let dir = deploy_dir();

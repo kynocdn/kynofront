@@ -29,9 +29,45 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-// Global port allocator to prevent race conditions in parallel tests
+// Global port allocator to prevent race conditions in parallel tests.
+//
+// Ports are handed out round-robin from a fixed range below the OS
+// ephemeral range (Linux 32768-60999, macOS/Windows 49152-65535), so
+// the window between `free_port()` dropping its probe listener and the
+// child process binding the address cannot be won by another parallel
+// test's `TcpListener::bind("127.0.0.1:0")` or an outgoing client
+// socket.
+const TEST_PORT_FIRST: u16 = 20000;
+const TEST_PORT_LAST: u16 = 29999;
+const TEST_PORT_COUNT: u16 = TEST_PORT_LAST - TEST_PORT_FIRST + 1;
+
+struct PortAllocator {
+    allocated: HashSet<u16>,
+    next: u16,
+}
+
+impl PortAllocator {
+    fn new() -> Self {
+        let offset = (std::process::id() % u32::from(TEST_PORT_COUNT)) as u16;
+        Self {
+            allocated: HashSet::new(),
+            next: TEST_PORT_FIRST + offset,
+        }
+    }
+
+    fn next_candidate(&mut self) -> u16 {
+        let port = self.next;
+        self.next = if port >= TEST_PORT_LAST {
+            TEST_PORT_FIRST
+        } else {
+            port + 1
+        };
+        port
+    }
+}
+
 lazy_static::lazy_static! {
-    static ref PORT_ALLOCATOR: Mutex<HashSet<u16>> = Mutex::new(HashSet::new());
+    static ref PORT_ALLOCATOR: Mutex<PortAllocator> = Mutex::new(PortAllocator::new());
 }
 
 /// Path to the workspace's `target/release/` directory. Both binaries
@@ -80,44 +116,39 @@ fn resolve_binary(makefile_name: &str, cargo_name: &str) -> PathBuf {
     bin
 }
 
-/// Reserve a free TCP port with global coordination to prevent race conditions.
+/// Reserve a free TCP+UDP port with global coordination.
 ///
-/// **Problem**: The naive approach (bind :0, get port, drop listener) has a
-/// TOCTOU race window: between dropping the listener and the test actually
-/// binding the port, another parallel test might grab the same port.
+/// **Problem**: binding :0, closing the listener and handing the port
+/// to a child process has a TOCTOU race window: between dropping the
+/// listener and the test actually binding it, another parallel test can
+/// grab the same port (a `:0` mock backend or an outgoing socket).
 ///
-/// **Solution**: Use a global Mutex<HashSet<u16>> to track allocated ports.
-/// Once a port is allocated, it stays reserved until explicitly released.
-///
-/// **Tradeoff**: There's still a small window between allocating and binding,
-/// but it's much smaller than the naive approach. Tests clean up ports via
-/// release_port() in Drop implementations.
+/// **Solution**: Use a global allocator that hands out TCP+UDP-free
+/// ports round-robin from a private range outside the OS ephemeral
+/// range, and keeps each port reserved until explicitly released.
 pub fn free_port() -> u16 {
-    let mut allocated = PORT_ALLOCATOR.lock().unwrap();
+    let mut allocator = PORT_ALLOCATOR.lock().unwrap();
 
-    // Try up to 100 times to find a free port
-    for _ in 0..100 {
-        // Bind to :0 to let the OS assign a free port
-        let listener =
-            std::net::TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1:0 for free port");
-        let port = listener.local_addr().expect("local_addr").port();
-        drop(listener); // Release immediately
-
-        // Check if this port is already tracked as allocated
-        if allocated.insert(port) {
-            // Successfully reserved!
+    for _ in 0..TEST_PORT_COUNT {
+        let port = allocator.next_candidate();
+        if allocator.allocated.contains(&port) {
+            continue;
+        }
+        let available = std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+            && std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok();
+        if available {
+            allocator.allocated.insert(port);
             return port;
         }
-        // Port already allocated, try again
     }
 
-    panic!("Failed to allocate a free port after 100 attempts");
+    panic!("Failed to allocate a free port in {TEST_PORT_FIRST}..={TEST_PORT_LAST}");
 }
 
 /// Release a port back to the pool. Called automatically by FrontProcess::drop
 /// and TunProcess::drop.
 pub fn release_port(port: u16) {
-    PORT_ALLOCATOR.lock().unwrap().remove(&port);
+    PORT_ALLOCATOR.lock().unwrap().allocated.remove(&port);
 }
 
 /// Issue a raw HTTP/1.1 request to `addr` with a caller-chosen

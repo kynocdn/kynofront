@@ -191,8 +191,7 @@ else
 fi
 
 # Figment applies FRONT_* and TUN_* environment variables after the YAML
-# files, and `make` exports `.env` into the recipe. Drop those overrides
-# so the temporary configurations always win.
+# files. Drop those overrides so the temporary configurations always win.
 if ! ENV_VARS=$(python3 - <<'PY'
 import os
 

@@ -7,8 +7,7 @@
 
   # Each front host uploads its own full `front.yml` from the controller at
   # `~/.config/kyno/deploy/front/<inventory_hostname>.yml` (for example
-  # `ny-us.yml` / `sh-ali.yml`). Gateway settings no longer come from
-  # `.env` and are not rendered from a role template: the operator's
+  # `ny-us.yml` / `sh-ali.yml`). There is no role template: the operator's
   # YAML file is the upload template for that host.
   vars:
     front_config_source: "{{ lookup('env', 'HOME') }}/.config/kyno/deploy/front/{{ inventory_hostname }}.yml"

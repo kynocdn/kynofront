@@ -1047,10 +1047,10 @@ The shipped `front.yml` in the repository root uses `level: error` — the
 development gateway says nothing unless something fails. Raise it to
 `debug` while you chase a problem.
 
-`make start-front` runs with that file and **ignores `.env`**: a `.env`
-written for a deployment carries the production ports (`:80` / `:443`),
-and a non-root development run cannot bind a privileged port. `.env` is
-read by the deploy paths (`make play-*`) and by `make start-tun`.
+`make start-front` runs with that file (unprivileged `:8000` / `:8443`
+ports) and `make start-tun` runs with the repository's `tun.yml`.
+Per-host deploy configs live outside the repository under
+`~/.config/kyno/deploy/`; see [`development.md`](./development.md).
 
 Run: `make start-front` in one terminal, `make start-tun` in another,
 then `curl -H 'Host: example.test' http://127.0.0.1:8000/`.

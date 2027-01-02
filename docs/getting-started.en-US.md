@@ -423,8 +423,8 @@ TUN_GATEWAYS='[{server="gw.example.com:9001",token="abc123",name="office"}]' ./k
 TUN_LOG__LEVEL=debug ./kyno-tun
 ```
 
-Precedence: environment variables already exported in the shell > the `.env`
-file > the values in the YAML. The loader never scans the YAML text for `$VAR`
+Precedence: environment variables already exported in the shell > the values
+in the YAML. The loader never scans the YAML text for `$VAR`
 placeholders. The complete field reference is in
 [`configuration.md`](./configuration.md).
 

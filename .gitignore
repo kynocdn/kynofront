@@ -51,11 +51,6 @@ Cargo.lock.bak
 *.local.yaml
 *.local.yml
 
-# Local secrets / per-developer environment overrides.
-# Copy `.env.example` → `.env` and edit; the Makefile auto-loads it.
-/.env
-.env.local
-
 # Legacy operator-supplied Ansible inventory path.  The inventory now
 # lives at `~/.config/kyno/hosts`; keep the old location ignored so a
 # local host list never lands in the repository.
