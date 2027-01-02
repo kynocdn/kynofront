@@ -56,8 +56,9 @@ Cargo.lock.bak
 /.env
 .env.local
 
-# Operator-supplied Ansible inventory.  The playbooks read it from
-# `deploy/playbooks/hosts`; keep the local host list out of the repository.
+# Legacy operator-supplied Ansible inventory path.  The inventory now
+# lives at `~/.config/kyno/hosts`; keep the old location ignored so a
+# local host list never lands in the repository.
 /deploy/playbooks/hosts
 
 # SQLite databases created at runtime by `kyno-front` (e.g. from `make start-front`)

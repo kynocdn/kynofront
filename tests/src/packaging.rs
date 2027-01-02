@@ -269,203 +269,6 @@ fn the_gateway_config_template_parses_with_the_real_parser() {
     );
 }
 
-/// The Ansible gateway configuration has to carry the PID file with
-/// the right key and a writable path (issue #233).
-///
-/// The template is Jinja, and the test suite has no Jinja renderer
-/// (jinja2 is not in CI), so the block is checked as it is written:
-/// the `pid:` section, the key under it and the default the template
-/// renders. A typo in the key — or a path in a directory the service
-/// user cannot write to — has to fail here rather than at the
-/// service start.
-#[test]
-fn the_ansible_gateway_config_carries_the_pid_file() {
-    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
-
-    // The `pid:` block: the line that opens it up to the next
-    // top-level key.
-    let mut block = String::new();
-    let mut inside = false;
-    for line in template.lines() {
-        if line.starts_with("pid:") {
-            inside = true;
-            block.push_str(line);
-            block.push('\n');
-            continue;
-        }
-        if inside {
-            // The block ends at the next top-level key.
-            if !line.starts_with(' ') && !line.trim().is_empty() {
-                break;
-            }
-            block.push_str(line);
-            block.push('\n');
-        }
-    }
-    assert!(
-        !block.is_empty(),
-        "the ansible template must carry a `pid:` section — the gateway writes its process \
-         number there (issue #233)"
-    );
-
-    // The rendered value: the template's own default (to_json quotes it).
-    let rendered = block.replace(
-        "{{ front_pid_file | default('/usr/local/kynofront/kyno-front.pid') | to_json }}",
-        "\"/usr/local/kynofront/kyno-front.pid\"",
-    );
-    let parsed: serde_yaml::Value = serde_yaml::from_str(&rendered)
-        .expect("the pid block of the ansible template must be YAML");
-    let pid_file = parsed
-        .get("pid")
-        .and_then(|section| section.get("pid_file"))
-        .and_then(|v| v.as_str())
-        .unwrap_or_else(|| panic!("the pid block must carry a `pid_file` key: {rendered}"));
-    assert_eq!(
-        pid_file, "/usr/local/kynofront/kyno-front.pid",
-        "the ansible template must point the pid file at the gateway's own directory"
-    );
-}
-
-/// The ansible template has to pin the access log's JSONL directory
-/// (issue #385).
-///
-/// The role pins the bot log's directory absolutely, and the access
-/// log's directory belongs to the same family: without the key the
-/// gateway falls back to the relative `./logs/access`, which resolves
-/// against the unit's working directory — the log lands somewhere the
-/// role never mentions and nothing pins.
-///
-/// The template is Jinja and the suite has no Jinja renderer, so the
-/// key is checked as it is written: the key's name, the variable it
-/// reads and the default it renders.
-/// The Ansible gateway template must not emit the retired
-/// `log.bot.enabled` key: `BotLogConfig` has no such field, so the
-/// gateway would ignore it and log a retired-key warning on every start.
-#[test]
-fn the_ansible_gateway_template_omits_the_retired_bot_enable_key() {
-    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
-    assert!(
-        !template.contains("log.bot.enabled"),
-        "the header must not document the retired key"
-    );
-    assert!(
-        !template.contains("front_log_bot_enabled"),
-        "the template must not render the retired key"
-    );
-    assert!(
-        !template
-            .lines()
-            .any(|line| line.trim() == "enabled: {{ front_log_bot_enabled | default(true) }}"),
-        "the bot section must not carry an enabled key"
-    );
-}
-
-/// Every `front_log_*` / `front_tls_*` variable the template reads has
-/// to be bridged from `.env` by the playbook; otherwise an operator's
-/// `FRONT_LOG__*` override silently falls back to the template default.
-#[test]
-fn the_ansible_gateway_playbook_bridges_every_log_and_tls_variable() {
-    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
-    let playbook = read_repo_file("deploy/playbooks/front.yml");
-    let mut missing = Vec::new();
-    for line in template.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        for token in trimmed.split("{{").skip(1) {
-            let name = token
-                .trim_start()
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .next()
-                .unwrap_or("");
-            if (name.starts_with("front_log_") || name.starts_with("front_tls_"))
-                && !playbook.contains(&format!("{name}:"))
-            {
-                missing.push(name.to_string());
-            }
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "the playbook does not bridge template variables: {missing:?}"
-    );
-}
-
-/// The lines of `template` that render the scalar `key`.
-///
-/// A mapping key carries no value of its own — `addr:` on its own
-/// opens the listen-address block, while `addr:` under `tunnel:` and
-/// under `admin:` is a scalar — so only a line that renders a value
-/// is a candidate. A list item's `- ` prefix is stripped first, so
-/// `- server: …` is the `server:` scalar.
-fn rendered_scalars<'a>(template: &'a str, key: &str) -> Vec<&'a str> {
-    template
-        .lines()
-        .filter(|line| {
-            let trimmed = line.trim_start();
-            let trimmed = trimmed.strip_prefix("- ").unwrap_or(trimmed);
-            trimmed.starts_with(key) && line.contains("{{")
-        })
-        .collect()
-}
-
-/// String scalars carrying credentials, paths or user input are emitted
-/// quoted (JSON is valid YAML) so a `#`, `:` or leading `*` cannot
-/// truncate or break the rendered configuration.
-#[test]
-fn the_ansible_gateway_template_quotes_string_scalars() {
-    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
-    for key in [
-        "http:",
-        "https:",
-        "host:",
-        "addr:",
-        "ws_path:",
-        "username:",
-        "password:",
-        "pid_file:",
-        "email:",
-        "cert_dir:",
-        "acme_directory:",
-        "key_type:",
-        "level:",
-        "file:",
-        "access_log_dir:",
-        "dir:",
-    ] {
-        // Every line that renders the scalar has to be quoted: the
-        // gateway template has two `addr:` scalars — the tunnel's bind
-        // address and the admin UI's.
-        let lines = rendered_scalars(&template, key);
-        assert!(!lines.is_empty(), "the template has no `{key}` scalar");
-        for line in lines {
-            assert!(
-                line.contains("| to_json"),
-                "the `{key}` scalar must be quoted with to_json: {line}"
-            );
-        }
-    }
-}
-
-/// The tunnel template's scalars come from the inventory as well — the
-/// gateway address, the token and the node name — so they are quoted
-/// the same way the gateway template's are.
-#[test]
-fn the_ansible_tunnel_template_quotes_string_scalars() {
-    let template = read_repo_file("deploy/playbooks/roles/tun/templates/tun.yml.j2");
-    for key in ["server:", "token:", "name:", "level:", "lock_dir:"] {
-        let lines = rendered_scalars(&template, key);
-        assert!(!lines.is_empty(), "the template has no `{key}` scalar");
-        for line in lines {
-            assert!(
-                line.contains("| to_json"),
-                "the `{key}` scalar must be quoted with to_json: {line}"
-            );
-        }
-    }
-}
-
 /// The gateway configuration holds the admin password, so the role
 /// writes it 0600 (the tunnel role's config already does) and refuses
 /// the compiled `admin`/empty credential before touching the host.
@@ -481,31 +284,12 @@ fn the_ansible_gateway_role_protects_the_config_and_admin_password() {
         "the front config must be readable only by the service user"
     );
     assert!(
+        upload.contains("front_config_source"),
+        "the upload must read the per-host config file"
+    );
+    assert!(
         tasks.contains("Refuse the default admin password"),
         "the role must refuse the compiled default admin password"
-    );
-}
-
-#[test]
-fn the_ansible_gateway_config_carries_the_access_log_directory() {
-    let template = read_repo_file("deploy/playbooks/roles/front/templates/front.yml.j2");
-
-    let line = template
-        .lines()
-        .find(|l| l.trim_start().starts_with("access_log_dir:"))
-        .unwrap_or_else(|| {
-            panic!(
-                "the ansible template must carry an `access_log_dir:` key — the access log's \
-                 JSONL directory (issue #385)"
-            )
-        });
-    assert!(
-        line.contains("front_log_access_log_dir"),
-        "the key must be overridable from the playbook: {line}"
-    );
-    assert!(
-        line.contains("/usr/local/kynofront/logs/access"),
-        "the default must be an absolute path under the unit's working directory: {line}"
     );
 }
 
@@ -524,8 +308,8 @@ fn the_tunnel_config_template_parses_with_the_real_parser() {
     // The YAML layer is merged directly, not through
     // `TunConfig::from_str`: that parser layers the `TUN_*` environment
     // over the document, and the environment is process-wide — a
-    // `TUN_TOKEN` exported by the developer's shell (the repository's
-    // own `.env.example` ships one) would decide what the test sees.
+    // `TUN_GATEWAYS` exported by the developer's shell would decide
+    // what the test sees.
     // The validation is the parser's own, called directly.
     let empty: tun::config::TunConfig = figment::Figment::new()
         .merge(figment::providers::Yaml::string(&template))

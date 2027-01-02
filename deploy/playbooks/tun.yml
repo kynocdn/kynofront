@@ -5,17 +5,16 @@
   environment:
     ansible_ssh_common_args: "-o ServerAliveInterval=60"
 
-  # Bridge from `.env` (sourced by the Makefile via `set -a; . .env;
-  # set +a`) to the lowercase `tun_*` names that this role's Jinja2
-  # templates expect. See deploy/playbooks/front.yml for the full
-  # rationale — the same pattern, smaller surface.
+  # Each tun host uploads its own full `tun.yml` from the controller at
+  # `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` (for example
+  # `xiage.yml` / `xiajie.yml`). Tun settings no longer come from
+  # `.env` and are not rendered from a role template: the operator's
+  # YAML file is the upload template for that host, so a multi-gateway
+  # node is configured directly there.
   vars:
-    tun_server: "{{ lookup('env', 'TUN_SERVER') | default('localhost:9001', true) }}"
-    tun_token: "{{ lookup('env', 'TUN_TOKEN') | default('dev', true) }}"
-    tun_name: "{{ lookup('env', 'TUN_NAME') | default('local', true) }}"
-    tun_log_level: "{{ lookup('env', 'TUN_LOG__LEVEL') | default('info', true) }}"
+    tun_config_source: "{{ lookup('env', 'HOME') }}/.config/kyno/deploy/tun/{{ inventory_hostname }}.yml"
 
-    # Whether the role re-renders `/usr/local/kynofront/tun.yml`.
+    # Whether the role uploads that file to `/usr/local/kynofront/tun.yml`.
     # `make play-tun` passes `-e tun_config_upload=false` when
     # `PLAY_TUN_CONFIG=skip`; extra vars beat play vars, so the
     # Makefile's value always wins. The default keeps the behaviour of

@@ -5,50 +5,14 @@
   environment:
     ansible_ssh_common_args: "-o ServerAliveInterval=60"
 
-  # Bridge from `.env` (sourced by the Makefile via `set -a; . .env;
-  # set +a`) to the lowercase `front_*` names that this role's Jinja2
-  # templates expect.
-  #
-  # `.env` uses `FRONT_<SECTION>__<KEY>` (figment's nested-key schema
-  # in crates/kyno-core/src/config.rs) so the same `.env` works
-  # for `make start-front` (binary reads it directly) and `make
-  # play-front` (this bridge feeds it into ansible).
-  #
-  # Ansible does NOT auto-inject env vars into the template
-  # namespace — `{{ FRONT_ADMIN__PASSWORD }}` would not resolve on its
-  # own. The lookup() calls below are the single place that knows
-  # about the casing/naming mismatch; templates and group_vars stay
-  # clean.
-  #
-  # `default('…', true)` (boolean = omit empty strings) means a
-  # partial `.env` still produces a valid deploy; missing entries
-  # fall through to the same defaults that the Jinja2 templates
-  # carry, so behaviour matches the "no .env at all" path.
+  # Each front host uploads its own full `front.yml` from the controller at
+  # `~/.config/kyno/deploy/front/<inventory_hostname>.yml` (for example
+  # `ny-us.yml` / `sh-ali.yml`). Gateway settings no longer come from
+  # `.env` and are not rendered from a role template: the operator's
+  # YAML file is the upload template for that host.
   vars:
-    front_addr_http: "{{ lookup('env', 'FRONT_ADDR__HTTP') | default('0.0.0.0:80', true) }}"
-    front_addr_https: "{{ lookup('env', 'FRONT_ADDR__HTTPS') | default('0.0.0.0:443', true) }}"
-    front_host: "{{ lookup('env', 'FRONT_HOST') | default('', true) }}"
-    front_tunnel_addr: "{{ lookup('env', 'FRONT_TUNNEL__ADDR') | default('0.0.0.0:9001', true) }}"
-    front_tunnel_ws_path: "{{ lookup('env', 'FRONT_TUNNEL__WS_PATH') | default('/tunnel', true) }}"
-    front_admin_addr: "{{ lookup('env', 'FRONT_ADMIN__ADDR') | default('0.0.0.0:9081', true) }}"
-    front_admin_username: "{{ lookup('env', 'FRONT_ADMIN__USERNAME') | default('admin', true) }}"
-    front_admin_password: "{{ lookup('env', 'FRONT_ADMIN__PASSWORD') | default('admin', true) }}"
-    front_acme_email: "{{ lookup('env', 'FRONT_ACME__EMAIL') | default('', true) }}"
-    front_acme_cert_dir: "{{ lookup('env', 'FRONT_ACME__CERT_DIR') | default('/usr/local/kynofront/certs', true) }}"
-    front_acme_directory: "{{ lookup('env', 'FRONT_ACME__ACME_DIRECTORY') | default('https://acme-v02.api.letsencrypt.org/directory', true) }}"
-    front_acme_renew_threshold_days: "{{ lookup('env', 'FRONT_ACME__RENEW_THRESHOLD_DAYS') | default('14', true) }}"
-    front_acme_renew_check_interval_hours: "{{ lookup('env', 'FRONT_ACME__RENEW_CHECK_INTERVAL_HOURS') | default('6', true) }}"
-    front_acme_key_type: "{{ lookup('env', 'FRONT_ACME__KEY_TYPE') | default('ecdsa', true) }}"
-    front_log_level: "{{ lookup('env', 'FRONT_LOG__LEVEL') | default('warn', true) }}"
-    front_log_file: "{{ lookup('env', 'FRONT_LOG__FILE') | default('', true) }}"
-    front_log_access_log_recent: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_RECENT') | default('100', true) }}"
-    front_log_access_log_capacity: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_CAPACITY') | default('1000', true) }}"
-    front_log_access_log_dir: "{{ lookup('env', 'FRONT_LOG__ACCESS_LOG_DIR') | default('/usr/local/kynofront/logs/access', true) }}"
-    front_log_bot_recent: "{{ lookup('env', 'FRONT_LOG__BOT__RECENT') | default('200', true) }}"
-    front_log_bot_capacity: "{{ lookup('env', 'FRONT_LOG__BOT__CAPACITY') | default('1000', true) }}"
-    front_log_bot_dir: "{{ lookup('env', 'FRONT_LOG__BOT__DIR') | default('/usr/local/kynofront/logs/bots', true) }}"
-    front_tls_enable_h2: "{{ lookup('env', 'FRONT_TLS__ENABLE_H2') | default('true', true) }}"
-    front_pid_file: "{{ lookup('env', 'FRONT_PID__PID_FILE') | default('/usr/local/kynofront/kyno-front.pid', true) }}"
+    front_config_source: "{{ lookup('env', 'HOME') }}/.config/kyno/deploy/front/{{ inventory_hostname }}.yml"
+    front_config: "{{ lookup('ansible.builtin.file', front_config_source) | from_yaml }}"
 
   roles:
     - role: front

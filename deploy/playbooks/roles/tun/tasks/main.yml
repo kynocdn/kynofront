@@ -97,8 +97,11 @@
 
 - name: Upload tun config
   become: true
+  # Source is `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` on the
+  # controller (playbook var `tun_config_source`), uploaded as the
+  # host's full remote config.
   template:
-    src: tun.yml.j2
+    src: "{{ tun_config_source }}"
     dest: /usr/local/kynofront/tun.yml
     owner: kynofront
     group: kynofront

@@ -1,9 +1,10 @@
 //! The deploy switch that keeps a hand-written remote `tun.yml`
 //! (issue #294).
 //!
-//! `make play-tun` re-renders `/usr/local/kynofront/tun.yml` on every
-//! tun host from the values in `.env`. An operator who keeps a
-//! per-host `tun.yml` on the box needs a deploy that leaves it alone:
+//! `make play-tun` uploads each host's own
+//! `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` over
+//! `/usr/local/kynofront/tun.yml`. An operator who keeps a per-host
+//! `tun.yml` on the box needs a deploy that leaves it alone:
 //! `PLAY_TUN_CONFIG=skip` is that switch.
 //!
 //! The Makefile tests drive the repository's own `Makefile` with
@@ -382,6 +383,43 @@ fn tun_role_only_uploads_config_when_tun_config_upload_is_true() {
     );
 }
 
+/// The role uploads the host's own YAML from
+/// `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` — no `.env` or
+/// role-template rendering in the deploy path.
+#[test]
+fn tun_role_uploads_the_per_host_config_file() {
+    let tasks = tun_role_tasks();
+    let upload = task_named(&tasks, "Upload tun config");
+    let src = upload
+        .get("template")
+        .and_then(|t| t.get("src"))
+        .and_then(|s| s.as_str())
+        .expect("the upload task must use the template module with a src");
+    assert_eq!(src, "{{ tun_config_source }}");
+
+    let playbook = read_repo_file("deploy/playbooks/tun.yml");
+    let parsed: serde_yaml::Value =
+        serde_yaml::from_str(&playbook).expect("the playbook must be YAML");
+    let vars = parsed
+        .get(0)
+        .and_then(|play| play.get("vars"))
+        .expect("the tun playbook must carry a `vars:` block");
+    let source = vars
+        .get("tun_config_source")
+        .and_then(|v| v.as_str())
+        .expect("the playbook must define `tun_config_source`");
+    assert!(
+        source.contains("/.config/kyno/deploy/tun/") && source.contains("inventory_hostname"),
+        "the source must be the host's ~/.config/kyno/deploy/tun/<host>.yml: {source}"
+    );
+    for key in ["tun_server", "tun_token", "tun_name", "tun_log_level"] {
+        assert!(
+            vars.get(key).is_none(),
+            "the playbook must not read `{key}` from `.env`"
+        );
+    }
+}
+
 /// With the upload skipped, the role checks that the remote config is
 /// there — before it changes anything on the host.
 #[test]
@@ -479,6 +517,36 @@ fn the_operator_inventory_is_gitignored() {
             .any(|line| line == "/deploy/playbooks/hosts"),
         ".gitignore must carry the anchored line `/deploy/playbooks/hosts`"
     );
+}
+
+/// The deploy targets use the operator inventory outside the repo, so
+/// the host list is no longer a tracked repository file.
+#[test]
+fn deploy_targets_use_the_home_inventory() {
+    let home = std::env::var("HOME").expect("HOME must be set");
+    let expected = format!("{home}/.config/kyno/hosts");
+    let dir = deploy_dir();
+    for target in ["play-front", "play-front-qa", "play-tun"] {
+        let Some(output) = make_dry_run(dir.path(), target, None) else {
+            return;
+        };
+        assert!(
+            output.status.success(),
+            "`make {target}` must succeed:\n{}",
+            stderr_of(&output)
+        );
+        let stdout = stdout_of(&output);
+        assert!(
+            stdout.contains(&format!("-i {expected}")),
+            "`make {target}` must use the operator inventory at {expected}:\n{stdout}"
+        );
+        if target == "play-front-qa" {
+            assert!(
+                stdout.contains("--limit qa"),
+                "`make play-front-qa` must limit to the qa group:\n{stdout}"
+            );
+        }
+    }
 }
 
 // ── the phony deploy targets ────────────────────────────────────────────────
