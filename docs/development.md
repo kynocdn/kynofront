@@ -118,28 +118,31 @@ a continued block.
 ### The deploy targets
 
 `make play`, `make play-front` and `make play-tun` run Ansible against
-the operator-supplied inventory at `deploy/playbooks/hosts` — the file
-is git-ignored, and the repository carries no host list. Create it on
-your machine with the `front` and `tun` groups the playbooks target and
-the Ansible connection variables (such as `ansible_host` and
-`ansible_user`) each host needs; the runtime values come from `.env`
-through each playbook's `vars:` bridge, and the role task files name
-what they read. `make play` is `play-front` plus `play-tun`;
-`make play-front-qa` is the three-host QA variant of `play-front`
-(`--limit $(QA_HOSTS)`, default `la-us,ny-us,sh-ali`; pass
-`QA_HOSTS=...` to `make` to override it). The inventory must define
-every name it limits to in the `[front]` group: Ansible warns about a
-missing name and still deploys to the others (and exits 0), so check the
-run output and the inventory before relying on a QA deploy.
+the operator-supplied inventory at `~/.config/kyno/hosts` (override
+with `INVENTORY=...`). Create it on your machine with the `front` and
+`tun` groups the playbooks target and the Ansible connection variables
+(such as `ansible_host` and `ansible_user`) each host needs. Each host's
+service config is a full YAML file on the controller at
+`~/.config/kyno/deploy/front/<inventory_hostname>.yml` or
+`~/.config/kyno/deploy/tun/<inventory_hostname>.yml`, uploaded as-is over
+`/usr/local/kynofront/front.yml` or `/usr/local/kynofront/tun.yml`;
+service settings are not read from `.env`. `make play` is `play-front`
+plus `play-tun`; `make play-front-qa` is the QA variant of `play-front`
+(`--limit $(QA_GROUP)`, default `qa`, using the `[qa]` group in
+`~/.config/kyno/hosts`; pass `QA_GROUP=...` to `make` to override it).
+The inventory must define the QA group as members of `[front]` as
+well: Ansible warns about a missing name and still deploys to the
+others (and exits 0), so check the run output and the inventory before
+relying on a QA deploy.
 
-The tun role re-renders `/usr/local/kynofront/tun.yml` on every tun
-host from the values in `.env` — one `server` / `token` / `name` for
-all of them. An operator who keeps a per-host `tun.yml` on the box
-needs a deploy that leaves that file alone:
+The tun role uploads each tun host's
+`~/.config/kyno/deploy/tun/<inventory_hostname>.yml` on every deploy. An
+operator who keeps a hand-written `tun.yml` on the box needs a deploy
+that leaves that file alone:
 
 | `PLAY_TUN_CONFIG` | Effect |
 | --- | --- |
-| unset / `deploy` | the default: the remote `tun.yml` is re-rendered from `.env` |
+| unset / `deploy` | the default: upload `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` |
 | `skip` | the remote `tun.yml` is left exactly as it is; only the binary and the unit are deployed |
 
 Any other value aborts the deploy with `PLAY_TUN_CONFIG must be
@@ -158,7 +161,8 @@ if it does not: the unit has no `EnvironmentFile`, so a missing file
 would leave `kyno-tun` crash-looping. Run the deploy once in the
 default mode to create the file.
 
-The front role has no such switch — `make play-front` always re-renders
+The front role has no such switch — `make play-front` always uploads
+the host's `~/.config/kyno/deploy/front/<inventory_hostname>.yml` to
 `/usr/local/kynofront/front.yml`.
 
 ---

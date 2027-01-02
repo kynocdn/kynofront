@@ -1,7 +1,7 @@
 ---
-# The .env → Ansible bridge lives in the parent playbook's `vars:`
-# block (`deploy/playbooks/front.yml`), not here. `vars:` is a play-
-# level keyword and is not allowed inside a task file.
+# Each host's config comes from the controller's
+# `~/.config/kyno/deploy/front/<inventory_hostname>.yml` (playbook var
+# `front_config_source`), not from `.env`.
 #
 # Upload first, restart last — old binary keeps serving through
 # the upload, downtime is a single restart. Binary gets a single
@@ -126,15 +126,20 @@
 - name: Refuse the default admin password
   ansible.builtin.assert:
     that:
-      - front_admin_password | default('') not in ['', 'admin']
+      - (front_config.admin.password | default('')) not in ['', 'admin']
     fail_msg: >-
-      Set FRONT_ADMIN__PASSWORD in .env before deploying — the admin UI
-      binds 0.0.0.0:9081 and the compiled default credential is public.
+      Set a non-default admin.password in
+      ~/.config/kyno/deploy/front/{{ inventory_hostname }}.yml before deploying —
+      the admin UI binds 0.0.0.0:9081 and the compiled default credential
+      is public.
 
 - name: Upload front config
   become: true
+  # Source is `~/.config/kyno/deploy/front/<inventory_hostname>.yml` on the
+  # controller (playbook var `front_config_source`), uploaded as the
+  # host's full remote config.
   template:
-    src: front.yml.j2
+    src: "{{ front_config_source }}"
     dest: /usr/local/kynofront/front.yml
     owner: kynofront
     group: kynofront

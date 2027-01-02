@@ -192,3 +192,47 @@ fn front_role_keeps_the_front_config_0600() {
         "the front config carries the admin password and stays 0600"
     );
 }
+
+/// The role uploads the host's own YAML from
+/// `~/.config/kyno/deploy/front/<inventory_hostname>.yml` — no `.env` bridge or
+/// role-template rendering in the deploy path.
+#[test]
+fn front_role_uploads_the_per_host_config_file() {
+    let tasks = role_tasks(FRONT_ROLE);
+    let upload = task_named(&tasks, "Upload front config");
+    let module = upload
+        .get("template")
+        .or_else(|| upload.get("ansible.builtin.template"))
+        .expect("Upload front config must use the template module");
+    assert_eq!(
+        module.get("src").and_then(Value::as_str),
+        Some("{{ front_config_source }}"),
+        "the upload source must be the per-host config variable"
+    );
+
+    let playbook = read_repo_file("deploy/playbooks/front.yml");
+    let parsed: Value = serde_yaml::from_str(&playbook).expect("the front playbook must be YAML");
+    let vars = parsed
+        .get(0)
+        .and_then(|play| play.get("vars"))
+        .expect("the front playbook must carry a `vars:` block");
+    let source = vars
+        .get("front_config_source")
+        .and_then(Value::as_str)
+        .expect("the playbook must define `front_config_source`");
+    assert!(
+        source.contains("/.config/kyno/deploy/front/") && source.contains("inventory_hostname"),
+        "the source must be the host's ~/.config/kyno/deploy/front/<host>.yml: {source}"
+    );
+    for key in [
+        "front_addr_http",
+        "front_admin_password",
+        "front_log_level",
+        "front_pid_file",
+    ] {
+        assert!(
+            vars.get(key).is_none(),
+            "the front playbook must not bridge `{key}` from `.env`"
+        );
+    }
+}

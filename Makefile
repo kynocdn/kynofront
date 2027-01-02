@@ -22,17 +22,16 @@ APP_NAME := kynofront
 #
 # Two layers of integration:
 #
-#   (a) `include $(ENV_FILE)` — make itself parses the file, so
-#       `$(front_admin_password)` works in any recipe line below.
-#       This is for *make-level* expansion only (currently unused
-#       in recipes, but keeps `.env` discoverable from `make -p`).
+#   (a) `include $(ENV_FILE)` — make itself parses the file, so its
+#       values are available at make level (currently `PLAY_TUN_CONFIG`
+#       uses this; it also keeps `.env` discoverable from `make -p`).
 #
 #   (b) `ENV_LOAD` — when prepended to a recipe (`$(ENV_LOAD) ./bin/...`),
 #       sources the env file in a subshell so every var reaches the
-#       subprocess. Ansible picks them up automatically (host facts
-#       from env), and the Rust binaries pick them up via their
-#       existing `FRONT_*` / `TUN_*` env-override layer (see the mapping
-#       table in `.env.example`).
+#       subprocess. `make start-tun` uses it for local binary overrides
+#       (`FRONT_*` / `TUN_*` env-override layer, see `.env.example`).
+#       The deploy playbooks do not read service settings from `.env`:
+#       each host uploads `~/.config/kyno/deploy/{front,tun}/<inventory_hostname>.yml`.
 #
 # At the *make* level an already-exported shell var wins over `.env`
 # (make's `include` semantics: existing env-vars override vars set in
@@ -121,7 +120,7 @@ help:
 	@echo "=== Deploy ==="
 	@echo "  make play          # Deploy front + tun"
 	@echo "  make play-front      # Deploy front to [front] hosts"
-	@echo "  make play-front-qa   # Deploy front to the QA hosts ($(QA_HOSTS))"
+	@echo "  make play-front-qa   # Deploy front to the QA group ($(QA_GROUP))"
 	@echo "  make play-tun      # Deploy tun to [tun] hosts (PLAY_TUN_CONFIG=skip keeps the remote tun.yml)"
 	@echo ""
 	@echo "=== Development ==="
@@ -553,55 +552,44 @@ ci-full: fmt-check clippy test test-e2e build build-dist
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
 
-# The hosts `make play-front-qa` limits to; override on the command
-# line or in the environment for a different QA set.
-QA_HOSTS ?= la-us,ny-us,sh-ali
+# The Ansible group `make play-front-qa` limits to; override on the
+# command line or in the environment for a different QA group.
+QA_GROUP ?= qa
+
+# The operator inventory lives outside the repository; override on the
+# command line or in the environment for a different inventory.
+INVENTORY ?= $(HOME)/.config/kyno/hosts
 
 play: play-front play-tun
 
-# The `vars:` block of each playbook bridges `.env` into the
-# lowercase `front_*` / `tun_*` names the templates expect, with
-# `lookup('env', …)` — Ansible does not put the controller's
-# environment into the template namespace on its own (see the
-# `vars:` comment in `deploy/playbooks/front.yml`). The bridge is the
-# only place that knows about the casing mismatch, so
-# the operator's `deploy/playbooks/hosts` inventory stays as it is.
+# Both playbooks upload each host's own full YAML config from the
+# controller:
 #
-# Each recipe sources `.env` from the project root (`$(CURDIR)`) and
-# only then `cd`s into `deploy/playbooks` — a bare `cd … && . ./.env`
-# would fail because `./.env` is relative to the new cwd, not the
-# project root.
+#   ~/.config/kyno/deploy/front/<inventory_hostname>.yml  -> /usr/local/kynofront/front.yml
+#   ~/.config/kyno/deploy/tun/<inventory_hostname>.yml    -> /usr/local/kynofront/tun.yml
 #
-# Subshell `( … )` keeps `set -a` / `set +a` scoped to the env-load
-# step — important because `set -a` would otherwise mark every
-# subsequently-defined variable in the ansible-playbook process as
-# auto-exported too. The final `&&` chain runs ansible-playbook
-# *after* the subshell exits and we've `cd`'d into the playbooks dir.
+# Service settings are not read from `.env`; the inventory is
+# `~/.config/kyno/hosts` (override with `INVENTORY=...`).
 play-front: warn-env-fallback
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts
+	cd ./deploy/playbooks && ansible-playbook ./front.yml -i $(INVENTORY)
 
-# Three-host variant of `play-front` for the QA / staging slot.
-# Same playbook, limited to the `QA_HOSTS` list (default
-# `la-us,ny-us,sh-ali`) via ansible's `--limit` — reuses the role's
-# templates and task graph so the QA path can't drift from the
-# all-hosts path.
+# QA variant of `play-front` for the QA / staging slot.
+# Same playbook, limited to the `QA_GROUP` Ansible group (default
+# `qa`) via ansible's `--limit` — reuses the role's templates and task
+# graph so the QA path can't drift from the all-hosts path.
 #
-# The limit string is the inventory hostnames (the leftmost tokens
-# on the `[front]` lines), not `ansible_host` — `--limit` matches
-# inventory names, not connection targets. The operator's inventory
-# has to define all three names; Ansible warns about a missing one and
-# deploys to the others. The Makefile target name is the *role* ("qa")
-# while the limit is the underlying *hosts* — the two are intentionally
-# decoupled so swapping the hosts behind the qa role (e.g. standing up
-# fresh ECS instances for QA) is a `QA_HOSTS=...` override with no
-# tracked-file or inventory churn.
+# The limit names an inventory group in the operator's
+# `~/.config/kyno/hosts` (the `[qa]` group holds the QA front hosts);
+# its members must also be in `[front]` for the play's `hosts: front`
+# to match. Swapping the machines behind QA is an inventory edit or a
+# `QA_GROUP=...` override with no tracked-file churn.
 play-front-qa: warn-env-fallback
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./front.yml -i hosts --limit $(QA_HOSTS)
+	cd ./deploy/playbooks && ansible-playbook ./front.yml -i $(INVENTORY) --limit $(QA_GROUP)
 
 # `PLAY_TUN_CONFIG` decides what `make play-tun` does with the remote
 # `/usr/local/kynofront/tun.yml`:
 #
-#   deploy  re-render it from the `.env` bridge (the default)
+#   deploy  upload `~/.config/kyno/deploy/tun/<inventory_hostname>.yml` (the default)
 #   skip    leave the file on the host exactly as it is
 #
 # The Makefile is the only place that knows the switch exists; it
@@ -619,9 +607,7 @@ play_tun_config_deploy = deploy 'deploy' "deploy"
 play_tun_config_skip = skip 'skip' "skip"
 play_tun_config_ok = $(if $(strip $(1)),$(if $(filter 1,$(words $(1))),$(if $(filter $(play_tun_config_deploy) $(play_tun_config_skip),$(word 1,$(1))),yes,),),yes)
 play_tun_upload_config = $(if $(call play_tun_config_ok,$(play_tun_config_value)),$(if $(filter $(play_tun_config_skip),$(word 1,$(play_tun_config_value))),false,true),$(error PLAY_TUN_CONFIG must be 'deploy' or 'skip' (got '$(play_tun_config_value)')))
-# Bookkeeping, not settings: the bare `export` above would put them
-# into the recipes' environment, which is what the playbooks bridge
-# with `lookup('env', …)`.
+# Bookkeeping, not settings: keep them out of the recipes' environment.
 unexport play_tun_config_value play_tun_config_deploy play_tun_config_skip play_tun_config_ok play_tun_upload_config
 
 # The switch is read through the lazy variable above, so the recipe
@@ -631,7 +617,7 @@ play-tun: warn-env-fallback
 	@if [ "$(play_tun_upload_config)" = false ]; then \
 		echo "  ⚠ PLAY_TUN_CONFIG=skip — keeping the remote /usr/local/kynofront/tun.yml" >&2; \
 	fi
-	( $(ENV_LOAD) ) && cd ./deploy/playbooks && ansible-playbook ./tun.yml -i hosts -e tun_config_upload=$(play_tun_upload_config)
+	cd ./deploy/playbooks && ansible-playbook ./tun.yml -i $(INVENTORY) -e tun_config_upload=$(play_tun_upload_config)
 
 # ── Local Run (no sudo) ───────────────────────────────────────────────────────
 # Run the locally-built binary directly. Foreground — Ctrl-C to stop.

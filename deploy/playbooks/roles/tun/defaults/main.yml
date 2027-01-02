@@ -1,5 +1,6 @@
 ---
-# The role's own default: the remote `tun.yml` is re-rendered.
+# The role's own default: the remote `tun.yml` is uploaded from the
+# controller's `~/.config/kyno/deploy/tun/<inventory_hostname>.yml`.
 #
 # The play (`deploy/playbooks/tun.yml`) sets the same value, and
 # `make play-tun` overrides it with `-e tun_config_upload=false` when
@@ -11,12 +12,3 @@
 # included the role without defining the var would fail in the
 # `when:` guards instead of deploying.
 tun_config_upload: true
-
-# The gateways the tunnel node connects to.
-#
-# A list of `{server, token, name}` maps — one per gateway.  It is
-# empty by default, which means "the one gateway the `tun_server` /
-# `tun_token` / `tun_name` vars describe": the template renders those
-# as a one-entry `gateways:` list.  Set it to give the node several
-# gateways in one process.
-tun_gateways: []
