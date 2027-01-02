@@ -194,8 +194,8 @@ fn front_role_keeps_the_front_config_0600() {
 }
 
 /// The role uploads the host's own YAML from
-/// `~/.config/kyno/deploy/front/<inventory_hostname>.yml` — no `.env` bridge or
-/// role-template rendering in the deploy path.
+/// `~/.config/kyno/deploy/front/<inventory_hostname>.yml` — no environment
+/// bridge or role-template rendering in the deploy path.
 #[test]
 fn front_role_uploads_the_per_host_config_file() {
     let tasks = role_tasks(FRONT_ROLE);
@@ -232,7 +232,7 @@ fn front_role_uploads_the_per_host_config_file() {
     ] {
         assert!(
             vars.get(key).is_none(),
-            "the front playbook must not bridge `{key}` from `.env`"
+            "the front playbook must not bridge `{key}` from the environment"
         );
     }
 }

@@ -47,8 +47,7 @@ libc.workspace = true
 
 [dev-dependencies]
 # `figment::Jail` lives behind the `test` feature flag — used by the
-# config tests to sandbox `TUN_*` env vars that the Makefile's
-# `.env`-export step would otherwise leak in.
+# config tests to sandbox ambient `TUN_*` env vars.
 figment = { workspace = true, features = ["test"] }
 # The instance-lock tests need a lock directory of their own: every
 # test takes a lock, and they must not share one.

@@ -1,7 +1,7 @@
 ---
-# The .env → Ansible bridge lives in the parent playbook's `vars:`
-# block (`deploy/playbooks/tun.yml`), not here. `vars:` is a play-
-# level keyword and is not allowed inside a task file.
+# `tun_config_source` and `tun_config_upload` live in the parent
+# playbook's `vars:` block (`deploy/playbooks/tun.yml`), not here.
+# `vars:` is a play-level keyword and is not allowed inside a task file.
 #
 # Upload first, restart last — old binary keeps serving through
 # the upload, downtime is a single restart. Binary gets a single

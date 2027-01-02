@@ -88,6 +88,5 @@ badbots.workspace = true
 [dev-dependencies]
 tempfile = { workspace = true }
 # `figment::Jail` lives behind the `test` feature flag — used by the
-# config tests to sandbox `FRONT_*` env vars that the Makefile's
-# `.env`-export step would otherwise leak in.
+# config tests to sandbox ambient `FRONT_*` env vars.
 figment = { workspace = true, features = ["test"] }

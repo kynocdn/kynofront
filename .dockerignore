@@ -33,7 +33,7 @@
 
 # ── Hidden files and directories ───────────────────────────────────────────
 # Everything whose name starts with a dot: .git, .github, .codegraph,
-# .cargo, .env, .gitignore, .cursor, .claude, .aider, .windsurf, .vscode,
+# .cargo, .gitignore, .cursor, .claude, .aider, .windsurf, .vscode,
 # .idea, .zed, .continue, .mcp, .devcontainer, .DS_Store, …
 #
 # None of it is build input, and all of it is per-machine state.  One rule
@@ -96,8 +96,7 @@ test-support/
 #
 # `front.yml` / `tun.yml` are the gateway's runtime config and `rustfmt.toml`
 # governs `cargo fmt` — all tiny, all low churn, all "normal code", so they
-# stay.  (`.env.example` is a dotfile, so `**/.*` above does drop it; it is
-# only ever read by `make env-show` on the host.)
+# stay.
 #
 # `packaging/` is the deb/rpm packaging tree.  The image does not build the
 # packages — `packaging/config/*.yml` is read by `include_str!` from the

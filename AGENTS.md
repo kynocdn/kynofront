@@ -87,9 +87,8 @@ breaks a contract an operator already depends on.
    published to the KynoDash**; changing them is a breaking change.
    ([api](docs/apis/dash.md))
 
-10. **`.env` stays out of the repository; `.env.example` is committed.** The
-   tracked test material `crates/front/tests/pebble-root.pem` may look
-   secret; keep it. The KynoDash's key pair is **not** in the
+10. **Secrets stay out of the repository.** The tracked test material
+   `crates/front/tests/pebble-root.pem` may look secret; keep it. The KynoDash's key pair is **not** in the
    repository: the public key is compiled into the binary
    (`crates/api/src/dash.pub`) and the end-to-end suite verifies
    the KynoDash's signature with a **mock** verifier (issue #262) — no

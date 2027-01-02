@@ -125,8 +125,8 @@ with `INVENTORY=...`). Create it on your machine with the `front` and
 service config is a full YAML file on the controller at
 `~/.config/kyno/deploy/front/<inventory_hostname>.yml` or
 `~/.config/kyno/deploy/tun/<inventory_hostname>.yml`, uploaded as-is over
-`/usr/local/kynofront/front.yml` or `/usr/local/kynofront/tun.yml`;
-service settings are not read from `.env`. `make play` is `play-front`
+`/usr/local/kynofront/front.yml` or `/usr/local/kynofront/tun.yml`.
+`make play` is `play-front`
 plus `play-tun`; `make play-front-qa` is the QA variant of `play-front`
 (`--limit $(QA_GROUP)`, default `qa`, using the `[qa]` group in
 `~/.config/kyno/hosts`; pass `QA_GROUP=...` to `make` to override it).
@@ -147,13 +147,12 @@ that leaves that file alone:
 
 Any other value aborts the deploy with `PLAY_TUN_CONFIG must be
 'deploy' or 'skip' (got '<value>')` — a typo must not silently
-re-upload the config the operator wanted to keep. As everywhere else
-in `.env`, the value may be quoted (`"skip"`).
+re-upload the config the operator wanted to keep.
 
 The switch is read by the Makefile, which hands Ansible the boolean
-`tun_config_upload` (`-e tun_config_upload=true|false`). It can come
-from the shell (`PLAY_TUN_CONFIG=skip make play-tun`) or from `.env`;
-a shell variable wins over `.env`.
+`tun_config_upload` (`-e tun_config_upload=true|false`). Pass it from
+the shell (`PLAY_TUN_CONFIG=skip make play-tun`) or as a make variable
+(`make play-tun PLAY_TUN_CONFIG=skip`).
 
 With `skip`, the role first checks that
 `/usr/local/kynofront/tun.yml` exists on the host and fails the play
@@ -324,9 +323,9 @@ The `Makefile`, `front.yml`, `tun.yml` and `rustfmt.toml` ride along too,
 although nothing in the image reads them — they are tiny, low-churn,
 "normal code", and keeping them means the container's view of the repo
 matches a developer's checkout. Everything *else* outside the table is
-host-side tooling, runtime state, or a local secret — `.env` alone holds
-`FRONT_ADMIN__PASSWORD` and `TUN_TOKEN`. `.codegraph/` alone was ~15 MB
-of sqlite, ~85 % of the context.
+host-side tooling, runtime state, or a local secret — the per-host deploy
+configs under `~/.config/kyno/` alone hold the admin password and tunnel
+tokens. `.codegraph/` alone was ~15 MB of sqlite, ~85 % of the context.
 
 Two Docker-specific traps, both of which have bitten this repo:
 
@@ -740,9 +739,8 @@ runs with that directory as its working directory, so the repository's
 `127.0.0.1` on dynamically allocated ports, and the TLS test uses a
 self-signed certificate with `DNS:localhost` and the URL `https://localhost`
 for the correct SNI — no root, `sudo` or `/etc/hosts` edit is needed.
-Inherited `FRONT_*` / `TUN_*` environment overrides (including values
-`make bench` exports from `.env`) are cleared first, so the temporary
-configurations stay authoritative. On normal exit, failure, Ctrl-C or
+Inherited `FRONT_*` / `TUN_*` environment overrides are cleared first,
+so the temporary configurations stay authoritative. On normal exit, failure, Ctrl-C or
 `SIGTERM`, a trap stops the backend, `kyno-tun`, the gateway
 supervisor and its generation child, then deletes the temporary
 directory.

@@ -1,7 +1,7 @@
 ---
 # Each host's config comes from the controller's
 # `~/.config/kyno/deploy/front/<inventory_hostname>.yml` (playbook var
-# `front_config_source`), not from `.env`.
+# `front_config_source`).
 #
 # Upload first, restart last — old binary keeps serving through
 # the upload, downtime is a single restart. Binary gets a single

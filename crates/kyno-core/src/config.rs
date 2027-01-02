@@ -54,9 +54,9 @@ pub struct Config {
     /// HTTP / HTTPS listen addresses (full `host:port` strings).
     /// Defaults to `0.0.0.0:8000` + `0.0.0.0:8443` so a non-root
     /// developer can run `make start-front` straight from a fresh clone
-    /// without sudo or a `.env`. Production hosts that bind the
-    /// privileged ports set `addr.http` / `addr.https` to `:80` /
-    /// `:443` in their YAML config or `.env`. `https: ":0"` disables
+    /// without sudo. Production hosts that bind the privileged ports set
+    /// `addr.http` / `addr.https` to `:80` / `:443` in their YAML
+    /// config. `https: ":0"` disables
     /// the TLS listener entirely (HTTP-only). `http` has **no** such
     /// switch: the value goes to pingora as it is, and pingora
     /// cannot resolve `":0"` — its listener thread panics and the
@@ -423,8 +423,8 @@ impl Default for AcmeConfig {
     fn default() -> Self {
         Self {
             // None ⇒ no contact sent to the ACME server (it's optional).
-            // Operators who want expiration notices can set this in
-            // .env: FRONT_ACME__EMAIL=ops@example.com
+            // Operators who want expiration notices can set `email` in
+            // their `front.yml` (or `FRONT_ACME__EMAIL` in the environment).
             email: None,
             cert_dir: "./certs".into(),
             acme_directory: "https://acme-v02.api.letsencrypt.org/directory".into(),

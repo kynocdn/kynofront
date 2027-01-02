@@ -7,87 +7,9 @@ TOOLCHAIN := 1.96
 
 APP_NAME := kynofront
 
-# ── .env auto-loading ────────────────────────────────────────────────────
-# `.env` is git-ignored; `.env.example` is the tracked template.
-# `.env` is **optional** — the targets that read it work without it:
-# when the file is missing, `ENV_LOAD` is empty and the binary boots
-# with its compiled-in defaults. Copy `.env` only when you actually
-# want to override a value.
-#
-# `make start-front` does **not** read `.env`: the development gateway
-# runs with the repository's own `front.yml` (ports 8000 / 8443, the dev
-# log level). A `.env` written for a deployment carries the production
-# values (`FRONT_ADDR__HTTP=0.0.0.0:80`), and sourcing it made a
-# non-root development run fail to bind a privileged port.
-#
-# Two layers of integration:
-#
-#   (a) `include $(ENV_FILE)` — make itself parses the file, so its
-#       values are available at make level (currently `PLAY_TUN_CONFIG`
-#       uses this; it also keeps `.env` discoverable from `make -p`).
-#
-#   (b) `ENV_LOAD` — when prepended to a recipe (`$(ENV_LOAD) ./bin/...`),
-#       sources the env file in a subshell so every var reaches the
-#       subprocess. `make start-tun` uses it for local binary overrides
-#       (`FRONT_*` / `TUN_*` env-override layer, see `.env.example`).
-#       The deploy playbooks do not read service settings from `.env`:
-#       each host uploads `~/.config/kyno/deploy/{front,tun}/<inventory_hostname>.yml`.
-#
-# At the *make* level an already-exported shell var wins over `.env`
-# (make's `include` semantics: existing env-vars override vars set in
-# the file) — `PLAY_TUN_CONFIG` relies on that, and the Makefile
-# restores it by hand after the include. In a recipe that sources
-# `.env`, the file's value is what the subprocess sees.
-ENV_FILE := .env
-ifeq ($(wildcard $(ENV_FILE)),)
-# No local `.env` — recipes prepend an empty `$(ENV_LOAD)` and the
-# binary uses its compiled-in defaults. No fallback to `.env.example`:
-# that file is a template the operator is expected to inspect and
-# curate, not a silent source of prod-bound defaults.
-ENV_LOAD :=
-ENV_FROM_EXAMPLE :=
-else
-# `$(CURDIR)/$(ENV_FILE)` (not bare `$(ENV_FILE)`) so POSIX `.` resolves
-# it as a path instead of searching `$PATH` — otherwise
-# `/bin/sh: .env: No such file or directory` even when the file is right
-# there. `$(CURDIR)` (not `./`) so the source still works after a
-# recipe's `cd ./deploy/playbooks` (or any other cwd change).
-ENV_LOAD := set -a; . $(CURDIR)/$(ENV_FILE); set +a;
-# `PLAY_TUN_CONFIG` follows the rule this file's header states for
-# every var — an already-exported shell var wins over `.env`. GNU make
-# resolves it the other way round (a makefile assignment beats the
-# environment), so the environment's value is captured here, before the
-# include below shadows it, and restored after it. Without the restore
-# a `PLAY_TUN_CONFIG=skip make play-tun` would be silently ignored on
-# a host whose `.env` mentions the var — and the deploy would
-# overwrite the very config the operator wanted to keep.
-PLAY_TUN_CONFIG_ORIGIN := $(origin PLAY_TUN_CONFIG)
-PLAY_TUN_CONFIG_ENV := $(PLAY_TUN_CONFIG)
-include $(ENV_FILE)
-ifeq ($(PLAY_TUN_CONFIG_ORIGIN),environment)
-PLAY_TUN_CONFIG := $(PLAY_TUN_CONFIG_ENV)
-endif
-export
-# The two capture variables are bookkeeping, not settings: keep them
-# out of the recipes' environment, which is what the playbooks
-# bridge with `lookup('env', …)`.
-unexport PLAY_TUN_CONFIG_ORIGIN PLAY_TUN_CONFIG_ENV
-endif
-
-# Soft notice when `.env` is missing. Non-fatal — `make start-front`
-# continues with the binary's compiled-in defaults. Operators who
-# want to override a value copy `.env.example` to `.env` and edit.
-warn-env-fallback:
-	@if [ ! -f $(ENV_FILE) ]; then \
-		echo "  ℹ no .env found; using binary defaults (cp .env.example .env to override)" >&2; \
-	fi
-
-.PHONY: help setup build build-front build-tun build-dist build-debug build-css build-ui dev-ui download-ui-tools purge-ui-cache warn-env-fallback clean lint test test-js test-e2e fmt fmt-check clippy ci ci-full dist container-build init-data start-front start-tun stop-local-front install-front install-tun install-service stop stop-front stop-tun status-front status-tun env-show env-load play play-front play-tun play-front-qa cargo-mirror cargo-mirror-off bench
+.PHONY: help setup build build-front build-tun build-dist build-debug build-css build-ui dev-ui download-ui-tools purge-ui-cache clean lint test test-js test-e2e fmt fmt-check clippy ci ci-full dist container-build init-data start-front start-tun stop-local-front install-front install-tun install-service stop stop-front stop-tun status-front status-tun play play-front play-tun play-front-qa cargo-mirror cargo-mirror-off bench
 
 help:
-	@echo "=== Config ==="
-	@echo "  make env-show      # Print vars loaded from .env (or show .env.example template if .env missing)"
-	@echo ""
 	@echo "=== Build ==="
 	@echo "  make build         # Local build front + tun (release; unstyled UI unless build-ui run)"
 	@echo "  make build-front     # Local build front only"
@@ -568,9 +490,8 @@ play: play-front play-tun
 #   ~/.config/kyno/deploy/front/<inventory_hostname>.yml  -> /usr/local/kynofront/front.yml
 #   ~/.config/kyno/deploy/tun/<inventory_hostname>.yml    -> /usr/local/kynofront/tun.yml
 #
-# Service settings are not read from `.env`; the inventory is
-# `~/.config/kyno/hosts` (override with `INVENTORY=...`).
-play-front: warn-env-fallback
+# The inventory is `~/.config/kyno/hosts` (override with `INVENTORY=...`).
+play-front:
 	cd ./deploy/playbooks && ansible-playbook ./front.yml -i $(INVENTORY)
 
 # QA variant of `play-front` for the QA / staging slot.
@@ -583,7 +504,7 @@ play-front: warn-env-fallback
 # its members must also be in `[front]` for the play's `hosts: front`
 # to match. Swapping the machines behind QA is an inventory edit or a
 # `QA_GROUP=...` override with no tracked-file churn.
-play-front-qa: warn-env-fallback
+play-front-qa:
 	cd ./deploy/playbooks && ansible-playbook ./front.yml -i $(INVENTORY) --limit $(QA_GROUP)
 
 # `PLAY_TUN_CONFIG` decides what `make play-tun` does with the remote
@@ -600,11 +521,8 @@ play-front-qa: warn-env-fallback
 # The check is an exact, single-word match — `deploy`, `skip` or unset
 # (which means `deploy`). Everything else is an error.
 play_tun_config_value = $(strip $(PLAY_TUN_CONFIG))
-# `.env` may quote a value (its rules say the quotes are stripped).
-# Make's `include` keeps the quotes, and so does the environment —
-# so every spelling of a value is accepted here.
-play_tun_config_deploy = deploy 'deploy' "deploy"
-play_tun_config_skip = skip 'skip' "skip"
+play_tun_config_deploy = deploy
+play_tun_config_skip = skip
 play_tun_config_ok = $(if $(strip $(1)),$(if $(filter 1,$(words $(1))),$(if $(filter $(play_tun_config_deploy) $(play_tun_config_skip),$(word 1,$(1))),yes,),),yes)
 play_tun_upload_config = $(if $(call play_tun_config_ok,$(play_tun_config_value)),$(if $(filter $(play_tun_config_skip),$(word 1,$(play_tun_config_value))),false,true),$(error PLAY_TUN_CONFIG must be 'deploy' or 'skip' (got '$(play_tun_config_value)')))
 # Bookkeeping, not settings: keep them out of the recipes' environment.
@@ -613,7 +531,7 @@ unexport play_tun_config_value play_tun_config_deploy play_tun_config_skip play_
 # The switch is read through the lazy variable above, so the recipe
 # expands it before the shell runs: an invalid value fails the deploy
 # before `ansible-playbook` is reached, and never reaches a shell.
-play-tun: warn-env-fallback
+play-tun:
 	@if [ "$(play_tun_upload_config)" = false ]; then \
 		echo "  ⚠ PLAY_TUN_CONFIG=skip — keeping the remote /usr/local/kynofront/tun.yml" >&2; \
 	fi
@@ -623,9 +541,9 @@ play-tun: warn-env-fallback
 # Run the locally-built binary directly. Foreground — Ctrl-C to stop.
 # No sudo, no systemd. For a daemon-mode install see install-* below.
 
-# `ENV_LOAD` sources .env so every `front_*` / `tun_*` value reaches the
-# binary as a `FRONT_*` / `TUN_*` env var (binary reads via figment —
-# see front.yml / tun.yml header comments for the env-var schema).
+# The development gateway runs with the repository's own `front.yml`.
+# The binary also reads ambient `FRONT_*` overrides via figment — see
+# the front.yml header comments for the env-var schema.
 #
 # `stop-local-front` runs in the recipe, after `build-front`. The previous
 # process keeps the ports through the compile, then we signal it and
@@ -637,11 +555,6 @@ play-tun: warn-env-fallback
 # stopped. It rewrites the last 7 UTC bot JSONL files so History and
 # Stats have pages, hosts, and a trend on a fresh start. A cargo
 # invocation here would race `build-front` if it were a prerequisite.
-# The development gateway runs with the repository's own `front.yml`, so
-# `warn-env-fallback` is not a prerequisite here: this target does not
-# read `.env` at all. A `.env` written for a deployment carries the
-# production ports, and sourcing it made a non-root development run
-# fail to bind a privileged port.
 start-front: build-css build-front
 	@$(MAKE) --no-print-directory init-data
 	@$(MAKE) --no-print-directory stop-local-front
@@ -708,20 +621,10 @@ stop-local-front:
 	fi; \
 	echo "  ✓ previous kyno-front killed"
 
-start-tun: build-tun warn-env-fallback
-	$(ENV_LOAD) ./bin/kyno-tun
-
-# Debug helper: show which env vars are being injected. Useful for
-# "why isn't my .env value reaching the binary?" questions. With no
-# `.env`, prints the template's contents as a starting point.
-env-show: warn-env-fallback
-	@if [ -f $(ENV_FILE) ]; then \
-		echo "Loaded from $(ENV_FILE):"; \
-		grep -vE '^[[:space:]]*(#|$$)' $(ENV_FILE) | sed 's/^/  /'; \
-	else \
-		echo "No $(ENV_FILE) — binary uses compiled-in defaults. Template ($(CURDIR)/.env.example):"; \
-		grep -vE '^[[:space:]]*(#|$$)' $(CURDIR)/.env.example | sed 's/^/  /'; \
-	fi
+# The tun client runs with the repository's `tun.yml`; ambient `TUN_*`
+# overrides still apply via figment.
+start-tun: build-tun
+	./bin/kyno-tun
 
 # ── Install as systemd service (needs sudo) ──────────────────────────────────
 

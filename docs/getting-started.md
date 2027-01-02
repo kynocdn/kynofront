@@ -284,7 +284,7 @@ TUN_GATEWAYS='[{server="gw.example.com:9001",token="abc123",name="office"}]' ./k
 TUN_LOG__LEVEL=debug ./kyno-tun
 ```
 
-优先级：shell 里已经 export 的环境变量 > `.env` 文件 > YAML 里的值。加载器不会去扫 YAML 文本里的 `$VAR` 占位符。完整字段表见 [`configuration.md`](./configuration.md)。
+优先级：shell 里已经 export 的环境变量 > YAML 里的值。加载器不会去扫 YAML 文本里的 `$VAR` 占位符。完整字段表见 [`configuration.md`](./configuration.md)。
 
 ### 日志与 JSONL 输出
 

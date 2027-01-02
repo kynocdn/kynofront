@@ -165,8 +165,7 @@ fn retired_referer_enabled_key_still_parses() {
 ///
 /// The environment layer is deliberately *not* merged here: these
 /// assertions are about what the file says, and an ambient `FRONT_*`
-/// variable (the Makefile's `.env` step exports some) would
-/// override the file's values. The file's own load through the
+/// variable from the shell would override the file's values. The file's own load through the
 /// real loader is covered by `the_shipped_example_config_parses`.
 fn shipped_front() -> Config {
     Figment::new()
@@ -518,8 +517,8 @@ fn log_access_log_dir_can_be_overridden_by_env() {
 fn parse_addr_overrides() {
     // Operators can override just one of the two addresses.
     // Wrap in `figment::Jail` so that an ambient `FRONT_*` from the
-    // shell `.env` (auto-exported by the Makefile) doesn't leak
-    // into the env layer and clobber the YAML expectations.
+    // shell doesn't leak into the env layer and clobber the YAML
+    // expectations.
     figment::Jail::expect_with(|jail| {
         jail.clear_env();
         let s = r#"
